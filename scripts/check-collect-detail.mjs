@@ -16,15 +16,20 @@
  *   · 所有页面结构用**内联 JSON fixture** 表达 —— OP-01 未取到成功采样，故 fixture 是
  *     「按 bundle 实测路径构造的**形状样本**」，**不是**实测真实页面（禁止声称已实测）；
  *   · 迁移指纹组在 `data/temu.db` 的 **online-backup 临时副本**上真跑一次
- *     `ensureDetailJsonColumn`，断言 `rows=138` + 12 列口径 sha256 逐字节等于 DoD 常量
+ *     `ensureDetailJsonColumn`，断言「快照 `data/.backups/pre-migrate/temu.db` 的 138 行在当前库逐行 12 列逐字节不变
+ *     （缺失=0 / 字段差=0）+ 快照子集 12 列 sha256 逐字节等于 DoD 常量」；**COUNT(*) 不写死**
+ *     （采集库会持续增长，实测已 312 行；**新增行总是允许**），**列数也不写死**
+ *     （活库已从 12 列合法扩展到 16 列；真不变量 = 「基线 12 列必须全部存在」+「detail_json 的 ADD 相对当时
+ *     真实列数 ±1」+「额外列一律容忍、总数不作判据」—— 与上一轮行数写死是同一类 bug，见 lib 的 WHY_NOT_FIXED_COLUMNS）
  *     （把 R-13/OP-04 的「不重写行」从文档推断变成可执行判据，且永不碰生产库）。
+ *     共用不变量实现：`scripts/lib/pre-migrate-snapshot.mjs`。
  *
  * 6 个断言组（新增断言组，不计入 verify-all 分母）：
  *   429-empty-shell      R-01  429 空壳不得当作「空详情」成功落库
  *   rawdata-snapshot     R-02  只读 rawData（SSR 快照）且主体为空必须判 parse_error
  *   normal-sample        G2    正常样本 → fetchStatus=ok 且 envelope 15 键定序
  *   not-available        R-04  尺寸重量/货号无 typed 字段 → not_available，禁止伪造
- *   migration-fingerprint R-13/OP-04  副本 DDL 后 138 行 + 12 列指纹逐字节不变
+ *   migration-fingerprint R-13/OP-04  副本 DDL 后：快照 138 行逐字节不变（缺失=0/字段差=0）+ 快照子集指纹不变
  *   server-gate          R-03/R-11    写库门禁只放行 fetchStatus=ok，拒绝语义带 fetchStatus=<值>
  *
  * 退出方式：`process.exitCode = 0|1` —— 不调用 `process.exit()`，避免 stdout 走管道时末行被截断。
@@ -39,6 +44,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {
+  COLS12 as COLS, SNAPSHOT_ROWS,
+  assertPreservedRows, summarizePreservedRows, snapshotInfo,
+  assertBaselineColumnsPresent, columnCount as colCount, hasColumn,
+  expectedAfterAdd, WHY_NOT_FIXED_COLUMNS,
+} from './lib/pre-migrate-snapshot.mjs';
 
 // ── 第 1 行可执行语句：先把采集库隔离到 tmpdir，再动态 import 任何会打开 db 的模块 ──
 process.env.TEMU_DB_PATH = path.join(os.tmpdir(), 'check-collect-detail-' + process.pid + '.db');
@@ -47,11 +58,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REQ = createRequire(path.join(ROOT, 'package.json'));
 const Database = REQ('better-sqlite3');
 
-/** 12 列口径（顺序即指纹里的键序，不得改；不含 detail_json） */
-const COLS = ['goods_id', 'title', 'en_title', 'image', 'price', 'sales', 'mall_id', 'url', 'tags', 'keyword', 'first_seen', 'last_seen'];
-/** DoD 硬约束：迁移后 12 列口径指纹必须逐字节等于这个值 */
-const EXPECTED_FP = '753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72';
-const EXPECTED_ROWS = 138;
+/** 12 列口径（顺序即指纹里的键序，不得改；不含 detail_json）—— 与 scripts/lib/pre-migrate-snapshot.mjs 同源（COLS12） */
+/** DoD 硬约束指纹 / 快照行数不变量由 scripts/lib/pre-migrate-snapshot.mjs 提供（三个脚本共用） */
 /** envelope 15 个顶层键的固定顺序（与 detail-extract.mjs 的 makeEnvelope 同源） */
 const ENVELOPE_KEYS = ['_meta', 'goodsId', 'url', 'fetchedAt', 'fetchStatus', 'fetchError', 'identity', 'carousel', 'skus', 'properties', 'dimensionsWeight', 'extCode', 'pricing', 'delivery', 'provenance'];
 /** R-04：消费者详情页无 typed 字段，这 7 条尺寸重量路径恒登记 not_available */
@@ -80,15 +88,10 @@ process.on('exit', cleanup);
 
 // ── 只读小工具 ─────────────────────────────────────────────
 const count = (h) => h.prepare('SELECT COUNT(*) AS n FROM collected_goods').get().n;
-const colCount = (h) => h.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('collected_goods')").get().n;
+/** 列数 / detail_json 在不在，一律走 lib 的单一实现（`columnCount` / `hasColumn`）—— 不在本脚本里另写一份 SQL */
+const hasDetailJson = (h) => hasColumn(h, 'detail_json');
 
-/** 12 列口径指纹：逐行 JSON.stringify、无任何分隔符、键序 = COLS 顺序、ORDER BY goods_id */
-function fingerprint(h) {
-  const rows = h.prepare('SELECT ' + COLS.join(',') + ' FROM collected_goods ORDER BY goods_id').all();
-  const hash = crypto.createHash('sha256');
-  for (const r of rows) hash.update(JSON.stringify(r));
-  return { fingerprint: hash.digest('hex'), rows: rows.length };
-}
+/** 12 列口径指纹改由 scripts/lib/pre-migrate-snapshot.mjs 提供（同一份实现，三个脚本共用） */
 
 /** 源库三件套 sha256（只读证据：证明本脚本从不写 data/temu.db） */
 function sourceSnapshot(srcPath) {
@@ -306,30 +309,49 @@ async function groupMigrationFingerprint(deps) {
   const h = new Database(copyPath);
   try {
     const colsBefore = colCount(h);
-    expect(colsBefore === 12 || colsBefore === 13, '副本列数 ' + colsBefore + ' 期望 12 或 13');
+    const hadDetailJson = hasDetailJson(h);
+    // 为何列数不能写死 12/13：见 WHY_NOT_FIXED_COLUMNS —— 活库已合法扩展到 16 列；
+    // 列相关的**真不变量**是「基线 12 列必须全部存在」（存在性集合断言），额外列一律容忍、总数不作判据。
+    assertBaselineColumnsPresent(h, { tag: 'migration-fingerprint 迁移前' });
     const rowsBefore = count(h);
-    expect(rowsBefore === EXPECTED_ROWS, '副本行数 ' + rowsBefore + ' != ' + EXPECTED_ROWS + '（副本必须含 WAL 内容：只拷 .db 会丢数据）');
-    const fpBefore = fingerprint(h);
-    expect(fpBefore.fingerprint === EXPECTED_FP, '迁移前 12 列指纹 ' + fpBefore.fingerprint + ' != ' + EXPECTED_FP);
-    const sampleBefore = h.prepare('SELECT * FROM collected_goods ORDER BY goods_id LIMIT 1').get();
+    // 不变量（**不是**写死 COUNT(*)=138）：
+    //   ① 迁移前真快照（data/.backups/pre-migrate/temu.db，138 行）的每一行在本副本里仍存在；
+    //   ② 这些行的 12 列逐字节不变（缺失=0 / 字段差=0）；
+    //   ③ 快照 138 行子集 12 列指纹 === DoD 常量；
+    //   ④ COUNT(*) 只增不减（新增行总是允许 —— 采集箱会持续增长，实测已 312 行）。
+    const guardBefore = assertPreservedRows(h, { tag: 'migration-fingerprint 迁移前' });
+    expect(rowsBefore === guardBefore.currentRows, '行数自洽性失败：' + rowsBefore + ' != ' + guardBefore.currentRows);
+    expect(guardBefore.added >= 0, '新增行数 ' + guardBefore.added + ' < 0（行被删了）');
+    console.log('   [migration-fingerprint] 迁移前 ' + summarizePreservedRows(guardBefore));
+
+    // 样本行取「快照里最小的 goods_id」—— 保证样本必属迁移前那 138 行（不依赖当前库的排序）
+    const sampleId = snapshotInfo().rows[0].goods_id;
+    const sampleBefore = h.prepare('SELECT * FROM collected_goods WHERE goods_id = ?').get(sampleId);
+    expect(!!sampleBefore, '快照样本行 ' + sampleId + ' 在副本里不存在');
 
     const r = ensureDetailJsonColumn(h); // 真跑一次迁移骨架（仅落在副本上）
 
     const colsAfter = colCount(h);
     const rowsAfter = count(h);
-    const fpAfter = fingerprint(h);
-    expect(colsAfter === 13, '迁移后列数 ' + colsAfter + ' != 13');
-    expect(rowsAfter === EXPECTED_ROWS, '迁移后行数 ' + rowsAfter + ' != ' + EXPECTED_ROWS);
-    expect(fpAfter.fingerprint === EXPECTED_FP, '迁移后 12 列指纹 ' + fpAfter.fingerprint + ' != ' + EXPECTED_FP);
-    expect(fpAfter.fingerprint === fpBefore.fingerprint, '迁移改变了 12 列口径指纹（有行被重写）');
-    expect(r.before === EXPECTED_ROWS && r.after === EXPECTED_ROWS, 'ensureDetailJsonColumn 返回 ' + JSON.stringify(r) + ' 期望 before/after=138');
-    if (colsBefore === 12) expect(r.skipped === false, '12 列副本应 skipped=false，实为 ' + JSON.stringify(r));
-    else expect(r.skipped === true, '13 列副本应 skipped=true，实为 ' + JSON.stringify(r));
-    const sampleAfter = h.prepare('SELECT * FROM collected_goods ORDER BY goods_id LIMIT 1').get();
+    const guardAfter = assertPreservedRows(h, { tag: 'migration-fingerprint 迁移后' });
+    console.log('   [migration-fingerprint] 迁移后 ' + summarizePreservedRows(guardAfter));
+    // 为何列数不能写死 13：ADD COLUMN 的效果是相对**当时真实列数** ±1（副本已有该列则幂等跳过 = 不变），见 WHY_NOT_FIXED_COLUMNS。
+    const colsAfterWant = expectedAfterAdd(colsBefore, { skipped: r.skipped });
+    expect(colsAfter === colsAfterWant, '迁移后列数 ' + colsAfter + ' != ' + colsAfterWant + '（迁移前 ' + colsBefore + '，skipped=' + r.skipped + '）');
+    assertBaselineColumnsPresent(h, { tag: 'migration-fingerprint 迁移后' });
+    expect(rowsAfter === rowsBefore, '迁移后行数 ' + rowsAfter + ' != ' + rowsBefore + '（迁移不得增删行）');
+    expect(guardAfter.subsetFingerprint === guardBefore.subsetFingerprint, '迁移改变了快照 138 行子集指纹（有行被重写）');
+    expect(r.before === rowsBefore && r.after === rowsBefore, 'ensureDetailJsonColumn 返回 ' + JSON.stringify(r) + ' 期望 before/after=' + rowsBefore);
+    // skipped 的判据是「副本当时是否已有 detail_json」（直查该列的存在），**不是**用列数 12/13 反推
+    if (!hadDetailJson) expect(r.skipped === false, '无 detail_json 的副本应 skipped=false，实为 ' + JSON.stringify(r));
+    else expect(r.skipped === true, '已有 detail_json 的副本应 skipped=true，实为 ' + JSON.stringify(r));
+    const sampleAfter = h.prepare('SELECT * FROM collected_goods WHERE goods_id = ?').get(sampleId);
     for (const k of Object.keys(sampleBefore)) {
       expect(JSON.stringify(sampleBefore[k]) === JSON.stringify(sampleAfter[k]), '行被重写：列 ' + k + ' 变化（' + JSON.stringify(sampleBefore[k]) + ' -> ' + JSON.stringify(sampleAfter[k]) + '）');
     }
-    expect(sampleAfter.detail_json === null, '既有行的 detail_json 应为 NULL，实为 ' + JSON.stringify(sampleAfter.detail_json));
+    // 迁移不得改写既有行：该列原本不存在 ⇒ 新值为 NULL；原本已存在 ⇒ 既有值原样不变（旧版写死 NULL，是同一类对副本状态的假设）
+    const detailWant = hadDetailJson ? sampleBefore.detail_json : null;
+    expect(JSON.stringify(sampleAfter.detail_json) === JSON.stringify(detailWant), '既有行的 detail_json 应为 ' + JSON.stringify(detailWant) + '，实为 ' + JSON.stringify(sampleAfter.detail_json));
   } finally {
     h.close();
   }

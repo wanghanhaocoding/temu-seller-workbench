@@ -198,7 +198,7 @@ export function meatFromDetailJson(envelope, row = {}) {
     volumeHeight: dw.volumeHeight ?? null,
     weightValue: dw.weightValue ?? null,
     netWeightValue: dw.netWeightValue ?? null,
-    extCode: s?.skuExt ?? null,
+    extCode: s?.skuExt == null ? null : toExtCodeString(s.skuExt),
     declaredVolumeUnit: dw.volumeUnit ?? null,
     declaredWeightUnit: dw.weightUnit ?? null,
   }));
@@ -300,8 +300,39 @@ export function assertAuthoritativeSkcSkuShape(skcReqs, { mallType = 0 } = {}) {
       if (extra.length) throw new Error('SKC[' + si + '].SKU[' + ki + '] 键集偏离权威（ARCH-001）：多[' + extra.join(',') + ']');
       const miss = AUTHORITATIVE_SKU_KEYS.filter((k) => !(k in sku));
       if (miss.length) throw new Error('SKC[' + si + '].SKU[' + ki + '] 键集偏离权威（ARCH-001）：缺[' + miss.join(',') + ']');
+      // 值类型门禁（阻塞 D）：平台 productSkuReqs[].extCode 要求 String；传对象会在平台反序列化失败并只回
+      // 泛化的「参数错误」(errorCode 1000002)，不指名字段。键集门禁只看键名，所以值类型必须单独补一道，
+      // 否则同类偏差会一路走到真实 draft/save 才暴露（真机单变量 A/B 已证实充分性 + 必要性）。
+      if (typeof sku.extCode !== 'string') {
+        const actual = sku.extCode === null ? 'null' : Array.isArray(sku.extCode) ? 'array' : typeof sku.extCode;
+        throw new Error('SKC[' + si + '].SKU[' + ki + '] extCode 值类型偏离权威（ARCH-001）：期望 string，实为 ' + actual
+          + '（平台只回泛化的「参数错误」，见阻塞 D）');
+      }
     });
   });
+}
+
+/**
+ * 把「货号」归一为字符串 —— 权威口径 collectProductPublish.js#L212 `skuExtCode = extcode || ''`。
+ *
+ * 为什么必须归一：真实采集数据的 `detail_json.skus.skuList[].skuExt` 是**对象**
+ * （真库实测 4/4 条 SKU 全为 dict，形如 {salePrice,skuModel,isOnsale,limitQuantity,unitMainPrice}），
+ * **它不是货号**。而平台的 `productSkuReqs[].extCode` 要求 String：传对象 → 平台反序列化失败 →
+ * 只回泛化 `参数错误`(errorCode 1000002) → 真实 draft/save 必红（阻塞 D）。
+ * 对象里若确实带已知货号键则取其字符串值，否则安全退化为 ''（与权威 `|| ''` 同语义）。
+ * @param {unknown} v
+ * @returns {string}
+ */
+export function toExtCodeString(v) {
+  if (typeof v === 'string') return v;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object') {
+    for (const k of ['extCode', 'extcode', 'skuExtCode', 'outerCode', 'itemNo']) {
+      if (typeof v[k] === 'string' && v[k] !== '') return v[k];
+    }
+    return '';
+  }
+  return String(v);
 }
 
 /**
@@ -537,15 +568,21 @@ export async function buildMergedPayload({
   manifest.sources.extCode = meat.extCode?.value ? 'meat' : 'template';
 
   // ④ resolveSpecId 去重（P-04 memo）：同一 getSpecId 被 productSkuSpecReqs 与 productSpecPropertyReqs 共用
+  //    （本 memo 是**单次 buildMergedPayload 内**的去重；跨调用的真缓存是 client 的 specMemo，两处都有结构化日志）
   const specIdMemo = new Map();
   const getSpecId = async (parentSpecId, specName) => {
     const k = String(parentSpecId) + '|' + String(specName);
-    if (specIdMemo.has(k)) return specIdMemo.get(k);
+    if (specIdMemo.has(k)) {
+      const cached = specIdMemo.get(k);
+      console.log('[spec-memo-merge] hit key=' + k + ' specValueId=' + cached + ' memoSize=' + specIdMemo.size);
+      return cached;
+    }
     const v = await resolveSpecId(parentSpecId, specName);
     if (v === null || v === undefined) {
       throw new Error('queryOrSaveSpec 未返回 specId（parentSpecId=' + parentSpecId + '，specName=' + specName + '）');
     }
     specIdMemo.set(k, v);
+    console.log('[spec-memo-merge] miss key=' + k + ' specValueId=' + v + ' memoSize=' + specIdMemo.size);
     return v;
   };
   if (skuSpecs.length > 0 && typeof resolveSpecId !== 'function') {
@@ -685,7 +722,7 @@ export async function buildMergedPayload({
       const skuReq = {
         thumbUrl: meatRow?.skuImage ?? sku.thumbUrl,
         productSkuThumbUrlI18nReqs: [],
-        extCode: meatRow?.extCode ?? sku.extCode ?? '',
+        extCode: toExtCodeString(meatRow?.extCode ?? sku.extCode),
         currencyType: sku.currencyType ?? 'CNY',
         productSkuSpecReqs,
         productSkuId: 0,

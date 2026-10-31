@@ -224,3 +224,47 @@
   静态不可判定到唯一值；已记录为 `concerns`（详见 `outputs/risk-matrix.json` 的 `R-BASEURL`）。
 - 服务端（taojinchuhai.com）向客户端下发的 action 清单不可能从 app.asar 静态穷举（服务端私有），
   已解出的部分见 `docs/contracts/ws-protocol.md`，其余按「不可达 + 依据」记录。
+
+---
+
+## F. 本机工具 API（`server/api-server.mjs`，自研；**不属 app.asar 并集口径**）
+
+> 为什么单列一节而不是塞进 A–E：A–E 五表的口径是「app.asar 静态声明 ∪ 运行日志实证」的**竞品端点并集**
+> （`scripts/verify-contract-alignment.mjs` 的 `EXPECT_TOTAL=129` / `EXPECT_BY_GROUP`，以及
+> `scripts/verify-logs-evidence.mjs` 的 static 集解析都只认 `## A.`–`## E.` 四个表头）。
+> 本机自研路由（`/api/collect/*`、`/api/tasks/*` …）既不是 Temu 端点也不是 taojinchuhai 服务端契约端点，
+> 放进 A–E 会直接打破 129 条断言，故本节标题用 `## F.`，两个解析器走到这里会把 group 置 null、**整节不计入**。
+> 本节的权威登记位置是 `docs/FEATURES-OUR-TOOL.md §4 API 一览`（`scripts/verify-docs.mjs` 逐行比对该表与
+> `server/api-server.mjs` 的路由字面量）；本节只登记 **T2（采集箱服务端 API）** 的新增路由，作为契约侧副记录。
+>
+> 统一口径（与 A–E 的列不同，这里用「方法 / 路径 / 入参 / 返回 / 门禁」）：
+> · 门禁：除 `GET /api/handshake` 外**全部**要求 `X-API-Token`（令牌在 `data/api-token.txt`，0o600），
+>   且只放行 `http://localhost:5173|127.0.0.1:5173|localhost:4173|127.0.0.1:4173` + 自有扩展来源的 CORS；**无免鉴权旁路**。
+> · 失败一律显式：`{ok:false, error, message}` + 非 2xx（400 入参 / 404 行或分组不存在 / 409 重名 / 401 令牌 / 403 来源）。
+> · 写路径：库层每次真写前打印 `[write-manifest]`，先把将写入的列与目标行打进日志，再执行。
+
+| 方法 | 路径 | 入参 | 返回 | 门禁 |
+|---|---|---|---|---|
+| GET | `/api/collect` | query：`page,size,q,keyword,minPrice,maxPrice,minSales,sort`（既有）+ `goodsId,goodsIdMode(both/exact/fuzzy)`、`extcode,extcodeMode`、`groupId`、`infringementStatus`（整数或 `unset`）、`firstSeenStart/firstSeenEnd`（别名 `start/end`） | `{total,page,size,items:[…16 字段…]}` | 令牌 + CORS |
+| GET | `/api/collect/export` | 同上（筛选项与列表**同一份解析**） | `{csv,count}` | 令牌 + CORS |
+| GET | `/api/collect/groups` | — | `{ok:true, groups:[{id,name,createTime,updateTime,goodsCount}]}` | 令牌 + CORS |
+| POST | `/api/collect/groups` | `{name}` | `{ok:true, group:{id,name,createTime,updateTime}}` | 令牌 + CORS |
+| POST | `/api/collect/groups/rename` | `{id,name}` | `{ok:true, updated, group}` | 令牌 + CORS |
+| POST | `/api/collect/groups/delete` | `{id}` | `{ok:true, deleted, unbound}`（**级联解绑**：同事务把引用行 `group_id` 置 NULL，`unbound` 记账） | 令牌 + CORS |
+| POST | `/api/collect/groups/assign` | `{goodsIds:[…], groupId}`（null ⇒ 解绑） | `{ok:true, updated, goodsIds, groupId, missing}` | 令牌 + CORS |
+| POST | `/api/collect/goods/:goodsId/mall` | `{mallId}`（空串/null ⇒ 解绑） | `{ok:true, updated, goodsId, mallId, row}` | 令牌 + CORS |
+| POST | `/api/collect/goods/:goodsId/ref-template` | `{refTemplateId}`（空串/null ⇒ 解绑） | `{ok:true, updated, goodsId, refTemplateId, row}` | 令牌 + CORS |
+| POST | `/api/collect/goods/:goodsId/group` | `{groupId}`（null ⇒ 解绑） | `{ok:true, updated, goodsIds, groupId, row}` | 令牌 + CORS |
+| POST | `/api/collect/goods/:goodsId/edit` | `{fields:{title,en_title,price,sales,tags,keyword}}`（白名单；`goods_id`/`first_seen` 等拒改） | `{ok:true, updated, goodsId, fields, row, editableFields}` | 令牌 + CORS |
+| POST | `/api/collect/goods/:goodsId/infringement` | `{status}`（整数/null） | `{ok:true, updated, goodsId, infringementStatus, row}` | 令牌 + CORS |
+
+补充事实（可复算，实测于 T2）：
+- `extcode` 不在任何列里，只能 `json_extract` 三条已知路径（`$.extcode` / `$.raw.extcode` / `$.extCode.value`）。
+  **代价**：无索引 ⇒ 全表扫 + 逐行 JSON 解析；**实测命中 0 行**（现库 174 行 detail_json 里 `extcode` 键都在但值为 null，
+  `extCode` 是 `{value:null,level:null,source:'mPids'}`）。如实登记，不做「假装支持」。
+- `infringement_status`：现库 172 行 = 0、140 行 = NULL；`unset` 就是筛 NULL 那一档。
+- `first_seen` 是 `new Date().toISOString()` 写的 ISO-8601 UTC 文本 ⇒ 字符串比较即时间比较；
+  纯日期上界补 `T23:59:59.999Z`（含当天）。
+- 库层约束（`scripts/check-collect-box-schema.mjs` 断言）：`collected_goods` 索引集合必须保持 5 条
+  （`idx_price/idx_sales/idx_keyword/idx_mall` + 主键隐式索引）⇒ **T2 不得为筛选加索引**；
+  列数 16（13 + 3 新列）⇒ 不得加列。

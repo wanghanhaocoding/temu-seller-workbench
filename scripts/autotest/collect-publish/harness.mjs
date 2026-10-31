@@ -39,16 +39,14 @@ export const SRC_OVERRIDE = process.env.AUTOTEST_SRC_DIR ? path.resolve(process.
 export const require_ = createRequire(path.join(ROOT, 'package.json'));
 
 /**
- * 载入被测模块。`rel` 形如 `'server/publish-status.mjs'`（仓库相对路径）。
- * AUTOTEST_SRC_DIR 存在时从变异副本载入（文件名相同）→ 同一套断言可跑在变异体上（RED 证据）。
+ * 载入被测模块。`rel` 形如 `'server/publish-status.mjs'`（**仓库相对路径**）。
+ * AUTOTEST_SRC_DIR 存在时从**变异副本**（镜像同一相对结构）载入 → 同一套断言可跑在变异体上（RED 证据）。
  */
 export function load(rel) {
-  const base = path.basename(rel);
-  const abs = SRC_OVERRIDE ? path.join(SRC_OVERRIDE, base) : path.join(ROOT, rel);
-  return import(pathToFileURL(abs).href);
+  return import(pathToFileURL(absOf(rel)).href);
 }
 
-export const absOf = (rel) => (SRC_OVERRIDE ? path.join(SRC_OVERRIDE, path.basename(rel)) : path.join(ROOT, rel));
+export const absOf = (rel) => (SRC_OVERRIDE ? path.join(SRC_OVERRIDE, rel) : path.join(ROOT, rel));
 
 export function readText(rel) {
   return fs.readFileSync(absOf(rel), 'utf8');
@@ -110,9 +108,10 @@ export function openRealCollectDbReadonly() {
   return new Database(REAL_COLLECT_DB, { readonly: true, fileMustExist: true });
 }
 
-/** 捕获 stdout（只拦 console.log；断言「写入清单打印在真写之前」的顺序） */
-export function captureConsole() {
-  const events = [];
+/** 捕获 stdout（只拦 console.log；断言「写入清单打印在真写之前」的顺序）
+ *  @param {string[]} [sink] 复用调用方的时间线数组（与被测代码的事件混排，才能断言顺序） */
+export function captureConsole(sink) {
+  const events = sink ?? [];
   const orig = console.log;
   console.log = (...a) => {
     events.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));

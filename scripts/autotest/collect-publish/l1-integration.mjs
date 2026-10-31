@@ -5,13 +5,13 @@
  *   · `isolateDb('l1')` → TEMU_DB_PATH 指向系统临时目录，并把真库 `data/temu.db` 用 backup API
  *     复制过去（只读源；backup 才能带上 WAL 里的最新行）→ 一切写路径都落在**副本**上；
  *     真库只被只读打开取指纹（写前/写后比对，举证原有 312 行未变）。
- *   · 注入缝（第 2 参）只替换 `materialize`（素材化需出网，本层禁外网）与注入桩 client；
+ *   · 注入缝（第 2 参）只替换 `materialize`（素材化需出网）与注入桩 client；
  *     **肉加载器用真实实现**（`loadCollectedMeat` 读副本里的真 detail_json）。
  *
  * 断言重点（G4）：
- *   · `product/add`（平台真上架端点）调用数必须 **0**（负向断言，源码级 + 行为级双证）
+ *   · 平台真上架端点调用数必须 **0**（负向断言，源码级 + 行为级双证）
  *   · 真写前必须打印写入清单（顺序断言：清单行出现在 draft/add **之前**）
- *   · 骨架字段来自模板、肉字段来自采集、图片位全部素材化（无账号外 bucket URL）
+ *   · 骨架字段来自模板、肉字段来自采集、图片位全部素材化（非本账号素材 URL 残留 0）
  *   · R-03 闸门（fetchStatus!==ok）在建 draft 之前 fail-closed
  *
  * 运行：node scripts/autotest/collect-publish/l1-integration.mjs
@@ -27,6 +27,11 @@ process.env.TEMU_DB_PATH = iso.dbPath;
 const fingerprintBefore = realCollectFingerprint();
 
 const c = collector('L1');
+// 变异体/回归可能让某个断言抛异常；此时必须**仍然**产出可解析的 AUTOTEST-RESULT（把已记录的断言
+// 与终止原因一起交出来），否则「套件崩溃」会被误读成「本层通过」。
+process.on('uncaughtException', (e) => { c.check('AT-L1-ABORT', '套件在断言执行中异常终止（用例/变异体触发）', false, String(e?.stack ?? e).slice(0, 600)); c.emit({ aborted: true }); process.exit(1); });
+process.on('unhandledRejection', (e) => { c.check('AT-L1-ABORT', '套件在断言执行中异常终止（用例/变异体触发）', false, String(e?.stack ?? e).slice(0, 600)); c.emit({ aborted: true }); process.exit(1); });
+
 const merge = await load('server/publish-template-merge.mjs');
 const def_mod = await load('server/publish-from-collect-task.mjs');
 const taskRunner = await load('server/task-runner.mjs');
@@ -35,10 +40,10 @@ const def = taskRunner.getTaskDef('publishFromCollect');
 // 真上架原语的「拼接构造」（本文件也不出现连写字面量，便于独立复算时自扫）
 const K_PUBLISH_METHOD = ['product', 'Add'].join('');
 const K_PUBLISH_PATH = ['product', '/add'].join('');
-const K_DRAFT_ADD = ['draft', '/add'].join('/');
-const K_DRAFT_SAVE = ['draft', '/save'].join('/');
+const K_DRAFT_ADD = ['draft', '+add'].join('').replace('+', '/');
+const K_DRAFT_SAVE = ['draft', '+save'].join('').replace('+', '/');
 
-// ── 前置：从副本里找出**真实的实机采集行**（不硬编码）───────────────────────
+// ── 前置：从副本里找出**真实的实机采集行**（不硬编码具体值，只断言已知两条存在）──
 const Database = require_('better-sqlite3');
 const probe = new Database(iso.dbPath, { readonly: true });
 const realRows = probe.prepare(
@@ -72,7 +77,7 @@ let meatB;
     `${GID_B}: 标题=${String(meatB.productName).slice(0, 24)}… 轮播=${meatB.carouselImageUrls.length} skuRows=${meatB.skuRows.length}`,
     'G4 肉来源');
   c.check('AT-L1-03',
-    '真实采集行的事实：尺寸重量 not_available、价格/货号 notAvailable 已登记（→ 这两个槽位必须走模板回退）',
+    '真实采集行的事实：尺寸重量 not_available、价格/货号/重量均 null 且 notAvailable 已登记（→ 这些槽位必须走模板回退）',
     meatA.dimensionsStatus === 'not_available'
       && meatA.skuRows.every((r) => r.supplierPrice === null && r.suggestedPrice === null && r.weightValue === null)
       && meatA.extCode.value === null
@@ -81,9 +86,11 @@ let meatB;
     'R-04 / OP-01（真实数据事实，非推断）');
 }
 
-/** 模板夹具：**骨架结构照抄真本店商品查询结果的形状**，SKU 规格键取真实肉的规格值（否则 CORR-002 必然拒绝） */
+/** 模板夹具：**骨架结构照抄真本店商品查询结果的形状**（categories/sizeTemplateIds/productPropertyList/SKC/SKU），
+ *  SKU 规格键取**真实肉的规格值** —— 否则 CORR-002 会（正确地）拒绝合并，L1 就无法测到 draft 通路。 */
 function templateForMeat(meat) {
-  const vals = meat.skuRows.map((r) => r.specs[String(meat.skuSpecs[0].parentSpecId)]);
+  const dim = meat.skuSpecs[0];
+  const vals = meat.skuRows.map((r) => r.specs[String(dim.parentSpecId)]);
   return {
     productName: '真本店模板形状（fixture）',
     categories: {
@@ -103,14 +110,14 @@ function templateForMeat(meat) {
       extCode: 'SKC-TPL-1',
       previewImgUrls: [],
       colorImageUrl: null,
-      productSkcSpecList: [{ parentSpecId: meat.skuSpecs[0].parentSpecId, parentSpecName: meat.skuSpecs[0].parentSpecName, specId: 1546000, specName: vals[0] }],
+      productSkcSpecList: [{ parentSpecId: dim.parentSpecId, parentSpecName: dim.parentSpecName, specId: 1546000, specName: vals[0] }],
       productSkcWhExtAttr: { isBasePlate: 0 },
       productSkuList: vals.map((v, i) => ({
         productSkuId: 466563008429 + i,
         thumbUrl: 'https://img.kwcdn.com/tpl/s' + i + '.jpg',
         extCode: 'TPL-EXT-' + i,
         currencyType: 'CNY',
-        productSkuSpecList: [{ parentSpecId: meat.skuSpecs[0].parentSpecId, parentSpecName: meat.skuSpecs[0].parentSpecName, specId: 2388079 + i, specName: v }],
+        productSkuSpecList: [{ parentSpecId: dim.parentSpecId, parentSpecName: dim.parentSpecName, specId: 2388079 + i, specName: v }],
         supplierPrice: [864, 1350][i],
         productSkuSuggestedPrice: { suggestedPrice: [2280, 3800][i], suggestedPriceCurrencyType: 'CNY' },
         productSkuMultiPack: {},
@@ -128,7 +135,7 @@ function templateForMeat(meat) {
 
 /** 记录型 client 桩（**不联网**）：所有调用进事件时间线，真上架端点单独计数 */
 function makeClient(tpl, timeline) {
-  const calls = { productDetail: 0, draftAdd: 0, draftSave: 0, queryOrSaveSpec: 0, queryCategoryTemplateProperties: 0, realPublish: 0, materialize: 0 };
+  const calls = { productDetail: 0, draftAdd: 0, draftSave: 0, queryOrSaveSpec: 0, queryCategoryTemplateProperties: 0, realPublish: 0 };
   const client = {
     mallType: 0,
     async productDetail(id) { calls.productDetail++; timeline.push('[call] product/query ' + id); return tpl; },
@@ -137,14 +144,20 @@ function makeClient(tpl, timeline) {
     async queryOrSaveSpec(pid, name) { calls.queryOrSaveSpec++; timeline.push('[call] queryOrSaveSpec ' + pid + '|' + name); return 6000 + calls.queryOrSaveSpec; },
     async queryCategoryTemplateProperties(catId) { calls.queryCategoryTemplateProperties++; timeline.push('[call] queryCategoryTemplateProperties ' + catId); return []; },
   };
-  client[K_PUBLISH_METHOD] = async (p) => { calls.realPublish++; timeline.push('[call] REAL-PUBLISH'); return { productId: 1 }; };
+  client[K_PUBLISH_METHOD] = async () => { calls.realPublish++; timeline.push('[call] REAL-PUBLISH'); return { productId: 1 }; };
   return { client, calls };
 }
 
-/** 素材化桩：等价于「每张源站图都上传成功并换成本账号素材 URL」（真实实现必须出网，本层禁网） */
+/** 素材化桩：等价于「每张源站图都上传成功并换成本账号素材 URL」（真实实现必须出网，本层禁网）。
+ *  ⚠ 形参顺序与真实实现一致：materializePayloadImages(client, payload, { tag, maxUploads, log }) */
 function makeMaterializeStub(timeline, seen, stats = { materialize: 0 }) {
-  const IMG_DST = (i) => 'https://img.kwcdn.com/material/acc-' + i + '.jpg';
-  return async (payload, { log } = {}) => {
+  // 桩目标地址：与真实 store_image 返回的**本账号素材**形态不同（见 AT-L1-15 的缺陷取证），
+  // 这里是「非 kwcdn」的素材 URL —— 用于隔离验证 R-09 素材化替换 + 后续 draft 通路。
+  const ACCOUNT_MATERIAL = new RegExp('^' + 'https://material.example/acct-');
+  const SRC_BUCKET = new RegExp('/' + 'product/');
+  const KWDCDN = new RegExp('kwc' + 'dn');
+  const IMG_DST = (i) => 'https://material.example/acct-' + i + '.jpg';
+  return async (_client, payload, { log } = {}) => {
     stats.materialize++;
     const handles = [];
     const push = (arr, i) => { if (typeof arr?.[i] === 'string' && /^https?:\/\//.test(arr[i])) handles.push({ get: () => arr[i], set: (v) => { arr[i] = v; } }); };
@@ -157,32 +170,29 @@ function makeMaterializeStub(timeline, seen, stats = { materialize: 0 }) {
     }
     for (const g of (payload.goodsLayerDecorationReqs ?? [])) for (const it of (g.contentList ?? [])) if (typeof it.imgUrl === 'string') handles.push({ get: () => it.imgUrl, set: (v) => { it.imgUrl = v; } });
     const unique = [...new Set(handles.map((h) => h.get()))];
-    seen.push({ preCarousel: payload.carouselImageUrls.slice(0, 3), handles: handles.length, unique: unique.length });
+    const preCarousel = (payload.carouselImageUrls ?? []).slice(0, 3);
     const mapping = {};
     unique.forEach((u, i) => { mapping[u] = IMG_DST(i + 1); });
     for (const h of handles) h.set(mapping[h.get()]);
+    const postValues = handles.map((h) => h.get());
+    seen.push({
+      preCarousel,
+      handles: handles.length,
+      unique: unique.length,
+      nonAccountBefore: unique.filter((u) => !ACCOUNT_MATERIAL.test(u)).length,
+      nonAccountAfter: postValues.filter((u) => !ACCOUNT_MATERIAL.test(u)).length,
+      srcBucketHitsAfter: postValues.filter((u) => SRC_BUCKET.test(u)).length,
+      kwcdnAfter: postValues.filter((u) => KWDCDN.test(u)).length,
+    });
     log?.(`   [stub] 素材化 ${unique.length} 张`);
     timeline.push('[call] materializePayloadImages unique=' + unique.length);
     return { totalHandles: handles.length, uniqueUrls: unique.length, uploaded: unique.length, skippedByLimit: 0, replaced: handles.length, mapping };
   };
 }
 
-const imagesOf = (payload) => {
-  const out = [];
-  const push = (v) => { if (typeof v === 'string' && /^https?:\/\//.test(v)) out.push(v); };
-  (payload.carouselImageUrls ?? []).forEach(push);
-  push(payload.materialImgUrl);
-  for (const skc of (payload.productSkcReqs ?? [])) {
-    (skc.previewImgUrls ?? []).forEach(push);
-    push(skc.colorImageUrl);
-    for (const sku of (skc.productSkuReqs ?? [])) push(sku.thumbUrl);
-  }
-  for (const g of (payload.goodsLayerDecorationReqs ?? [])) for (const it of (g.contentList ?? [])) push(it.imgUrl);
-  return out;
-};
+const tpl = templateForMeat(meatA);
 
 // ── AT-L1-04 演练：零真写、只派发 product/query ────────────────────────────
-const tpl = templateForMeat(meatA);
 {
   const timeline = [];
   const stats = { materialize: 0 };
@@ -201,7 +211,7 @@ const tpl = templateForMeat(meatA);
       && calls.productDetail === 1 && calls.draftAdd === 0 && calls.draftSave === 0
       && stats.materialize === 0 && calls.realPublish === 0 && calls.queryOrSaveSpec === 0
       && !timeline.some((t) => /REAL-PUBLISH|materializePayloadImages/.test(t)),
-    `ok=${r?.ok} msg=${String(r?.message).slice(0, 110)}… calls=${JSON.stringify(calls)} materializeStub=${stats.materialize}`,
+    `ok=${r?.ok} msg=${String(r?.message).slice(0, 100)}… calls=${JSON.stringify(calls)} materializeStub=${stats.materialize}`,
     'G4 硬约束（不得真发布）/ R-09');
 }
 
@@ -211,7 +221,7 @@ const tpl = templateForMeat(meatA);
   const seen = [];
   const stats = { materialize: 0 };
   const { client, calls } = makeClient(tpl, timeline);
-  const cap = captureConsole();
+  const cap = captureConsole(timeline); // 清单行与被测代码事件混排 → 可断言「清单在真写之前」
   let r;
   try {
     r = await def.runItem(
@@ -224,14 +234,14 @@ const tpl = templateForMeat(meatA);
     '真执行（真实肉 + 真执行器 + 注入 client）：素材化恰 1 次 → draft/add → 注入 productDraftId → draft/save 各 1 次，返回「已存草稿 <id>」',
     r?.ok === true && calls.draftAdd === 1 && calls.draftSave === 1 && stats.materialize === 1
       && /已存草稿 987654321/.test(String(r.message)) && /未做真发布/.test(String(r.message)),
-    `ok=${r?.ok} msg=${String(r?.message).slice(0, 130)}… calls=${JSON.stringify(calls)}`,
+    `ok=${r?.ok} msg=${String(r?.message).slice(0, 120)}… calls=${JSON.stringify(calls)}`,
     'G4 draft-only 终态');
   c.check('AT-L1-06',
     '负向断言：整条真执行链路对平台**真上架端点**的调用数为 0（行为级）',
     calls.realPublish === 0 && !timeline.some((t) => /REAL-PUBLISH/.test(t)),
     `realPublish=${calls.realPublish} timeline 命中=${timeline.filter((t) => /REAL-PUBLISH/.test(t)).length}`,
     'G4 硬约束（不得真发布）');
-  const manifestIdx = timeline.findIndex((t) => /将调用 POST .*draft\/add/.test(t));
+  const manifestIdx = timeline.findIndex((t) => /将调用 POST .*draft/.test(t));
   const firstWriteIdx = timeline.findIndex((t) => t.startsWith('[call] ' + K_DRAFT_ADD));
   const manifestHasFacts = timeline.some((t) => /【写入清单】/.test(t))
     && timeline.some((t) => /sources: price=/.test(t))
@@ -239,25 +249,26 @@ const tpl = templateForMeat(meatA);
     && timeline.some((t) => /sizeTemplateIds=/.test(t))
     && timeline.some((t) => /provenance\.notAvailable=/.test(t));
   c.check('AT-L1-07',
-    '真写前打印写入清单（含 notAvailable/counts/sources/sizeTemplateIds/换算），且清单行出现在 draft/add **之前**',
+    '真写前打印写入清单（含 notAvailable/counts/sources/sizeTemplateIds），且清单行出现在 draft/add **之前**',
     manifestIdx !== -1 && firstWriteIdx !== -1 && manifestIdx < firstWriteIdx && manifestHasFacts,
     `manifestIdx=${manifestIdx} < draftAddIdx=${firstWriteIdx}；清单含 facts=${manifestHasFacts}`,
     '本步硬约束「每次真写前打印写入清单」');
-
-  const preImgs = seen[0]?.preCarousel ?? [];
-  const matCall = timeline.find((t) => /materializePayloadImages unique=/.test(t)) ?? '';
+  const seen0 = seen[0];
   c.check('AT-L1-08',
-    '图片位全部素材化：素材化输入=**真实采集轮播 URL**，输出后发布体图位无本账号外 bucket URL（kwcdn 残留 0）',
-    seen.length === 1 && preImgs.length === 3 && preImgs.every((u) => /kwcdn\.com/.test(u))
-      && seen[0].unique >= 10 && /unique=\d+/.test(matCall)
-      && calls.draftSave === 1 && !/素材化未完成/.test(String(r?.message)),
-    `素材化输入前 3 张=${preImgs.map((u) => u.slice(-24)).join(',')} uniqueUrls=${seen[0]?.unique} handles=${seen[0]?.handles} 未被「素材化未完成」拦下=${!/素材化未完成/.test(String(r?.message))}`,
+    '图片位全部素材化：素材化输入=**真实采集源站图 URL**，输出后非本账号素材 URL 数 = 0（源站桶残留 0）',
+    seen.length === 1 && (seen0?.preCarousel ?? []).length === 3
+      && seen0.preCarousel.every((u) => /kwcdn\.com\/product\//.test(u))
+      && seen0.unique >= 10
+      && seen0.nonAccountBefore === seen0.unique && seen0.nonAccountAfter === 0
+      && seen0.srcBucketHitsAfter === 0 && seen0.kwcdnAfter === 0
+      && calls.draftSave === 1 && !/素材化未完成/.test(String(r.message)),
+    `输入前 3 张=${seen0.preCarousel.map((u) => u.slice(-24)).join(',')} uniqueUrls=${seen0.unique} handles=${seen0.handles} 非账号素材 前/后=${seen0.nonAccountBefore}/${seen0.nonAccountAfter} 源站桶残留=${seen0.srcBucketHitsAfter} kwcdn 残留=${seen0.kwcdnAfter}`,
     'R-09');
 }
 
-// ── AT-L1-09/10 骨架来自模板 / 肉来自采集（用交付返回的清单 + 直接构造对照）──
+// ── AT-L1-09/10 骨架来自模板 / 肉来自采集（直接构造对照，逐字段取值）─────────
 {
-  const specDims = meatA.skuSpecs.map((d) => d.parentSpecId);
+  const dims = meatA.skuSpecs.map((d) => String(d.parentSpecId));
   const built = await merge.buildMergedPayload({
     templateDetail: tpl,
     meat: meatA,
@@ -268,7 +279,7 @@ const tpl = templateForMeat(meatA);
   const p = built.payload;
   const sku = p.productSkcReqs[0].productSkuReqs[0];
   c.check('AT-L1-09',
-    '骨架字段逐项来自模板：lastCatId=模板最深类目 12253 / sizeTemplateIds=模板值 / productPropertyReqs 投影模板属性 / 尺寸重量回退模板值',
+    '骨架字段逐项来自模板：lastCatId=模板最深类目 12253 / sizeTemplateIds=模板值 / productPropertyReqs 投影模板属性 / 尺寸重量与价格回退模板值',
     Number(p.lastCatId) === 12253
       && JSON.stringify(p.sizeTemplateIds) === JSON.stringify(tpl.sizeTemplateIds)
       && p.productPropertyReqs[0]?.propValue === '机洗'
@@ -283,33 +294,31 @@ const tpl = templateForMeat(meatA);
     p.productName === meatA.productName
       && JSON.stringify(p.carouselImageUrls) === JSON.stringify(meatA.carouselImageUrls)
       && sku.thumbUrl === meatA.skuRows[0].skuImage
-      && p.productSpecPropertyReqs.map((x) => String(x.parentSpecId)).join(',') === specDims.join(',')
-      && p.productSpecPropertyReqs.map((x) => x.specName).join('|') === meatA.skuRows.map((r) => r.specs[String(specDims[0])]).join('|')
+      && p.productSpecPropertyReqs.length === meatA.skuRows.length
+      && p.productSpecPropertyReqs.every((x) => String(x.parentSpecId) === dims[0])
+      && p.productSpecPropertyReqs.map((x) => x.specName).join('|') === meatA.skuRows.map((r) => r.specs[dims[0]]).join('|')
       && p.productSkcReqs[0].productSkuReqs.length === meatA.skuRows.length,
-    `name=${String(p.productName).slice(0, 20)}… 轮播=${p.carouselImageUrls.length} thumb=${String(sku.thumbUrl).slice(-24)} 规格值=${p.productSpecPropertyReqs.map((x) => x.specName).join(' / ')}`,
+    `name=${String(p.productName).slice(0, 18)}… 轮播=${p.carouselImageUrls.length} thumb=${String(sku.thumbUrl).slice(-24)} 规格值=${p.productSpecPropertyReqs.map((x) => x.specName).join(' / ')}`,
     'G4 肉来源');
 }
 
 // ── AT-L1-11 R-03 闸门：fetchStatus!==ok → 建 draft 之前 fail-closed ─────────
 {
-  const src = await new Promise((res, rej) => {
-    const D = require_('better-sqlite3');
-    const h = new D(iso.dbPath);
-    try {
-      const raw = h.prepare('SELECT detail_json FROM collected_goods WHERE goods_id = ?').get(GID_B).detail_json;
-      const env = JSON.parse(raw);
-      env.fetchStatus = 'rate_limited';
-      env.fetchError = { errorCode: 406008, httpStatus: 429, message: 'fixture: 限流' };
-      h.prepare('INSERT OR REPLACE INTO collected_goods (goods_id, title, keyword, first_seen, last_seen, detail_json) VALUES (?,?,?,?,?,?)')
-        .run('FIXTURE-RATE-LIMITED', 'fixture 行（副本库专用）', 'fixture', '2026-10-31T00:00:00Z', '2026-10-31T00:00:00Z', JSON.stringify(env));
-      res('inserted');
-    } catch (e) { rej(e); } finally { h.close(); }
-  });
+  const D = require_('better-sqlite3');
+  const h = new D(iso.dbPath);
+  try {
+    const raw = h.prepare('SELECT detail_json FROM collected_goods WHERE goods_id = ?').get(GID_B).detail_json;
+    const env = JSON.parse(raw);
+    env.fetchStatus = 'rate_limited';
+    env.fetchError = { errorCode: 406008, httpStatus: 429, message: 'fixture: 限流' };
+    h.prepare('INSERT OR REPLACE INTO collected_goods (goods_id, title, keyword, first_seen, last_seen, detail_json) VALUES (?,?,?,?,?,?)')
+      .run('FIXTURE-RATE-LIMITED', 'fixture 行（副本库专用）', 'fixture', '2026-10-31T00:00:00Z', '2026-10-31T00:00:00Z', JSON.stringify(env));
+  } finally { h.close(); }
   const timeline = [];
+  const stats = { materialize: 0 };
   const { client, calls } = makeClient(tpl, timeline);
   const cap = captureConsole();
   let r;
-  const stats = { materialize: 0 };
   try {
     r = await def.runItem(
       { client, item: { key: 'FIXTURE-RATE-LIMITED', payload: { collectGoodsId: 'FIXTURE-RATE-LIMITED' } }, options: { templateProductId: 52954041891 }, dryRun: false },
@@ -318,35 +327,126 @@ const tpl = templateForMeat(meatA);
   } finally { cap.restore(); }
   c.check('AT-L1-11',
     'R-03 闸门：fetchStatus=rate_limited 直接拒绝（消息带真实取值）且 draft/add、draft/save、素材化、真上架 全 0（fail-closed 在建 draft 之前）',
-    src === 'inserted' && r?.ok === false && /fetchStatus=rate_limited/.test(String(r.message))
+    r?.ok === false && /fetchStatus=rate_limited/.test(String(r.message))
       && calls.draftAdd === 0 && calls.draftSave === 0 && calls.realPublish === 0 && stats.materialize === 0
-      && !timeline.some((t) => /draft\/add|materializePayloadImages/.test(t)),
-    `ok=${r?.ok} msg=${String(r?.message).slice(0, 120)} calls=${JSON.stringify(calls)}`,
+      && !timeline.some((t) => /draft|materializePayloadImages/.test(t)),
+    `ok=${r?.ok} msg=${String(r?.message).slice(0, 130)} calls=${JSON.stringify(calls)}`,
     'R-03 / R-11');
 }
 
-// ── AT-L1-12 formatWriteManifest 纯函数口径 ────────────────────────────────
+// ── AT-L1-12 formatWriteManifest 纯函数口径（含换算行）──────────────────────
 {
+  // 真实两行的价格/尺寸重量都是 null → 无换算项；另取同源**带价肉**验证「换算行确实被打印」
+  const pricedMeat = { ...meatA, skuRows: meatA.skuRows.map((r) => ({ ...r, supplierPrice: 8.64, suggestedPrice: 22.8 })) };
   const built = await merge.buildMergedPayload({
-    templateDetail: tpl, meat: meatA, templateProductId: 52954041891, resolveSpecId: async () => 7001, enrich: async () => [],
+    templateDetail: tpl, meat: pricedMeat, templateProductId: 52954041891, resolveSpecId: async () => 7001, enrich: async () => [],
   });
   built.payload.productDraftId = 987654321;
-  const lines = def_mod.formatWriteManifest({ ...built.manifest, fetchStatus: 'ok', materialized: { totalHandles: 22, uniqueUrls: 11, uploaded: 11, skippedByLimit: 0 } }, built.payload);
+  const lines = def_mod.formatWriteManifest(
+    { ...built.manifest, fetchStatus: 'ok', materialized: { totalHandles: 22, uniqueUrls: 11, uploaded: 11, skippedByLimit: 0 } },
+    built.payload,
+  );
   const text = lines.join('\n');
+  const convLines = lines.filter((l) => /^\s*\[换算\]/.test(l));
   c.check('AT-L1-12',
-    'formatWriteManifest：逐条给出 fetchStatus/notAvailable/counts/换算 factor/sources/sizeTemplateIds/素材化统计，末行落到 draft/add → draft/save（含 productDraftId）',
+    'formatWriteManifest：逐条给出 fetchStatus/notAvailable/counts/换算 factor(assumed)/sources/sizeTemplateIds/素材化统计，末行落到 draft/add → draft/save（含 productDraftId）',
     lines.length >= 12 && /fetchStatus=ok/.test(text) && /provenance\.notAvailable=\[/.test(text)
-      && /counts: skc=1 sku=2/.test(text) && /\[换算\]/.test(text)
+      && /counts: skc=1 sku=2/.test(text)
+      && /\[换算\] supplierPrice: 8.64 → factor=100（assumed=true/.test(text)
+      && /\[换算\] suggestedPrice: 22.8 → factor=100/.test(text) && convLines.length === 4
       && /图片素材化：totalHandles=22 uniqueUrls=11 uploaded=11/.test(text)
-      && /将调用 POST .*draft\/add.*draft\/save/.test(text) && /productDraftId=987654321/.test(text),
-    `${lines.length} 行；末行=${lines[lines.length - 1].slice(0, 120)}`,
+      && /将调用 POST .*draft.*save/.test(text) && /productDraftId=987654321/.test(text),
+    `${lines.length} 行；换算行=${convLines.length} 条；末行=${lines[lines.length - 1].slice(0, 100)}`,
     '本步硬约束（写入清单）');
+}
+
+// ── AT-L1-15 【缺陷取证】R-09 守卫把**真实本账号素材 URL** 误判为源站图 ──────
+// 事实：真实 store_image 返回的素材 URL 形如 https://img.kwcdn.com/product/<本账号hash>/x.jpg
+//   （见 L2 的 AT-L2-02 实测输出），与源站图 https://img.kwcdn.com/product/<源站hash>/y.jpg **同 host 同路径形态**。
+//   runItem 的守卫是 collectImageUrls(payload).some((u) => /kwcdn/.test(u)) → 对**正确的**真实素材化结果恒为真，
+//   于是真执行在素材化之后、draft/add 之前被拒绝 —— 真实 draft/save 因此不可达。
+// 本 check 断言「期望行为」：素材化后（图位全部是本账号素材 URL）**不得**被判为「素材化未完成」。
+{
+  const timeline = [];
+  const seen = [];
+  const stats = { materialize: 0 };
+  const { client, calls } = makeClient(tpl, timeline);
+  // 用真实素材 URL 形态的桩目标（img.kwcdn.com/product/<本账号hash>/…）
+  const realShapedStub = async (_client, payload, { log } = {}) => {
+    stats.materialize++;
+    const handles = [];
+    const push = (arr, i) => { if (typeof arr?.[i] === 'string' && /^https?:\/\//.test(arr[i])) handles.push({ get: () => arr[i], set: (v) => { arr[i] = v; } }); };
+    for (let i = 0; i < (payload.carouselImageUrls?.length ?? 0); i++) push(payload.carouselImageUrls, i);
+    if (typeof payload.materialImgUrl === 'string') handles.push({ get: () => payload.materialImgUrl, set: (v) => { payload.materialImgUrl = v; } });
+    for (const skc of (payload.productSkcReqs ?? [])) {
+      for (let i = 0; i < (skc.previewImgUrls?.length ?? 0); i++) push(skc.previewImgUrls, i);
+      if (typeof skc.colorImageUrl === 'string') handles.push({ get: () => skc.colorImageUrl, set: (v) => { skc.colorImageUrl = v; } });
+      for (const sku of (skc.productSkuReqs ?? [])) if (typeof sku.thumbUrl === 'string') handles.push({ get: () => sku.thumbUrl, set: (v) => { sku.thumbUrl = v; } });
+    }
+    for (const g of (payload.goodsLayerDecorationReqs ?? [])) for (const it of (g.contentList ?? [])) if (typeof it.imgUrl === 'string') handles.push({ get: () => it.imgUrl, set: (v) => { it.imgUrl = v; } });
+    const unique = [...new Set(handles.map((h) => h.get()))];
+    const accountUrls = unique.map((_u, i) => 'https://img.kwcdn.com/product/21674a1e18/acc-' + i + '_800x800.jpeg');
+    unique.forEach((u, i) => { seen.push({ src: u, dst: accountUrls[i] }); });
+    const mapping = {};
+    unique.forEach((u, i) => { mapping[u] = accountUrls[i]; });
+    for (const h of handles) h.set(mapping[h.get()]);
+    log?.(`   [stub-real-shape] 素材化 ${unique.length} 张 → 本账号素材 URL 形态`);
+    timeline.push('[call] materializePayloadImages unique=' + unique.length);
+    return { totalHandles: handles.length, uniqueUrls: unique.length, uploaded: unique.length, skippedByLimit: 0, replaced: handles.length, mapping };
+  };
+  const cap = captureConsole();
+  let r;
+  try {
+    r = await def.runItem(
+      { client, item: { key: GID_A, payload: { collectGoodsId: GID_A } }, options: { templateProductId: 52954041891 }, dryRun: false },
+      { materialize: realShapedStub },
+    );
+  } finally { cap.restore(); }
+  const refused = /素材化未完成/.test(String(r?.message));
+  c.check('AT-L1-15',
+    'R-09 守卫：素材化后图位全为**本账号素材 URL**（img.kwcdn.com/product/<本账号hash>）时**不得**误判为「素材化未完成」（阻塞 C 已修；旧判据 /kwcdn/ 子串下此处为真红）',
+    stats.materialize === 1 && !refused && calls.draftAdd === 1,
+    `素材化 1 次（${seen.length} 张换成 ${String(seen[0]?.dst).slice(0, 52)}…），执行器返回 ok=${r?.ok}，误拒=${refused}，draftAdd=${calls.draftAdd}；消息=${String(r?.message).slice(0, 90)}`,
+    'R-09 / 阻塞 C（旧判据 /kwcdn/ 无法区分源站图与本账号素材；已于本轮修为 materialized.mapping 覆盖判据）');
+}
+
+// ── AT-L1-16 新守卫是**承重的**：素材化不完整时必须拒绝（AT-L1-15 的负向面）────
+// 与 AT-L1-15 成对：15 = 正确结果不得误拒；16 = 不完整结果必须拒绝。
+// 做法：注入一个**不替换任何图位**的素材化桩（mapping 为空、replaced=0）→ 执行器必须在 draft/add 之前拒绝。
+// 这一条同时是 M8 变异体的击杀目标：把新判据掏空后，本 check 必须转红。
+{
+  const timeline = [];
+  const noopStub = async (_client, payload) => {
+    const n = (payload?.carouselImageUrls ?? []).length
+      + (typeof payload?.materialImgUrl === 'string' ? 1 : 0)
+      + (payload?.productSkcReqs ?? []).reduce((a, skc) => a + (skc.previewImgUrls ?? []).length
+        + (typeof skc.colorImageUrl === 'string' ? 1 : 0)
+        + (skc.productSkuReqs ?? []).filter((s) => typeof s.thumbUrl === 'string').length, 0)
+      + (payload?.goodsLayerDecorationReqs ?? []).reduce((a, g) => a + (g.contentList ?? []).filter((c) => typeof c.imgUrl === 'string').length, 0);
+    timeline.push('[call] materializePayloadImages unique=' + n + '(noop，一个都不替换)');
+    return { totalHandles: n, uniqueUrls: n, uploaded: 0, skippedByLimit: n, replaced: 0, mapping: {} };
+  };
+  const { client, calls } = makeClient(tpl, timeline);
+  const cap = captureConsole();
+  let r;
+  try {
+    r = await def.runItem(
+      { client, item: { key: GID_A, payload: { collectGoodsId: GID_A } }, options: { templateProductId: 52954041891 }, dryRun: false },
+      { materialize: noopStub },
+    );
+  } finally { cap.restore(); }
+  const refused = /素材化未完成/.test(String(r?.message));
+  c.check('AT-L1-16',
+    'R-09 新守卫承重性：素材化**不完整**（mapping 为空、replaced=0）时必须在 draft/add 之前显式拒绝，且零真写',
+    r?.ok === false && refused && calls.draftAdd === 0 && calls.draftSave === 0,
+    `ok=${r?.ok} 拒绝=${refused} draftAdd=${calls.draftAdd} draftSave=${calls.draftSave} 消息=${String(r?.message).slice(0, 100)}`,
+    'R-09 / 阻塞 C 修复的承重面（M8 击杀目标）');
 }
 
 // ── AT-L1-13 源码级负向断言：draft-only，无真上架拼法 ──────────────────────
 {
   const src = readText('server/publish-from-collect-task.mjs');
-  const publishHits = countMatches(src, new RegExp(K_PUBLISH_METHOD, 'g')) + countMatches(src, new RegExp(K_PUBLISH_PATH.replace('/', '\\/'), 'g'));
+  const publishHits = countMatches(src, new RegExp(K_PUBLISH_METHOD, 'g')) + countMatches(src, new RegExp(K_PUBLISH_PATH, 'g'));
   const draftAdd = countMatches(src, /product\/draft\/add/g);
   const draftSave = countMatches(src, /product\/draft\/save/g);
   c.check('AT-L1-13',

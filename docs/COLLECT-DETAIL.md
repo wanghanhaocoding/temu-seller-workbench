@@ -45,6 +45,7 @@
   },
   "skus": {
     "skuList": "[{ skuId, isOnsale, thumbUrl, galleryId, skuExt, specs:[{ specKey, specKeyId, specValue, specValueId, specKeyShowName }] }]",
+    "skuList[].skuExt": "**对象**（真实形态；实测真库 4/4 条 SKU 均为 dict，形如 {salePrice,skuModel,isOnsale,limitQuantity,unitMainPrice}）—— **它不是货号**。发布体的 productSkuReqs[].extCode 要求 string，故 server/publish-template-merge.mjs 的 toExtCodeString 负责归一（对象内无已知货号键 → ''，与权威 collectProductPublish.js#L212 的 extcode || '' 同语义）；透传对象会让平台只回泛化的「参数错误」(errorCode 1000002)。",
     "skcList": "[{ skcId, specId, specValueId, gallery:[{ url, priority }] }]",
     "specDimensions": "[{ type, specKeyId, specKeyShowName, values:[string], valueIds:[string] }]（来自 store.formatSkuData.skuTypeValues）",
     "sku4Valid": "[…]",
@@ -383,3 +384,106 @@ node scripts/verify-all.mjs                   # 期望末行 全部验证通过�
 - 与之配套的 `OP-02`（`queryOrSaveSpec` / `queryCategoryTemplateProperties` 的完整响应 schema）与
   `OP-05`（anniston 端点是否需 `anti-content`）同样未闭合，逐条见 `contracts/COLLECT-PUBLISH-VERDICT.md#9`。
 
+
+---
+
+## 9. 采集箱数据源扩展（T1 库层：3 个可空列 + 分组表 + 侵权状态回填）
+
+> 本节是 **T1（库层）** 追加的。**只追加，不删改第 1-8 节**：第 1-8 节记的是 `detail_json` 那一次迁移，
+> 本节记的是同一张表上的**第二次**加法式迁移（供「按竞品重做采集箱页」的 T2/T3/T4 消费）。
+> 竞品列（ID / 商品信息 / 侵权状态 / 销量 / 预发布店铺 / 商品模板 / 采集时间 / 操作）与本库的对应关系：
+> `ID`=既有 `goods_id`（**不新增列**）、`预发布店铺`=**复用既有 `mall_id`**（不新增店铺列）、
+> `商品模板`=`ref_template_id`、`分组`=`group_id` + `collect_groups`、`侵权状态`=`infringement_status`。
+
+### 9.1 新增列 / 表的语义
+
+| 列 | 类型 | 可空 | 语义 | 写侧唯一入口（`server/db.mjs`） |
+|---|---|---|---|---|
+| `ref_template_id` | TEXT | 是 | 该行「引用的商品模板」id（来自模板管理模块，**不建外键**、不做存在性校验，保持可空列的轻量口径） | `bindGoodsRefTemplate(goodsId, id)` |
+| `group_id` | INTEGER | 是 | 指向 `collect_groups.id`（**不建外键**）；`NULL` = 未分组 | `assignGoodsGroup(ids, groupId)`（批量=逐行，同一事务；写前校验分组存在，拒绝悬空 id） |
+| `infringement_status` | INTEGER | 是 | 侵权状态（`0` = 采集侧返回的原始值；`NULL` = 未知 / 未检测）。由 `detail_json` 回填或行级改写 | `setGoodsInfringementStatus(goodsId, v)` |
+| `mall_id`（既有列，T1 未改其类型） | TEXT | 是 | 「预发布店铺」列**直接复用**它（实测非空 140 行），T1 只**新增**一个独立写入口 | `bindGoodsMall(goodsId, mallId)` |
+
+| 表 | 列 | 说明 |
+|---|---|---|
+| `collect_groups` | `id INTEGER PRIMARY KEY AUTOINCREMENT`、`name TEXT NOT NULL UNIQUE`、`create_time TEXT NOT NULL`、`update_time TEXT NOT NULL` | 分组表（新表）。`name` 的 `UNIQUE` 自带 1 条隐式索引 `sqlite_autoindex_collect_groups_1`；0 外键、0 触发器、0 视图 |
+
+**为什么不建索引 / 不建外键**：三条 `ADD COLUMN` 只有「可空 + 无 DEFAULT + 无 NOT NULL + 不建索引」才能在
+**不重写既有行**的前提下完成（与 §2.1 的 6 条论证同源，`DROP COLUMN` 也才可用）；外键会让 `DROP`/重建路径变复杂，
+且 `group_id` 的悬空风险已由**写侧显式校验**（`assignGoodsGroup` 抛错）与**删除分组时同事务解绑**覆盖。
+
+**读出口**：`queryGoods()` 的每个 item **新增** `refTemplateId` / `groupId` / `infringementStatus` 三个字段
+（旧字段与旧语义**一字未改**），并**新增**可选筛选参数 `groupId` / `infringementStatus`（不传 ⇒ `WHERE` 与迁移前逐字相同）；
+批量读新列为 `findCollectedExtByIds(ids)`。既有函数（`getCollectedGoodsRow` / `findCollectedBaseByIds` /
+`listCollectedSummaries` / `getGoodsDetail`）**零改动**。
+
+### 9.2 迁移与回填（幂等；实现见 `server/db.mjs`）
+
+```sql
+ALTER TABLE collected_goods ADD COLUMN ref_template_id TEXT
+ALTER TABLE collected_goods ADD COLUMN group_id INTEGER
+ALTER TABLE collected_goods ADD COLUMN infringement_status INTEGER
+CREATE TABLE IF NOT EXISTS collect_groups (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL UNIQUE,
+  create_time  TEXT NOT NULL,
+  update_time  TEXT NOT NULL
+)
+```
+
+- 实现：`export function ensureCollectBoxSchema(handle = db)`（import 期调用一次，**幂等**：逐项探测列/表，已存在即跳过），
+  失败即 `throw`（`缺列=` / `rows before -> after` 校验），**[write-manifest] 在每次真写前逐条打印**。
+- 建表文本（`CREATE TABLE IF NOT EXISTS collected_goods`）也把这三列**追加在 `detail_json` 之后**，
+  保证「新建库」与「迁移库」的 `cid` 顺序一致（与 §2.1 的「追加在最后一列」同一口径）。
+- 回填：`export function backfillInfringementStatus(handle = db)` 把 `detail_json` 里的侵权状态**提升到新列**，
+  兼容两条路径（`infringementStatus` 优先，其次 `raw.infringement_status`），值归一为 INTEGER
+  （有限数字 → 截断取整；十进制整数字符串 → `Number`；其余（`null` / `''` / 中文 / 对象）**不回填**，
+  并打印 `⚠ 非法值行数=`，**绝不静默写成 0**）。`UPDATE` **只写 `infringement_status` 一列**
+  （`WHERE goods_id = ?`），不动其余 12 列、不动 `detail_json`；幂等（只处理该列为 `NULL` 的行）。
+- 归一函数单独导出：`normalizeInfringementStatus(value)`（回填与行级写侧共用同一套规则）。
+- 落地顺序（与 §2.4 同构）：① 先备三件套 → ② 副本/`check` 脚本上验 → ③ 才在真库上触发：
+  `node --input-type=module -e "await import('./server/db.mjs')"`。
+
+**真库（`data/temu.db`）T1 实测**：
+
+| 项 | 值 |
+|---|---|
+| 迁移前 → 迁移后列数 | 13 → **16**；迁移前后 `COUNT(*)` 均 **312** |
+| 新增表 | `collect_groups`（4 列，1 条 UNIQUE 隐式索引） |
+| 回填 | `detail_json` 非空 174 行中 **172 行**有侵权状态（两路径同时存在），`updated=172`；值全为整数 `0` |
+| 既有 12 列 | 全表 12 列 sha256 = `218cc56844aa477c7420e392ea1cda3836d1c7ccba835501dc21df3ac115e641`（与迁移前**逐字节相同**，diff=0；`goods_id` 集合 sha256 = `20ae6fdc…2544`） |
+| 二次/三次运行 | 均 `[migrate] … 已存在，跳过` + `[backfill] … 已回填，跳过`（幂等） |
+
+### 9.3 回滚（与 `scripts/rollback-detail-json.mjs` **同一口径**）
+
+`scripts/rollback-detail-json.mjs` 只认 `detail_json` 那一列（本 T1 **不改该脚本**，它正被另一任务引用）；
+本节新增的列/表**沿用它的三档口径**（同一语义、同一安全边界：DDL 只跑在 `fs.mkdtempSync` 副本上、永不直改真库）：
+
+| 档 | 对 T1 新增列/表的等价操作 | 丢数据？ | 需要 DDL？ | 前置条件 |
+|---|---|---|---|---|
+| **functional（首选）** | **发一版不读取/不写入 `ref_template_id` / `group_id` / `infringement_status` / `collect_groups` 的代码**。列与表留在库里、数据全保留、无 DDL、无锁冲突 | 否 | 否 | 无 |
+| **structural** | `ALTER TABLE collected_goods DROP COLUMN ref_template_id` / `… group_id` / `… infringement_status` + `DROP TABLE collect_groups`。**需 `--confirm` 与器具（三件套）备份**；`DROP COLUMN` 要求该列未被索引/唯一/主键/外键/视图/触发器引用（本设计满足） | **是**（新建的分组与绑定信息永久丢失） | 是 | 必须先 `node scripts/backup-temu-db.mjs`（db+wal+shm 三件套） |
+| **fallback** | 表重建（12 列原样 + 4 个索引），仅当 `DROP COLUMN` 不可用 | 是（重建只搬 12 列） | 是 | 同 structural |
+
+> ⚠️ **口径提醒（不静默）**：`rollback-detail-json.mjs --verify-ddl` 与另两个脚本把
+> 「复位后列数」写死为 **12 / 13**（`scripts/rollback-detail-json.mjs:184`、`scripts/check-collect-detail.mjs:307,330`、
+> `scripts/check-collect-publish-e2e.mjs:343,352`）。T1 在真库上加了 3 列后，这些断言**必然实测红**
+> （`复位后列数 15 != 12` / `副本列数 16 期望 12 或 13`）。本 T1 **未改**这三个脚本（它们由另一并发任务持有）；
+> 待其把断言改为「12 列口径不受新列影响 / 列数 ≥13」后即可复绿。**这不削弱任何数据不变量**：
+> 「迁移前快照 138 行 12 列逐字节不变」这条真正的判据（`scripts/lib/pre-migrate-snapshot.mjs`）仍然全绿。
+
+### 9.4 T1 验收（离线、真库只读）
+
+```bash
+node scripts/check-collect-box-schema.mjs     # 期望末行 OK collect-box-schema 6/6（exit 0）
+```
+
+6 个断言组：`migration-idempotent`（复位副本 13→16 列 + 新表，跑两次结果一致）/ `preserved-12-cols`
+（快照 138 行子集 + 本轮开跑前基线 `312 行 / idsSha256 / fp12`，**diff=0**）/ `backfill-matches-detail`
+（回填行数 **172** = `detail_json` 里确有侵权状态的行数，**本地独立解析**，逐行比对 + SQLite 类型全为 integer；
+空列副本首次 172、二次 0）/ `schema-shape`（可空/无 DEFAULT/类型/0 外键/0 触发器/0 视图/索引仍 5 条）/
+`groups-crud-and-bind`（分组 CRUD + 行级绑定 模板/店铺/侵权 + 批量设置分组；写操作**不碰 12 列**）/
+`real-db-guard`（真库 `16 列 / collect_groups / 已回填 172` + 三件套 sha256 `unchanged=true`）。
+
+脚本命名用 `check-` 前缀（与 §7.1 同一理由）：**不进 `npm test` 的分母**，`scripts/verify-all.mjs`
+逐字节未改（sha256 仍为 `48cd8151140f6393bf22589d8a4d91a0434f40c0f9e5af0bf0286457195c7982`）。

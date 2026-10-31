@@ -168,7 +168,19 @@ export function fetchCertificates() {
 
 /** ── 采集商品库 ────────────────────────── */
 
-/** 采集库列表 */
+/**
+ * 采集库列表（GET /api/collect）。
+ * 筛选参数与导出口径**同一份**（服务端 collectFiltersFromQuery，避免导出结果与页面不一致）：
+ *   · 既有：page / size / q / keyword / minPrice / maxPrice / minSales / sort
+ *   · `goodsId` + `goodsIdMode`：页面「ID」与「来源ID」两格**共用**；
+ *     mode = 'both'（默认，精确或子串）/ 'exact'（走主键索引）/ 'fuzzy'（子串）
+ *   · `extcode` + `extcodeMode`：货号（不在任何列里，服务端从 detail_json 提取）
+ *   · `groupId`：本地分组
+ *   · `infringementStatus`：整数，或字符串 'unset'（未检测）
+ *   · `firstSeenStart` / `firstSeenEnd`（别名 start / end）：采集时间范围，可传 YYYY-MM-DD（end 含当天）或 ISO 时间
+ * 筛选值非法 → 服务端 400（INVALID_FILTER）+ 具体原因，**不静默忽略**该条件
+ *   （时间归一见 server/db.mjs 的 normalizeFirstSeenBound）。
+ */
 export function fetchCollectedGoods(params = {}) {
   return http.get('/api/collect', { params });
 }
@@ -183,12 +195,12 @@ export function fetchPublishStatus(params = {}) {
   return http.get('/api/collect/publish-status', { params });
 }
 
-/** 导入采集结果 */
-export function importCollected(items) {
-  return http.post('/api/collect/import', { items });
-}
-
-/** 导入扩展/剪贴板回传的原始页面数据（服务端 buildDetail 规范化后按详情门禁落库） */
+/**
+ * 导入扩展/剪贴板回传的原始页面数据（服务端 buildDetail 规范化后按详情门禁落库）。
+ * 这是采集页写入的**唯一**前端入口：扩展/剪贴板 → 本函数 → POST /api/collect/import-raw。
+ * 注：先前并列的 `importCollected`（POST /api/collect/import）在 src/ 与 extension/ 全仓无任何消费者，
+ *     属死代码（缺陷 FE-DEF-01 已登记），本文件已删除该封装。
+ */
 export function importCollectedRaw(items) {
   return http.post('/api/collect/import-raw', { items });
 }
@@ -196,6 +208,80 @@ export function importCollectedRaw(items) {
 /** 批量删除采集商品（只删本地库） */
 export function deleteCollected(goodsIds) {
   return http.post('/api/collect/delete', { goodsIds });
+}
+
+/* ── 采集箱：分组 CRUD（T2 新增）──────────────────
+ * 五个封装逐一对应 server/api-server.mjs 里同名路由，路径逐字一致。
+ * 失败一律走 http.js 响应拦截器统一 reject（Error，message = 服务端 error 字段），**不在此 try/catch 吞掉**：
+ *   重名 → 409、id 不存在 → 404、空名/超长 → 400 都原样抛出，由调用方决定怎么提示。
+ */
+
+/** 分组列表（只读；每组带商品数 goodsCount，UI 直接画下拉，不必遍历全表） */
+export function fetchCollectGroups() {
+  return http.get('/api/collect/groups');
+}
+
+/** 新建分组；重名 → 409（GROUP_NAME_TAKEN），空名/超长 → 400（绝不静默返回旧行） */
+export function createCollectGroup(name) {
+  return http.post('/api/collect/groups', { name });
+}
+
+/** 重命名分组（不改 createTime）；id 不存在 → 404，重名 → 409 */
+export function renameCollectGroup(id, name) {
+  return http.post('/api/collect/groups/rename', { id, name });
+}
+
+/**
+ * 删除分组（**级联解绑**：同一事务里把引用行的 groupId 置 NULL 再删分组）。
+ * 返回 { ok, deleted, unbound } —— `unbound` 必须显式提示用户「已解绑 N 个商品」，不要静默忽略。
+ */
+export function deleteCollectGroup(id) {
+  return http.post('/api/collect/groups/delete', { id });
+}
+
+/**
+ * 批量设置/清除分组（groupId 传 null ⇒ 解绑）。
+ * 返回 { ok, updated, goodsIds, groupId, missing }：`missing` = 传了但不存在的行数，要按失败提示。
+ * goodsIds 为空 → 400；悬空 groupId → 404（拒绝写入悬空分组）。
+ */
+export function assignCollectGroup(goodsIds, groupId = null) {
+  return http.post('/api/collect/groups/assign', { goodsIds, groupId });
+}
+
+/* ── 采集箱：行级写入（T2 新增）────────────────────
+ * 五条路由都只改目标行、成功后回最新整行 `row`（UI 无需二次拉列表）；
+ * 行不存在 → 404（updated === 0），字段非法 → 400 且**整条拒绝**（不做「跳过坏字段写其余」的部分写）。
+ */
+
+/** 行级绑定预发布店铺（写 mall_id；mallId 传 null/空串 ⇒ 解绑） */
+export function bindCollectedMall(goodsId, mallId = null) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/mall`, { mallId });
+}
+
+/** 行级绑定商品模板（写 ref_template_id；refTemplateId 传 null/空串 ⇒ 解绑） */
+export function bindCollectedRefTemplate(goodsId, refTemplateId = null) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/ref-template`, { refTemplateId });
+}
+
+/** 行级设置本地分组（groupId 传 null ⇒ 解绑；悬空 id → 404） */
+export function setCollectedGroup(goodsId, groupId = null) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/group`, { groupId });
+}
+
+/**
+ * 行级编辑（白名单：title / en_title / price / sales / tags / keyword，键名与库列名一致）。
+ * price / sales 是**整数**，price 以**分**为单位；tags 传字符串数组（或 JSON 数组字符串）。
+ * 白名单外的名字一律 400 并带原因：mall_id / group_id / ref_template_id / infringement_status
+ *   各自指向下面/上面三条专用封装；goods_id 与 first_seen 不可改。任何字段非法 → 整条请求 400，不部分写。
+ * 返回体带 editableFields（服务端 EDITABLE_GOODS_FIELDS 的键），UI 可据此渲染表单，不必在前端硬编码白名单。
+ */
+export function editCollectedFields(goodsId, fields) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/edit`, { fields });
+}
+
+/** 行级写侵权状态（status 传整数或整数字符串；null/空串 ⇒ 清空；非整数 → 400） */
+export function setCollectedInfringement(goodsId, status = null) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/infringement`, { status });
 }
 
 /** 准备采集任务 */

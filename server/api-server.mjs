@@ -12,7 +12,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
-import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists } from './db.mjs';
+import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS } from './db.mjs';
 import { EXTRACT_DETAIL, DETAIL_SCHEMA } from './detail-extract.mjs';
 // 写库门禁按命名空间引用：detail-extract.mjs 的写库前自检是 detail_json 的唯一准入点
 import * as detailExtract from './detail-extract.mjs';
@@ -363,6 +363,75 @@ function mergeImportRawItem(p, existing) {
 }
 
 // ── 路由 ──────────────────────────────────────────────
+
+/* ── 采集箱（T2）：db 错误分型 / 筛选参数解析 / 调用包装 ───────────────── */
+
+/**
+ * db.mjs 抛出的**可预期错误** → HTTP 状态；这是唯一的错误分型点。
+ *
+ * 为什么必须分型：`server/db.mjs` 的校验错误带 `code`（INVALID_INPUT / INVALID_FILTER /
+ *   GROUP_NAME_TAKEN / GROUP_NOT_FOUND），路由据此回 400 / 409 / 404 并**原样带上 message**（
+ *   用户能看到到底哪个值不合法）；其余异常一律原样上抛，走 createServer 末端的 500 分支 ——
+ *   绝不把数据库故障伪装成 400，也绝不静默吞掉。
+ */
+function mapDbError(e) {
+  if (!e) return e;
+  if (e.code === 'GROUP_NAME_TAKEN') return new ApiError(409, e.message);
+  if (e.code === 'INVALID_INPUT' || e.code === 'INVALID_FILTER') return new ApiError(400, e.message);
+  if (e.code === 'GROUP_NOT_FOUND') return new ApiError(404, e.message);
+  return e;
+}
+
+/** 同步 db 调用包装：只做错误分型，不吞异常、不改返回值 */
+function withDbErrors(fn) {
+  try {
+    return fn();
+  } catch (e) {
+    throw mapDbError(e);
+  }
+}
+
+/**
+ * `GET /api/collect`（列表）与 `GET /api/collect/export`（导出）**共用**的筛选解析。
+ *
+ * 为什么必须共用一份：两条路由的筛选项曾漂移过（导出只转发其中几个 → 导出的行与页面看到的不一致）。
+ * 参数口径：
+ *   · 既有：page / size / q / keyword / minPrice / maxPrice / minSales / sort
+ *   · `goodsId` + `goodsIdMode`：ID 与「来源ID」两格**共用**（用户裁定：ID 直接用 goods_id），
+ *     mode=both(默认，精确或子串) / exact（走主键索引）/ fuzzy（子串，全表扫）
+ *   · `extcode` + `extcodeMode`：货号（不在任何列里，从 detail_json JSON 提取；代价见 db.mjs）
+ *   · `groupId`：本地分组；`infringementStatus`：整数或字符串 `unset`（未检测）
+ *   · `firstSeenStart` / `firstSeenEnd`（别名 `start` / `end`）：采集时间范围
+ */
+function collectFiltersFromQuery(p) {
+  const str = (k) => { const v = p.get(k); return v == null || v === '' ? undefined : v; };
+  const num = (k) => (p.has(k) ? Number(p.get(k)) : undefined);
+  const groupRaw = p.get('groupId');
+  return {
+    page: Number(p.get('page') ?? 1),
+    size: Math.min(100, Number(p.get('size') ?? 20)),
+    q: str('q'),
+    keyword: str('keyword'),
+    minPrice: num('minPrice'),
+    maxPrice: num('maxPrice'),
+    minSales: num('minSales'),
+    sort: p.get('sort') || 'newest',
+    goodsId: str('goodsId'),
+    goodsIdMode: str('goodsIdMode') ?? 'both',
+    extcode: str('extcode'),
+    extcodeMode: str('extcodeMode') ?? 'both',
+    groupId: groupRaw == null || groupRaw === '' ? undefined : groupRaw,
+    infringementStatus: str('infringementStatus'),
+    firstSeenStart: str('firstSeenStart') ?? str('start'),
+    firstSeenEnd: str('firstSeenEnd') ?? str('end'),
+  };
+}
+
+/** queryGoods 的筛选校验失败（INVALID_FILTER → 400）；其余异常原样上抛（500） */
+function runQueryGoods(opts) {
+  return withDbErrors(() => queryGoods(opts));
+}
+
 const routes = {
   /** 登录状态 + 店铺信息 */
   async 'GET /api/session'() {
@@ -1157,24 +1226,67 @@ const routes = {
 
   /** ── 采集商品库 ─────────────────────────── */
 
-  /** 采集库列表 */
+  /**
+   * 采集库列表。
+   * 筛选解析收敛到 collectFiltersFromQuery（与导出一份口径）；T2 新增 goodsId / extcode /
+   *   groupId / infringementStatus / firstSeenStart|firstSeenEnd；校验失败 → 400 + 具体原因。
+   */
   async 'GET /api/collect'(url) {
-    const p = url.searchParams;
-    return queryGoods({
-      page: Number(p.get('page') ?? 1),
-      size: Math.min(100, Number(p.get('size') ?? 20)),
-      q: p.get('q') || undefined,
-      keyword: p.get('keyword') || undefined,
-      minPrice: p.has('minPrice') ? Number(p.get('minPrice')) : undefined,
-      maxPrice: p.has('maxPrice') ? Number(p.get('maxPrice')) : undefined,
-      minSales: p.has('minSales') ? Number(p.get('minSales')) : undefined,
-      sort: p.get('sort') || 'newest',
-    });
+    return runQueryGoods(collectFiltersFromQuery(url.searchParams));
   },
 
   /** 采集库统计 */
   async 'GET /api/collect/stats'() {
     return { stats: goodsStats(), keywords: goodsKeywords() };
+  },
+
+  /* ── 采集箱：分组 CRUD（T2）────────────────────── */
+
+  /** 分组列表（只读；带每组商品数，UI 直接画下拉，不必遍历全表） */
+  async 'GET /api/collect/groups'() {
+    return withDbErrors(() => ({ ok: true, groups: listCollectGroups() }));
+  },
+
+  /** 新建分组。重名 → 409（GROUP_NAME_TAKEN）；空名/超长 → 400；绝不静默返回旧行 */
+  async 'POST /api/collect/groups'(_url, _params, body) {
+    return withDbErrors(() => ({ ok: true, group: createCollectGroup(body.name) }));
+  },
+
+  /** 重命名分组（不改 create_time）。id 不存在 → 404；重名 → 409 */
+  async 'POST /api/collect/groups/rename'(_url, _params, body) {
+    return withDbErrors(() => {
+      const r = renameCollectGroup(body.id, body.name);
+      if (r.updated === 0) throw new ApiError(404, '分组不存在：' + JSON.stringify(body.id));
+      return { ok: true, ...r };
+    });
+  },
+
+  /**
+   * 删除分组（**引用处理策略 = 级联解绑**）。
+   *
+   * 同一事务里先把仍挂在该组的行的 `group_id` 置 NULL，再删分组行；返回值 `unbound` 显式记账。
+   * 为什么不选「阻断式删除」：`group_id` 无外键（保持可空列 / 无 FK 的轻量口径），
+   *   阻断会把「删组」变成 UI 上必须两步走的交互；而解绑并不丢商品数据（只丢“属于哪组”这一项），
+   *   且删除与解绑都发生在同一个事务里（要么都成、要么都不成）。
+   * **绝不静默丢数据**：`unbound` 计数随响应返回，前端可提示「已解绑 N 个商品」；
+   *   商品行本身、其它列、detail_json 一字不动。id 不存在 → 404。
+   */
+  async 'POST /api/collect/groups/delete'(_url, _params, body) {
+    return withDbErrors(() => {
+      const r = deleteCollectGroup(body.id);
+      if (r.deleted === 0) throw new ApiError(404, '分组不存在：' + JSON.stringify(body.id));
+      return { ok: true, ...r };
+    });
+  },
+
+  /** 批量设置/清除分组（`groupId: null` ⇒ 解绑）。悬空 groupId → 404；`missing` = 传了但不存在的行数 */
+  async 'POST /api/collect/groups/assign'(_url, _params, body) {
+    const goodsIds = Array.isArray(body.goodsIds) ? body.goodsIds.map(String).filter(Boolean) : [];
+    if (!goodsIds.length) throw new ApiError(400, 'goodsIds 不能为空');
+    return withDbErrors(() => {
+      const r = assignGoodsGroup(goodsIds, body.groupId ?? null);
+      return { ok: true, ...r, missing: r.goodsIds.length - r.updated };
+    });
   },
 
   /**
@@ -1325,6 +1437,71 @@ const routes = {
     };
   },
 
+  /* ── 采集箱：行级写入（T2）────────────────────────
+   * 共性：① 全部只改目标行（单行 UPDATE，WHERE goods_id = ?）；
+   *       ② 写前由 db.mjs 打 [write-manifest]（可审计、不静默）；
+   *       ③ 行不存在 → 404（updated === 0）；④ 成功后回最新整行 `row`（UI 无需二次拉列表）；
+   *       ⑤ 自然落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内（未新增免鉴权旁路）。
+   */
+
+  /** 行级绑定预发布店铺（写既有 `mall_id` 列；空串/null ⇒ 解绑） */
+  async 'POST /api/collect/goods/:goodsId/mall'(_url, params, body) {
+    return withDbErrors(() => {
+      const r = bindGoodsMall(params.goodsId, body.mallId ?? null);
+      if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + r.goodsId);
+      return { ok: true, ...r, row: getGoodsRowById(r.goodsId) };
+    });
+  },
+
+  /** 行级绑定商品模板（写 `ref_template_id`；空串/null ⇒ 解绑） */
+  async 'POST /api/collect/goods/:goodsId/ref-template'(_url, params, body) {
+    return withDbErrors(() => {
+      const r = bindGoodsRefTemplate(params.goodsId, body.refTemplateId ?? null);
+      if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + r.goodsId);
+      return { ok: true, ...r, row: getGoodsRowById(r.goodsId) };
+    });
+  },
+
+  /** 行级设置本地分组（`groupId: null` ⇒ 解绑；悬空 id → 404 GROUP_NOT_FOUND） */
+  async 'POST /api/collect/goods/:goodsId/group'(_url, params, body) {
+    return withDbErrors(() => {
+      const r = assignGoodsGroup([params.goodsId], body.groupId ?? null);
+      if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + String(params.goodsId));
+      return { ok: true, ...r, row: getGoodsRowById(String(params.goodsId)) };
+    });
+  },
+
+  /**
+   * 行级编辑（**白名单**：title / en_title / price / sales / tags / keyword）。
+   *
+   * body `{fields: {...}}`。白名单外的名字一律 400 且**带原因**：
+   *   · `goods_id` / `first_seen` → 「主键不可改」/「首次采集时间不可改」
+   *   · `mall_id` / `group_id` / `ref_template_id` / `infringement_status` → 指向各自专用路由
+   *   · 其它未知名字 → 「未知字段」
+   * 任何字段非法（类型/范围/长度）都是**整条请求 400**，不做「跳过坏字段写其余」（那就是静默部分写）。
+   * 行不存在 → 404。`price` 以**分**为单位（整数）。
+   */
+  async 'POST /api/collect/goods/:goodsId/edit'(_url, params, body) {
+    const fields = body && typeof body === 'object' ? (body.fields ?? null) : null;
+    if (fields == null || typeof fields !== 'object' || Array.isArray(fields)) {
+      throw new ApiError(400, 'fields 必须是 JSON 对象（body 形如 {"fields":{"title":"…"}}）');
+    }
+    return withDbErrors(() => {
+      const r = updateGoodsFields(params.goodsId, fields);
+      if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + r.goodsId);
+      return { ok: true, ...r, editableFields: Object.keys(EDITABLE_GOODS_FIELDS) };
+    });
+  },
+
+  /** 行级写侵权状态（写 `infringement_status`；null/空串 ⇒ 清空；非整数 → 400） */
+  async 'POST /api/collect/goods/:goodsId/infringement'(_url, params, body) {
+    return withDbErrors(() => {
+      const r = setGoodsInfringementStatus(params.goodsId, body.status ?? null);
+      if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + r.goodsId);
+      return { ok: true, ...r, row: getGoodsRowById(r.goodsId) };
+    });
+  },
+
   /** 采集：返回页面提取脚本（由调用方在浏览器执行后回传） */
   async 'POST /api/collect/prepare'(url, params, body) {
     const kws = Array.isArray(body.keywords) ? body.keywords.filter(Boolean) : [];
@@ -1361,20 +1538,18 @@ const routes = {
     };
   },
 
-  /** 导出 CSV */
+  /** 导出 CSV（筛选项与列表**同一份解析**：collectFiltersFromQuery，避免导出结果与页面不一致） */
   async 'GET /api/collect/export'(url) {
     const p = url.searchParams;
+    const base = collectFiltersFromQuery(p);
     const rows = [];
     let page = 1;
     while (true) {
-      const r = queryGoods({
-        page, size: 500,
-        keyword: p.get('keyword') || undefined,
-        q: p.get('q') || undefined,
-        minPrice: p.has('minPrice') ? Number(p.get('minPrice')) : undefined,
-        maxPrice: p.has('maxPrice') ? Number(p.get('maxPrice')) : undefined,
-        minSales: p.has('minSales') ? Number(p.get('minSales')) : undefined,
-        sort: p.get('sort') || 'sales_desc',
+      const r = runQueryGoods({
+        ...base,
+        page,
+        size: 500, // 导出走大页，与列表的 100 上限无关
+        sort: p.get('sort') || 'sales_desc', // 导出默认按销量降序（既有口径，未改）
       });
       rows.push(...r.items);
       if (rows.length >= r.total || !r.items.length || page > 100) break;
@@ -1496,7 +1671,7 @@ function streamWorkbenchImage(res, url, cors) {
     res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes, 'Cache-Control': 'no-store', ...cors });
     res.end(content);
   } catch (e) {
-    json(res, 404, { error: e.message }, cors);
+    json(res, 404, { ok: false, error: e.message, message: e.message }, cors);
   }
 }
 
@@ -1507,7 +1682,8 @@ function streamImage(res, url, cors, reader) {
     res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes, 'Cache-Control': 'no-store', ...cors });
     res.end(content);
   } catch (e) {
-    json(res, e instanceof SensenovaError ? e.status : 500, { error: e.message }, cors);
+    const st = e instanceof SensenovaError ? e.status : 500;
+    json(res, st, { ok: false, error: e.message, message: e.message }, cors);
   }
 }
 
@@ -1557,7 +1733,7 @@ const server = http.createServer(async (req, res) => {
       if (origin.startsWith('chrome-extension://')) {
         console.warn('[cors] 拒绝未授权扩展来源 ' + origin + '（如为你的采集扩展，把它加到 ALLOWED_ORIGINS）');
       }
-      return json(res, 403, { error: '来源不允许' }, cors);
+      return json(res, 403, { ok: false, error: '来源不允许', message: '来源不允许' }, cors);
     }
 
     // 握手：前端用它换取访问令牌（只放行本机前端来源；恶意页面读不到响应）
@@ -1567,7 +1743,7 @@ const server = http.createServer(async (req, res) => {
 
     // 其余接口一律要求令牌
     if (req.headers['x-api-token'] !== API_TOKEN) {
-      return json(res, 401, { error: '缺少或错误的 X-API-Token' }, cors);
+      return json(res, 401, { ok: false, error: '缺少或错误的 X-API-Token', message: '缺少或错误的 X-API-Token' }, cors);
     }
 
     // 二进制接口（图片预览 / 参考图上传）要在统一 JSON 序列化之前处理掉
@@ -1582,7 +1758,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const hit = matchRoute(req.method, url.pathname);
-    if (!hit) return json(res, 404, { error: 'Not Found' }, cors);
+    if (!hit) return json(res, 404, { ok: false, error: 'Not Found', message: 'Not Found' }, cors);
 
     const body = req.method === 'POST' ? await readBody(req) : {};
     const result = await hit.handler(url, hit.params, body);
@@ -1598,7 +1774,10 @@ const server = http.createServer(async (req, res) => {
     const text = e.message ?? '';
     const msg = status !== 500 ? text : (ACTIONABLE.test(text) ? text.slice(0, 200) : '内部错误');
     try {
-      if (!res.headersSent) json(res, status, { error: msg });
+      // 失败响应统一带 `ok:false + message`（message 与 error 同值）：
+      //   · error  —— 既有前端拦截器（src/api/http.js 读 data.error）与既有断言仍在用，一字未改
+      //   · ok/message —— 统一“成败判别 + 可展示文案”口径，调用方不必分辨 4xx/5xx 就能提示用户
+      if (!res.headersSent) json(res, status, { ok: false, error: msg, message: msg });
       else res.end();
     } catch { /* 响应已不可写，忽略 */ }
   }

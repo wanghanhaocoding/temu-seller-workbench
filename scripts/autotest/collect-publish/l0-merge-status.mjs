@@ -13,6 +13,11 @@
 import { collector, load, ROOT } from './harness.mjs';
 
 const c = collector('L0');
+// 变异体/回归可能让某个断言抛异常；此时必须**仍然**产出可解析的 AUTOTEST-RESULT（把已记录的断言
+// 与终止原因一起交出来），否则「套件崩溃」会被误读成「本层通过」。
+process.on('uncaughtException', (e) => { c.check('AT-L0-ABORT', '套件在断言执行中异常终止（用例/变异体触发）', false, String(e?.stack ?? e).slice(0, 600)); c.emit({ aborted: true }); process.exit(1); });
+process.on('unhandledRejection', (e) => { c.check('AT-L0-ABORT', '套件在断言执行中异常终止（用例/变异体触发）', false, String(e?.stack ?? e).slice(0, 600)); c.emit({ aborted: true }); process.exit(1); });
+
 const merge = await load('server/publish-template-merge.mjs');
 const status = await load('server/publish-status.mjs');
 
@@ -268,6 +273,50 @@ const meatOf = (env, row = {}) => merge.meatFromDetailJson(env, row);
       && m0msg === 'pass' && m1msg === 'pass' && /多\[siteSupplierPrices/.test(m1Wrong),
     `ok=${okMsg} extra=${extraMsg.slice(0, 60)} missing=${missingMsg.slice(0, 60)} m1@0=${m1Wrong.slice(0, 70)}`,
     'ARCH-001');
+}
+
+// ── AT-L0-20/21 货号值类型（阻塞 D）：真实 skuExt 是“对象”而不是货号 ─────
+// 夹具直接取**真库的真实形态**（真库 4/4 条 SKU 全为 dict），**不再手写字符串假形态** ——
+// 上一轮就是因为夹具写成 'EXT-1'（字符串）而真数据是对象，L0/L1 全绿、真 draft/save 必红。
+{
+  const REAL_SKU_EXT = { salePrice: '2595', skuModel: 'CPv%2Br5LWgAQz', isOnsale: '1', limitQuantity: '5', unitMainPrice: '0' };
+  const skcBase = [{ previewImgUrls: [], productSkcCarouselImageI18nReqs: [], extCode: '', mainProductSkuSpecReqs: [], productSkuReqs: [], productSkcId: 0, isBasePlate: 0, colorImageUrl: null }];
+  const skuBase = { thumbUrl: '', productSkuThumbUrlI18nReqs: [], extCode: '', currencyType: 'CNY', productSkuSpecReqs: [], productSkuId: 0, productSkuSuggestedPriceReq: {}, productSkuWhExtAttrReq: {}, productSkuMultiPackReq: {}, productSkuNonAuditExtAttrReq: {} };
+
+  const gateOk = JSON.parse(JSON.stringify(skcBase));
+  gateOk[0].productSkuReqs = [{ ...skuBase }];
+  let gateOkMsg = 'pass';
+  try { merge.assertAuthoritativeSkcSkuShape(gateOk); } catch (e) { gateOkMsg = e.message; }
+  const gateObj = JSON.parse(JSON.stringify(skcBase));
+  gateObj[0].productSkuReqs = [{ ...skuBase, extCode: REAL_SKU_EXT }];
+  let gateObjMsg = 'pass';
+  try { merge.assertAuthoritativeSkcSkuShape(gateObj); } catch (e) { gateObjMsg = e.message; }
+  const gateNull = JSON.parse(JSON.stringify(skcBase));
+  gateNull[0].productSkuReqs = [{ ...skuBase, extCode: null }];
+  let gateNullMsg = 'pass';
+  try { merge.assertAuthoritativeSkcSkuShape(gateNull); } catch (e) { gateNullMsg = e.message; }
+
+  // 肉投影必须把对象归一为 string
+  const skuListObj = JSON.parse(JSON.stringify(MEAT_OK.skus.skuList));
+  skuListObj[0].skuExt = REAL_SKU_EXT;
+  const meatObj = meatOf({ ...MEAT_OK, skus: { ...MEAT_OK.skus, skuList: skuListObj } });
+  const meatStr = meatOf(MEAT_OK);
+  const objType = typeof meatObj.skuRows[0].extCode;
+
+  c.check('AT-L0-20',
+    '门禁：assertAuthoritativeSkcSkuShape 在 extCode 为【对象】（真库真实形态）/null 时抛「值类型」错，字符串（含空串）通过',
+    gateOkMsg === 'pass' && /值类型/.test(gateObjMsg) && /实为 object/.test(gateObjMsg) && /值类型/.test(gateNullMsg),
+    `ok=${gateOkMsg} obj=${gateObjMsg.slice(0, 90)} null=${gateNullMsg.slice(0, 60)}`,
+    'ARCH-001 / 阻塞 D');
+
+  c.check('AT-L0-21',
+    '归一：meatFromDetailJson 把对象型 skuExt 投影为 string（真库形态不再透传对象）；toExtCodeString 覆盖对象/字符串/null/带货号键对象',
+    objType === 'string' && meatObj.skuRows[0].extCode === '' && meatStr.skuRows[0].extCode === 'EXT-1'
+      && merge.toExtCodeString(REAL_SKU_EXT) === '' && merge.toExtCodeString('A-1') === 'A-1'
+      && merge.toExtCodeString(null) === '' && merge.toExtCodeString({ extCode: 'B-2' }) === 'B-2'
+      && merge.toExtCodeString(12345) === '12345',
+    `对象型肉行 extCode=${JSON.stringify(meatObj.skuRows[0].extCode)}(typeof=${objType}) 字符串型=${meatStr.skuRows[0].extCode} toExtCodeString(对象)=${JSON.stringify(merge.toExtCodeString(REAL_SKU_EXT))}`,
+    '阻塞 D / 权威 collectProductPublish.js#L212');
 }
 
 // ── AT-L0-11/12/13 合并：骨架来自模板、肉覆盖、规格 memo + 富化恰 1 次 ──────

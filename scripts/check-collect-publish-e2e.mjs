@@ -34,6 +34,13 @@
  * 运行：node scripts/check-collect-publish-e2e.mjs
  * 末行：全绿 `OK collect-publish-e2e 8/8`；失败 `❌ collect-publish-e2e <n>/8`。
  *
+ * ⚠️ 列数判据的语义（与上一轮「行数写死」是同一类 bug 的第二次发作）：列数**不是**不变量 ——
+ *   `collected_goods` 已从 12 列合法扩展到 **16 列**（+ detail_json / ref_template_id / group_id / infringement_status）。
+ *   真不变量：① 基线 12 列必须全部**存在**；② detail_json 的 ADD / DROP 相对**当时真实列数** ±1；
+ *   ③ 「复位到基线」= 真实列数 −（存在 detail_json ? 1 : 0），**不是 12**；④ 额外列一律容忍，总数不作判据。
+ *   共用实现：scripts/lib/pre-migrate-snapshot.mjs（BASE_COLUMNS / assertBaselineColumnsPresent /
+ *   expectedAfterAdd / expectedAfterReset / WHY_NOT_FIXED_COLUMNS）。
+ *
  * 退出方式：`process.exitCode`（不调 `process.exit()`，避免 stdout 走管道时末行被截断）。
  */
 
@@ -56,6 +63,14 @@ const BACKUP_DIR = path.join(ROOT, 'data', '.backups', 'e2e');
 const REQ = createRequire(path.join(ROOT, 'package.json'));
 const Database = REQ('better-sqlite3');
 const CURRENT_VERSION = REQ('better-sqlite3/package.json').version;
+
+// 12 列口径 / DoD 指纹 / 迁移前快照不变量（三脚本共用的同一份实现）
+import {
+  SNAPSHOT_ROWS, EXPECTED_FP, BASE_COLUMNS,
+  assertPreservedRows, summarizePreservedRows,
+  assertBaselineColumnsPresent, columnCount as colCount, hasColumn,
+  expectedAfterAdd, expectedAfterReset, WHY_NOT_FIXED_COLUMNS,
+} from './lib/pre-migrate-snapshot.mjs';
 
 /** 前置产物守护（缺即显式报错，不静默跳过） */
 const need = (p) => {
@@ -100,25 +115,14 @@ const stage = (name, fn) => {
 
 const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-// ── 常量与只读小工具 ─────────────────────────────────────────
-/** 12 列口径（顺序即指纹键序，不得改；不含 detail_json） */
-const COLS = ['goods_id', 'title', 'en_title', 'image', 'price', 'sales', 'mall_id', 'url', 'tags', 'keyword', 'first_seen', 'last_seen'];
-/** DoD 硬约束：迁移后 12 列口径指纹必须逐字节等于这个值 */
-const EXPECTED_FP = '753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72';
-const EXPECTED_ROWS = 138;
+// ── 常量与只读小工具 ─────────────────────────────────
+/** 12 列口径指纹 / DoD 常量 / 快照行数不变量均由 scripts/lib/pre-migrate-snapshot.mjs 提供（COLS12 / EXPECTED_FP / SNAPSHOT_ROWS）*/
 const SRC_DB = path.join(ROOT, 'data', 'temu.db');
 const SRC_PARTS = ['', '-wal', '-shm'];
 
 const count = (h) => h.prepare('SELECT COUNT(*) AS n FROM collected_goods').get().n;
-const colCount = (h) => h.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('collected_goods')").get().n;
-
-/** 12 列口径指纹：逐行 JSON.stringify、无分隔符、键序 = COLS 顺序、ORDER BY goods_id */
-function fingerprint(h) {
-  const rows = h.prepare('SELECT ' + COLS.join(',') + ' FROM collected_goods ORDER BY goods_id').all();
-  const hash = crypto.createHash('sha256');
-  for (const r of rows) hash.update(JSON.stringify(r));
-  return { fingerprint: hash.digest('hex'), rows: rows.length };
-}
+/** 列数 / detail_json 在不在，一律走 lib 的单一实现（`columnCount` / `hasColumn`）—— 本脚本不再另写一份 SQL */
+const hasDetailJson = (h) => hasColumn(h, 'detail_json');
 
 /** 源库三件套 sha256（只读证据：证明本脚本从不写 data/temu.db） */
 function sourceSnapshot() {
@@ -130,12 +134,20 @@ function sourceSnapshot() {
   return snap;
 }
 
-/** 只读打开源库取「不可变数据视图」（rows / 12 列指纹 / detail_json 非空数） */
+/** 只读打开源库取「不可变数据视图」（当前行数 / 快照 138 行子集 12 列指纹 / detail_json 非空数 / 真实列数）*
+ *  指纹取**快照子集**（不是全表）：新增行总是允许，故全表指纹会随增长而变，不是不变量。
+ *  `cols` / `hasDetailJson` 是**只读**读到的当前 schema 事实，仅用于推算「副本真实列数 ±1」，**不**当不变量。 */
 function sourceDataView() {
   const h = new Database(SRC_DB, { readonly: true, fileMustExist: true });
   try {
-    const fp = fingerprint(h);
-    return { rows: fp.rows, fingerprint: fp.fingerprint, detailJsonNonNull: h.prepare('SELECT COUNT(*) AS n FROM collected_goods WHERE detail_json IS NOT NULL').get().n };
+    const g = assertPreservedRows(h, { tag: 'sourceDataView' });
+    return {
+      rows: g.currentRows,
+      fingerprint: g.subsetFingerprint,
+      detailJsonNonNull: h.prepare('SELECT COUNT(*) AS n FROM collected_goods WHERE detail_json IS NOT NULL').get().n,
+      cols: colCount(h),
+      hasDetailJson: hasDetailJson(h),
+    };
   } finally {
     h.close();
   }
@@ -310,7 +322,7 @@ function materializeStub(payload) {
 
 const kwcdnOnImagePositions = (payload) => imageHandles(payload).filter((h) => /kwcdn/.test(h.get())).length;
 
-// ── 段 ①：迁移（备份三件套 + 只读副本 ADD/幂等 + 138 行指纹 + verify-all 留证）──
+// ── 段 ①：迁移（备份三件套 + 只读副本 ADD/幂等 + 快照行级不变量 + verify-all 留证）──
 async function stageMigrate() {
   const srcDb = need('data/temu.db');
 
@@ -332,30 +344,42 @@ async function stageMigrate() {
     if (fs.existsSync(srcDb + suf)) fs.copyFileSync(srcDb + suf, path.join(COPY, 'temu.db' + suf));
   }
   const h = new Database(path.join(COPY, 'temu.db'));
-  let rows, fpBefore, fpAfter, res1, res2, colsBefore, colsAfter, cols;
+  let rows, preGuard, fpBefore, fpAfter, res1, res2, colsBefore, colsAfter, cols;
   try {
     rows = count(h);
-    expect(rows === EXPECTED_ROWS, '副本行数 ' + rows + ' != ' + EXPECTED_ROWS + '（副本必须含 -wal 内容）');
-    // 复位到 12 列基线，让「ADD COLUMN 12→13」这一分支在运行时被真正执行到（TASK-004 D2 的同一处置）
-    const hasDetail = h.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('collected_goods') WHERE name='detail_json'").get().n;
-    if (hasDetail === 1) h.exec('ALTER TABLE collected_goods DROP COLUMN detail_json');
+    // 行级不变量（**不是**写死 COUNT(*)=138）：迁移前真快照（data/.backups/pre-migrate/temu.db，138 行）
+    // 的每一行必须仍在，且 12 列逐字节不变；COUNT(*) 只增不减；新增行总是允许（采集箱会持续增长）。
+    // 为什么不能写死总数：见 scripts/lib/pre-migrate-snapshot.mjs 的文件头。
+    preGuard = assertPreservedRows(h, { tag: 'migrate 副本(复位前)' });
+    expect(preGuard.currentRows === rows, '行数自洽性失败：' + rows + ' != ' + preGuard.currentRows);
+    expect(preGuard.added >= 0, '新增行数 ' + preGuard.added + ' < 0（行被删了）');
+    // 复位到「无 detail_json」，让「ADD COLUMN」这一分支在运行时被真正执行到（TASK-004 D2 的同一处置）。
+    // 复位只 DROP 一列 ⇒ 复位后列数 = 复位前真实列数 −（存在 detail_json ? 1 : 0），**不是 12**：
+    // 活库已从 12 列合法扩展到 16 列，列数不作判据（见 WHY_NOT_FIXED_COLUMNS）。
+    const colsRaw = colCount(h);
+    const hasDetail = hasDetailJson(h);
+    if (hasDetail) h.exec('ALTER TABLE collected_goods DROP COLUMN detail_json');
     colsBefore = colCount(h);
-    expect(colsBefore === 12, '副本复位后列数 ' + colsBefore + ' != 12');
-    fpBefore = fingerprint(h);
-    expect(fpBefore.fingerprint === EXPECTED_FP, '迁移前指纹 ' + fpBefore.fingerprint + ' != ' + EXPECTED_FP);
+    assertBaselineColumnsPresent(h, { tag: 'migrate 副本复位后' });
+    const resetWant = expectedAfterReset(colsRaw, hasDetail);
+    expect(colsBefore === resetWant, '副本复位后列数 ' + colsBefore + ' != ' + resetWant + '（复位前 ' + colsRaw + ' 列，detail_json=' + hasDetail + '；列数不写死）');
+    fpBefore = assertPreservedRows(h, { tag: 'migrate ADD 前' });
 
     const { ensureDetailJsonColumn } = await import('../server/db.mjs');
     res1 = ensureDetailJsonColumn(h);            // 真跑一次迁移骨架（仅落在副本上）
     res2 = ensureDetailJsonColumn(h);            // 幂等：第二次必须 skipped
     colsAfter = colCount(h);
     cols = colsAfter;
-    fpAfter = fingerprint(h);
-    expect(colsAfter === 13, 'ADD 后列数 ' + colsAfter + ' != 13');
-    expect(res1.skipped === false && res1.before === EXPECTED_ROWS && res1.after === EXPECTED_ROWS, '首次 ADD 返回 ' + JSON.stringify(res1));
+    fpAfter = assertPreservedRows(h, { tag: 'migrate ADD 后' });
+    // 为何列数不能写死 13：ADD 的效果是相对**复位后真实列数** +1（下面一条已断言 skipped=false），见 WHY_NOT_FIXED_COLUMNS。
+    const addWant = expectedAfterAdd(colsBefore, { skipped: res1.skipped });
+    expect(colsAfter === addWant, 'ADD 后列数 ' + colsAfter + ' != ' + addWant + '（复位后 ' + colsBefore + ' + 1；列数不写死）');
+    assertBaselineColumnsPresent(h, { tag: 'migrate ADD 后' });
+    expect(res1.skipped === false && res1.before === rows && res1.after === rows, '首次 ADD 返回 ' + JSON.stringify(res1) + '，期望 before/after=' + rows);
     expect(res2.skipped === true, '二次调用应 skipped=true，实为 ' + JSON.stringify(res2));
-    expect(fpAfter.rows === EXPECTED_ROWS, 'ADD 后行数 ' + fpAfter.rows + ' != ' + EXPECTED_ROWS);
-    expect(fpAfter.fingerprint === fpBefore.fingerprint, 'ADD 改变了 12 列口径指纹（有行被重写）');
-    expect(fpAfter.fingerprint === EXPECTED_FP, 'ADD 后指纹 ' + fpAfter.fingerprint + ' != ' + EXPECTED_FP);
+    expect(fpAfter.currentRows === rows, 'ADD 后行数 ' + fpAfter.currentRows + ' != ' + rows + '（迁移不得增删行）');
+    expect(fpAfter.subsetFingerprint === fpBefore.subsetFingerprint, 'ADD 改变了快照 138 行子集指纹（有行被重写）：' + fpBefore.subsetFingerprint + ' -> ' + fpAfter.subsetFingerprint);
+    console.log('   [migrate] ' + summarizePreservedRows(fpAfter));
   } finally {
     h.close();
   }
@@ -387,17 +411,20 @@ async function stageMigrate() {
   expect(discoveredFiles.every((f) => !/^check-/.test(f)), '本脚本竟被 verify-all 自发现（会自递归）：' + discoveredFiles.join(','));
 
   return {
+    added: preGuard.added,
     backup: { dbBytes, files: 3, shmBytes, walBytes },
     cols,
     colsAfter,
     colsBefore,
     columnAdded: res1.skipped === false,
     copyIsTmp: COPY.startsWith(os.tmpdir()),
-    fingerprint: fpAfter.fingerprint,
-    fingerprintBefore: fpBefore.fingerprint,
+    fingerprint: fpAfter.subsetFingerprint,
+    fingerprintBefore: fpBefore.subsetFingerprint,
     idempotent: res2.skipped === true,
+    preservedRows: fpAfter.subsetRows,
     rows,
     skipped: res1.skipped === true,
+    snapshotRows: fpAfter.snapshotRows,
     sourceDetailJsonPresent: srcDetailJsonPresent,
     sourceRows: srcOldest,
     verifyAll,
@@ -428,16 +455,20 @@ function stageRollback() {
   expect(structuralWithoutConfirm.exit !== 0, 'structural 无 --confirm 竟然成功（exit=' + structuralWithoutConfirm.exit + '）');
   expect(structuralWithoutConfirm.stdout.includes('拒绝执行：structural 回滚会永久丢失 detail_json 数据，需 --confirm 且先备份'), 'structural 固定拒绝文案缺失');
 
-  const parseCopy = (r, tag) => {
+  const parseCopy = (r, tag, expectCols) => {
     expect(r.exit === 0, tag + ' 退出码 ' + r.exit);
     const m = r.lastLine.match(/^OK (structural|fallback) .*cols=(\d+) rows=(\d+) fingerprint=([0-9a-f]{64})$/);
     expect(!!m, tag + ' 末行不匹配：' + r.lastLine);
-    expect(Number(m[2]) === 12 && Number(m[3]) === EXPECTED_ROWS, tag + ' cols/rows=' + m[2] + '/' + m[3]);
+    // 不变量：行数 === 源库当前行数（**不写死 138**）/ 指纹 === 快照 138 行子集指纹（DoD 常量）；
+    // cols 由调用方按其**真语义**给出（**不写死 12**，见 WHY_NOT_FIXED_COLUMNS）：
+    //   · structural = 副本真实列数 − detail_json 一列（expectedAfterReset）；
+    //   · fallback   = 重建目标的基线形状（BASE_COLUMNS.length，不是活库总数）。
+    expect(Number(m[2]) === expectCols && Number(m[3]) === viewBefore.rows, tag + ' cols/rows=' + m[2] + '/' + m[3] + '，期望 ' + expectCols + '/' + viewBefore.rows);
     expect(m[4] === EXPECTED_FP, tag + ' 指纹 ' + m[4] + ' != ' + EXPECTED_FP);
     return { cols: Number(m[2]), fingerprint: m[4], lastLine: r.lastLine, rows: Number(m[3]), exit: r.exit };
   };
-  const structuralParsed = parseCopy(structuralOnCopy, 'structuralOnCopy');
-  const fallbackParsed = parseCopy(fallbackOnCopy, 'fallbackOnCopy');
+  const structuralParsed = parseCopy(structuralOnCopy, 'structuralOnCopy', expectedAfterReset(viewBefore.cols, viewBefore.hasDetailJson));
+  const fallbackParsed = parseCopy(fallbackOnCopy, 'fallbackOnCopy', BASE_COLUMNS.length);
 
   const dataUnchanged = viewBefore.rows === viewAfter.rows
     && viewBefore.fingerprint === viewAfter.fingerprint
@@ -809,17 +840,17 @@ async function stageStatus() {
 // ─────────────────────────────────────────────────────────
 const safetyArgument = [
   '可空 + 无 DEFAULT：ALTER TABLE collected_goods ADD COLUMN detail_json TEXT 只改 sqlite_schema 文本，不重写任何表内容',
-  '无 NOT NULL：既有 138 行读回 NULL，不可能违反新 schema（不需要回填、不需要默认值）',
+  '无 NOT NULL：迁移前既有 138 行（现仍逐行存在）读回 NULL，不可能违反新 schema（不需要回填、不需要默认值）',
   '不牵连索引 / 唯一约束 / 主键 / 外键 / 视图 / 触发器：该列不建索引，实测 5 索引（含 pk 自动索引）/ 0 触发器 / 0 视图 / 无外键引用它',
   '所有读路径忽略新列：server/db.mjs 的 SELECT * 只映射具名字段，detail_json 不在映射表里，读取行为逐字节不变',
   '所有写路径仍合法：唯一写者是 server/db.mjs，INSERT 显式列 12 列，新列不参与；updateGoodsDetail 是独立单列 UPDATE',
-  '行数可断言：迁移前后 COUNT(*)=138 且 12 列口径 sha256 逐字节相等（753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72）',
+  '行级可断言（**不写死总数**）：以 data/.backups/pre-migrate/temu.db 为迁移前真快照（138 行），迁移后这 138 行在当前库**逐行 12 列逐字节不变**（缺失=0 / 字段差=0），快照 138 行子集 12 列 sha256 逐字节相等（753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72）；COUNT(*) 只增不减（本轮实测 312），**新增行总是允许**',
 ];
 
 const rollbackSteps = [
   '(a) preferred 功能回滚 —— 发一版不读 detail_json 的代码：列留库、数据全留、无 DDL、无锁冲突（node scripts/rollback-detail-json.mjs 打印，exit 0；本 E2E 实测 exit=0 且末行含「无需 DDL」）',
-  '(b) structural —— ALTER TABLE collected_goods DROP COLUMN detail_json（SQLite >= 3.35.0，实测 3.53.4 满足）：**永久丢失 detail_json 全部数据**，执行前必须先 node scripts/backup-temu-db.mjs（db+wal+shm 三件套），且该列不得被索引/唯一/主键/FK/视图/触发器引用（--mode=structural --confirm；本 E2E 只在副本上执行，13 列 -> 12 列 / rows=138 / 指纹不变）',
-  '(c) fallback 表重建副本 —— 仅当 DROP COLUMN 不可用时：BEGIN IMMEDIATE -> CREATE TABLE collected_goods_new（逐字复制 12 列含两个 NOT NULL）-> INSERT...SELECT 12 列 -> 断言 COUNT=138 否则 ROLLBACK -> DROP TABLE 旧表 -> RENAME -> 手工重建 4 个索引 -> COMMIT -> 重放 12 列 sha256 指纹（本 E2E 只在副本上执行）',
+  '(b) structural —— ALTER TABLE collected_goods DROP COLUMN detail_json（SQLite >= 3.35.0，实测 3.53.4 满足）：**永久丢失 detail_json 全部数据**，执行前必须先 node scripts/backup-temu-db.mjs（db+wal+shm 三件套），且该列不得被索引/唯一/主键/FK/视图/触发器引用（--mode=structural --confirm；本 E2E 只在副本上执行，13 列 -> 12 列 / COUNT(*) 不变 / 快照 138 行子集指纹不变）',
+  '(c) fallback 表重建副本 —— 仅当 DROP COLUMN 不可用时：BEGIN IMMEDIATE -> CREATE TABLE collected_goods_new（逐字复制 12 列含两个 NOT NULL）-> INSERT...SELECT 12 列 -> 断言 COUNT(*) === 重建前行数 否则 ROLLBACK -> DROP TABLE 旧表 -> RENAME -> 手工重建 4 个索引 -> COMMIT -> 重放 12 列 sha256 快照子集指纹（本 E2E 只在副本上执行）',
 ];
 
 const knownBoundaries = [

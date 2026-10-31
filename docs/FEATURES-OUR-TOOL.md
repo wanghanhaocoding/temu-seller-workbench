@@ -273,7 +273,7 @@
 | POST | `/api/sensenova/ref/remove` | 删一张参考图（body `{name}`） |
 | GET | `/api/sensenova/image` | 产物图预览（query `name`；回二进制，不走统一 JSON 分发） |
 | GET | `/api/sensenova/ref` | 参考图预览（query `name`；回二进制）。**同路径的 POST 是上传**：body 就是图片原始二进制、文件名走 query 的 name —— 同样不走统一 JSON 分发，因为全局请求体上限 1MB 装不下实拍图 |
-| GET | `/api/collect` | 采集库列表 |
+| GET | `/api/collect` | 采集库列表。筛选（与导出**同一份解析**）：`page/size/q/keyword/minPrice/maxPrice/minSales/sort` + **T2 新增** `goodsId`（ID 与「来源ID」两格共用；`goodsIdMode=both(默认/exact/fuzzy)`）、`extcode`（货号，detail_json 内 JSON 提取、无索引）、`groupId`、`infringementStatus`（整数或 `unset`=未检测）、`firstSeenStart/firstSeenEnd`（别名 `start/end`，采集时间范围，纯日期含当天）；非法筛选值 → 400 + 具体原因（不静默忽略） |
 | GET | `/api/collect/stats` | 采集库统计 |
 | GET | `/api/collect/publish-status` | 发布状态（只读聚合 task_log：按 goodsId 回「最新一次发布」的待发布/已演练/已建草稿/发布失败/已跳过；query 支持 taskType 与 limit） |
 | GET | `/api/collect/sources` | 采集源列表 |
@@ -289,6 +289,16 @@
 | GET | `/api/collect/goods/:goodsId/detail` | 采集商品详情（detail_json 只读；无详情返回 404） |
 | GET | `/api/collect/goods/:goodsId/exists` | 采集箱存在性查询（只读；扩展点击前预检 —— 已在箱里即跳过采集：不读页面 / 不发采集请求 / 不写库，回 `{goodsId, exists}`） |
 | POST | `/api/collect/detail/prepare` | 下发详情提取脚本（按 goodsIds） |
+| GET | `/api/collect/groups` | 采集箱分组列表（只读；含每组商品数 `goodsCount`）。回 `{ok:true, groups:[…]}` |
+| POST | `/api/collect/groups` | 新建分组；body `{name}`（去首尾空白、≤64 字）；重名 → **409**（`GROUP_NAME_TAKEN`）、空名/超长 → 400 |
+| POST | `/api/collect/groups/rename` | 重命名分组；body `{id,name}`（不改 `create_time`）；id 不存在 → 404、重名 → 409 |
+| POST | `/api/collect/groups/delete` | 删除分组；body `{id}`。**引用处理 = 级联解绑**：同一事务把仍挂在该组的行 `group_id` 置 NULL，回 `{deleted,unbound}`（**不静默丢数据**：`unbound` 随响应返回，商品行与其它列一字不动）；id 不存在 → 404 |
+| POST | `/api/collect/groups/assign` | 批量设置/清除分组；body `{goodsIds:[…], groupId}`（`groupId:null` ⇒ 解绑）；悬空 groupId → 404；回 `{updated,goodsIds,groupId,missing}` |
+| POST | `/api/collect/goods/:goodsId/mall` | **行级**绑定预发布店铺（写既有 `mall_id` 列；空串/null ⇒ 解绑）；body `{mallId}`；只改目标行、写前打 `[write-manifest]`；行不存在 → 404；回 `{ok,updated,goodsId,mallId,row}` |
+| POST | `/api/collect/goods/:goodsId/ref-template` | **行级**绑定商品模板（写 `ref_template_id`；空串/null ⇒ 解绑）；body `{refTemplateId}`；行不存在 → 404 |
+| POST | `/api/collect/goods/:goodsId/group` | **行级**设置本地分组；body `{groupId}`（null ⇒ 解绑）；悬空 id → 404 |
+| POST | `/api/collect/goods/:goodsId/edit` | **行级编辑（白名单）**；body `{fields:{…}}`，只允许 `title / en_title / price(分,整数) / sales / tags / keyword`；`goods_id`/`first_seen`（及 `mall_id`/`group_id`/`ref_template_id`/`infringement_status`）一律 400 并指明该走哪条路由；逐字段校验类型/范围/长度，非法即整条 400（**不部分写**）；行不存在 → 404；回 `{ok,updated,goodsId,fields,row,editableFields}` |
+| POST | `/api/collect/goods/:goodsId/infringement` | **行级**写侵权状态（写 `infringement_status`，供后续输入；当前无检测服务）；body `{status}`（整数；null/空串 ⇒ 清空；非法 → 400）；行不存在 → 404 |
 | GET | `/api/price-compare` | 核价列表 |
 | GET | `/api/price-compare/tabs` | 核价标签统计 |
 | GET | `/api/price-compare/:id` | 核价订单详情 |

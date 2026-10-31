@@ -193,8 +193,19 @@ export function listOfflineJobs({ limit = 20 } = {}) {
 }
 
 // ── 一次性把历史上 offline_job / offline_log 里的记录迁到通用表（幂等） ──
+//
+// 根因（2026-10-31 定位）：`offline_job` / `offline_log` 是**历史遗留表**，当前代码**建表处已不存在**
+//   （全仓 grep `CREATE TABLE ... offline_job` 无命中；当前引擎用 task-runner.mjs 建的通用表 task_job / task_log）。
+//   这两张表只残留在**老的生产库** `data/my-products.db` 里（实测存在，offline_job 3 行），
+//   而任何用 `TEMU_DB_PATH` 指向**全新库**的校验脚本（check-collect-publish-e2e 的 `import('server/tasks-all.mjs')`
+//   等）里根本没有这两张表 ⇒ 旧的 `SELECT * FROM offline_job` 必抛 `no such table: offline_job`，
+//   被 catch 吞成一行 stderr「[task] 历史任务迁移失败」——那是**假失败**，不是真断裂。
+//   处置：查询前先用 sqlite_master 探测建表侧存在性；无遗留表 = 没什么可迁，直接返回。
+const tableExists = (name) => db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name=?").get(name).n === 1;
+
 (function migrateLegacyRuns() {
   try {
+    if (!tableExists('offline_job') || !tableExists('offline_log')) return; // 无遗留表 → 无可迁（不是错误）
     const legacyJobs = db.prepare('SELECT * FROM offline_job').all();
     if (!legacyJobs.length) return;
     const exists = db.prepare('SELECT 1 FROM task_job WHERE batch_id = ?');

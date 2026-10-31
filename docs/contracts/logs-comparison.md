@@ -2,7 +2,7 @@
 
 > **本文件由 `node scripts/verify-logs-evidence.mjs` 生成，禁止手写。**
 > 任务：TASK-012（session `20261029-ralph-temu-client-clone`）。
-> 机器可读同源产物：`data/evidence/logs-comparison.json`（sha1 = `a4dc0155eed5f158ebd23b71f448881eca984884`）。
+> 机器可读同源产物：`data/evidence/logs-comparison.json`（sha1 = `f70904177504cef97600be47767b5ebf701f914d`）。
 
 **口径声明（不得放宽）**
 
@@ -20,7 +20,7 @@
 
 | 序列 | 文件名形态 | 文件数 | 解析到的日志行数 | 首个文件 | 末个文件 |
 | --- | --- | --- | --- | --- | --- |
-| app | `app-YYYYMMDD.log` | 95 | 9127731 | app-20260729.log | app-20261031.log |
+| app | `app-YYYYMMDD.log` | 95 | 9127759 | app-20260729.log | app-20261031.log |
 | core | `app-core-YYYYMMDD.log` | 95 | 306 | app-core-20260729.log | app-core-20261031.log |
 | error | `app-error-YYYYMMDD.log` | 95 | 78493 | app-error-20260729.log | app-error-20261031.log |
 | other | 其他 .log | 0 | 0 | - | - |
@@ -29,7 +29,7 @@
 - 三序列合计：**285** 个 `.log`（app=95 / core=95 / error=95 / other=0）
 - 契约声明文件数（`docDeclaredFiles`）：**279**（logs-evidence.md §1.1 把 app-core 归入 `app-*.log`，与实测三序列拆分不同 → 见 §9 discrepancies，**不静默对齐、也不据此判失败**）
 - 采样区间（取文件名日期）：`20260729` → `20261031`
-- 解析到的日志行数合计：**9206530**（严格匹配 `logs-evidence.md#1` 的行首格式）
+- 解析到的日志行数合计：**9206558**（严格匹配 `logs-evidence.md#1` 的行首格式）
 
 区间说明（R-03/R-04）：文件名日期是**采样快照**，日志目录在本轮采样后仍会继续增长；因此「本次采样没有某条记录」不构成任何否定证据。
 
@@ -102,7 +102,7 @@
 | `img.kwcdn.com` | 291719 |
 | `seller.kuajingmaihuo.com` | 74 |
 | `taojinchuhai.com` | 994 |
-| `tj.taojinchuhai.com` | 19819 |
+| `tj.taojinchuhai.com` | 19835 |
 
 只保留域名（host），**不含任何 URL 查询串**。`ads.temu.com` 未出现在域名统计中（R-03：不代表未调用，见 §10）。
 
@@ -168,7 +168,7 @@
 | `domains.taojinchuhai.com` | 986 | 994 | 8 | anchor | 计数值硬锚点超差 ±5：默认 exit 1；仅 TEMU_ANCHOR_REBASELINE=1 可重写基线（enabled=false） |
 | `exceptions.UnRetryError` | 17474 | 17584 | 110 | anchor | 计数值硬锚点超差 ±5：默认 exit 1；仅 TEMU_ANCHOR_REBASELINE=1 可重写基线（enabled=false） |
 | `logFileCount` | 279 | 285 | - | sampling | 契约 logs-evidence.md §1.1 写「282 个文件 = 279 个 app-*.log + app-error-*.log」；实测三序列为 app=95 / core=95 / error=95（合计 285）。按 R-03/R-04 记为采样快照差异：不静默对齐、也不据此判失败。 |
-| `tolerance.domains.tj.taojinchuhai.com` | 19717 | 19819 | 102 | tolerance | 契约声明值容差内（|Δ|/declared <= 0.01，实际 |Δ|/declared=0.005173）：不算失败，仅记录口径差异 |
+| `tolerance.domains.tj.taojinchuhai.com` | 19717 | 19835 | 118 | tolerance | 契约声明值容差内（|Δ|/declared <= 0.01，实际 |Δ|/declared=0.005985）：不算失败，仅记录口径差异 |
 | `tolerance.types.adsCreate` | 2773 | 2773 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.appealProductRemoved` | 76 | 76 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.collectProductInfringementDetection` | 145 | 145 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
@@ -202,7 +202,7 @@
 | 凭证类命中 | 0 |
 | 日志原文行命中 | 0 |
 | 是否阻断写盘 | false |
-| JSON sha1 | `a4dc0155eed5f158ebd23b71f448881eca984884` |
+| JSON sha1 | `f70904177504cef97600be47767b5ebf701f914d` |
 | 确定性 | 键排序 + 2 空格缩进 + 无时间戳 → 连续两次运行 sha1 相同 |
 | 复算命令 | `node scripts/verify-logs-evidence.mjs` |
 

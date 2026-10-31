@@ -337,6 +337,11 @@ export class TemuClient {
    * 仅**成功**后写 memo —— 失败（风控/网络）不得缓存成永久空值，否则一次 429
    * 会让整批富化静默降级（「不得静默失败」在缓存层的落地）。
    *
+   * 可观测留痕（G2 缺口补证）：命中与新解析各打一行结构化日志
+   *   `[spec-memo] hit  parentSpecId=<id> value=<v> specValueId=<id> memoSize=<n> hits=<n> misses=<n>`
+   *   `[spec-memo] miss parentSpecId=<id> value=<v> specValueId=<id> memoSize=<n> hits=<n> misses=<n>`
+   * 用于把「缓存命中生效」从夹具级（注入回调 + 夹具 memo）变成真机可独立观测的原始输出。
+   *
    * @param {number|string} parentSpecId
    * @param {string} specName 规格值文本
    * @returns {Promise<number|string>} result.specId（裸 id）
@@ -346,8 +351,16 @@ export class TemuClient {
       throw new Error('queryOrSaveSpec: parentSpecId 必填');
     }
     this.specMemo ??= new Map();
+    this.specMemoStats ??= { hits: 0, misses: 0 };
     const key = String(parentSpecId) + '_' + String(specName ?? '');
-    if (this.specMemo.has(key)) return this.specMemo.get(key);
+    if (this.specMemo.has(key)) {
+      const cached = this.specMemo.get(key);
+      this.specMemoStats.hits += 1;
+      console.log('[spec-memo] hit parentSpecId=' + parentSpecId + ' value=' + String(specName ?? '')
+        + ' specValueId=' + cached + ' memoSize=' + this.specMemo.size
+        + ' hits=' + this.specMemoStats.hits + ' misses=' + this.specMemoStats.misses);
+      return cached;
+    }
 
     const raw = await this.globalReq(PATH_QUERY_OR_ADD_SPEC, { parentSpecId, specName }, { rawResponse: true });
     this.#observeAnnistonFirstCall(PATH_QUERY_OR_ADD_SPEC, raw);
@@ -368,6 +381,10 @@ export class TemuClient {
       );
     }
     this.specMemo.set(key, specId);
+    this.specMemoStats.misses += 1;
+    console.log('[spec-memo] miss parentSpecId=' + parentSpecId + ' value=' + String(specName ?? '')
+      + ' specValueId=' + specId + ' memoSize=' + this.specMemo.size
+      + ' hits=' + this.specMemoStats.hits + ' misses=' + this.specMemoStats.misses);
     return specId;
   }
 
