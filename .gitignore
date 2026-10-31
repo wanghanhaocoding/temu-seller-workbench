@@ -12,7 +12,3 @@ data/
 .pi-tmp/
 __trash_probe__/
 .tests/
-
-# 第三方反混淆、逆向抓取产物（非本项目代码，体积大）
-docs/research/app-extract/
-docs/research/app-extract2/
