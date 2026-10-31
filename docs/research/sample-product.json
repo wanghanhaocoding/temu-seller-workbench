@@ -1,0 +1,1025 @@
+{
+  "categories": {
+    "cat1": {
+      "catId": 9711,
+      "catName": "家居、厨房用品",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat2": {
+      "catId": 12015,
+      "catName": "家居装饰",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat3": {
+      "catId": 12253,
+      "catName": "门口地垫",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat4": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat5": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat6": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat7": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat8": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat9": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat10": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "catType": 0
+  },
+  "supplierId": 634418231468795,
+  "productId": 52752651513,
+  "goodsId": 606726623485368,
+  "productName": "【产品】圣诞节2D平面，开山器礼物铃铛世界充满欢乐图案门垫，适合室内外使用，欢迎地毯，0.47英寸厚材质，适用于客厅、阳台、庭院、房车、露营、家居装饰",
+  "productI18nList": [],
+  "goodsI18nList": [],
+  "editTaskSupportI18nLanguages": null,
+  "productType": 1,
+  "sourceType": 0,
+  "supplierSourceType": 1000,
+  "temuSupplier": true,
+  "mainParentSpecIds": [],
+  "sizeTemplateId": null,
+  "sizeTemplateIds": null,
+  "showSizeTemplateIds": null,
+  "imageLanguageList": null,
+  "carouselImageUrls": [
+    "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+    "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+    "https://img.kwcdn.com/product/fancy/8feaad1f-8d4f-4dd6-b394-9c90a11d1bc7.jpg",
+    "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+    "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+    "https://img.kwcdn.com/product/fancy/43fb54ff-b5d8-47c4-b9f4-3ce4999c904c.jpg",
+    "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+    "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+    "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+    "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg"
+  ],
+  "guideFilePageImages": [],
+  "carouselImageI18nVOList": [],
+  "carouseVideoVOList": [],
+  "detailVideoVOList": [],
+  "materialImgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+  "outerPackageImages": [
+    {
+      "imageUrl": "https://pfs.file.temu.com/product-material-private-tag/21152341308/ef5f87f2-a2ef-4e1b-a375-9ec50e2aad1a_704x572.png",
+      "signedImageUrl": "https://agentseller.temu.com/product-material-private-tag/21152341308/ef5f87f2-a2ef-4e1b-a375-9ec50e2aad1a_704x572.png?signASM=q-sign-algorithm%3Dsha1%26q-ak%3DalSRz9ZvBtGL7cATmv5kKM5vmbzy5gmX%26q-sign-time%3D1792773040%3B1793032240%26q-key-time%3D1792773040%3B1793032240%26q-header-list%3D%26q-url-param-list%3D%26q-signature%3D96f722d882263c33b1411d7e6c342bc7d2276558"
+    }
+  ],
+  "goodsModelList": null,
+  "productPropertyList": [
+    {
+      "templatePid": 1965502,
+      "pid": 4,
+      "refPid": 20,
+      "propName": "护理说明",
+      "vid": 2211,
+      "propValue": "机洗",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965503,
+      "pid": 112,
+      "refPid": 131,
+      "propName": "形状",
+      "vid": 2463,
+      "propValue": "矩形",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965507,
+      "pid": 127,
+      "refPid": 202,
+      "propName": "编织类型",
+      "vid": 85389,
+      "propValue": "梭织",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965501,
+      "pid": 1013,
+      "refPid": 423,
+      "propName": "节假日",
+      "vid": 25073,
+      "propValue": "圣诞节",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965501,
+      "pid": 1013,
+      "refPid": 423,
+      "propName": "节假日",
+      "vid": 25074,
+      "propValue": "万圣节",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965501,
+      "pid": 1013,
+      "refPid": 423,
+      "propName": "节假日",
+      "vid": 25075,
+      "propValue": "复活节",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965501,
+      "pid": 1013,
+      "refPid": 423,
+      "propName": "节假日",
+      "vid": 25076,
+      "propValue": "光明节",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965508,
+      "pid": 2,
+      "refPid": 2016,
+      "propName": "材料",
+      "vid": 46248,
+      "propValue": "涤纶",
+      "valueUnit": "%",
+      "valueExtendInfo": "",
+      "numberInputValue": "100.00"
+    },
+    {
+      "templatePid": 1965517,
+      "pid": 1776,
+      "refPid": 3980,
+      "propName": "平方克重（g/㎡）",
+      "vid": 0,
+      "propValue": "480",
+      "valueUnit": "g/㎡",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965510,
+      "pid": 1829,
+      "refPid": 4095,
+      "propName": "是否有面积≥2.16m²的sku",
+      "vid": 69450,
+      "propValue": "否",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965511,
+      "pid": 1832,
+      "refPid": 4096,
+      "propName": "是否有最长边≥1.8msku",
+      "vid": 69452,
+      "propValue": "否",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965512,
+      "pid": 2077,
+      "refPid": 6958,
+      "propName": "材质类型",
+      "vid": 198652,
+      "propValue": "纺织品材质",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965513,
+      "pid": 2078,
+      "refPid": 6959,
+      "propName": "纺织品材质",
+      "vid": 198964,
+      "propValue": "法兰绒",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    },
+    {
+      "templatePid": 1965516,
+      "pid": 2357,
+      "refPid": 7592,
+      "propName": "商品绒毛类型",
+      "vid": 335301,
+      "propValue": "粘绒",
+      "valueUnit": "",
+      "valueExtendInfo": "",
+      "numberInputValue": ""
+    }
+  ],
+  "productSpecPropertyVOS": [],
+  "productWhExtAttr": {
+    "outerGoodsUrl": "",
+    "productCatConfig": null,
+    "productFragileLabelAttr": {
+      "isFragile": false
+    },
+    "sensitiveTransNormalFiles": [],
+    "productOuterPackage": {
+      "packageShape": 1,
+      "packageType": 2
+    },
+    "productOrigin": {
+      "countryShortName": "CN",
+      "countryName": "China",
+      "region2Id": 43000000000031
+    },
+    "productOriginCertFiles": [],
+    "copyFromProductId": null,
+    "personalizationSwitch": null,
+    "newProductCatMisplace": null,
+    "semiManagedSiteMode": null,
+    "hpHotProduct": null
+  },
+  "productLocalExtAttr": {
+    "materialMultiLanguages": [],
+    "wmsPackingCorrect": null
+  },
+  "productSaleExtAttr": {
+    "bodyShape": null,
+    "inventoryRegion": null,
+    "isManorGift": null,
+    "productSemiManaged": null,
+    "productShipment": null,
+    "productCustomizationTechnology": null,
+    "productAssembleInfo": null,
+    "productNoCharger": null,
+    "productSecondHand": null,
+    "discreetShipping": null,
+    "ipCodes": null,
+    "manufacturingLocation": {
+      "region1ShortNames": [
+        "CN"
+      ]
+    }
+  },
+  "productNonAuditExtAttr": {
+    "cosmeticInfoVO": {
+      "propertyInfoList": null
+    },
+    "productCatManagement": null,
+    "california65WarningInfoVO": {
+      "california65WarningType": null,
+      "california65ChemicalNames": null
+    }
+  },
+  "productSkcList": [
+    {
+      "productSkcId": 418816225780,
+      "extCode": "",
+      "productSkcSpecList": [
+        {
+          "parentSpecId": 0,
+          "parentSpecName": "",
+          "specId": 0,
+          "specName": "",
+          "unitSpecName": null
+        }
+      ],
+      "previewImgUrls": [
+        "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg"
+      ],
+      "productSkcCarouselImageI18nVOList": [],
+      "colorImageUrl": null,
+      "productSkcImageExtList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "imgTag": 0,
+          "isOcr": null
+        }
+      ],
+      "productSkcImageProcessExtVOList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "imgTag": 0,
+          "isOcr": false
+        }
+      ],
+      "productSkcWhExtAttr": {
+        "isBasePlate": 0
+      },
+      "productSkuList": [
+        {
+          "productSkuId": 599425584218,
+          "thumbUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "productSkuThumbUrlI18nVOList": [],
+          "productSkuSpecList": [
+            {
+              "parentSpecId": 3001,
+              "parentSpecName": "尺码",
+              "specId": 1546000,
+              "specName": "40cmX60cm",
+              "unitSpecName": null
+            }
+          ],
+          "currencyType": "CNY",
+          "supplierPrice": 1148,
+          "siteSupplierPrices": null,
+          "siteReferPriceList": null,
+          "extCode": "",
+          "productSkuWhExtAttr": {
+            "productSkuVolume": {
+              "len": 400,
+              "width": 300,
+              "height": 20,
+              "inputLen": null,
+              "inputWidth": null,
+              "inputHeight": null,
+              "inputUnit": null
+            },
+            "productSkuWeight": {
+              "value": 140000,
+              "inputValue": null,
+              "inputUnit": null
+            },
+            "productSkuNetWeight": null,
+            "productSkuVolumeLabel": null,
+            "productSkuWmsVolume": null,
+            "productSkuWmsWeight": null,
+            "productSkuWmsVolumeLabel": null,
+            "productSkuBarCodes": [],
+            "productSkuSensitiveAttr": {
+              "isSensitive": 0,
+              "sensitiveTypes": [],
+              "sensitiveList": [],
+              "isForce2Normal": false,
+              "force2NormalTypes": null
+            },
+            "productSkuSensitiveLimit": {
+              "maxBatteryCapacity": null,
+              "maxLiquidCapacity": null,
+              "maxKnifeLength": null,
+              "maxBatteryCapacityHp": null,
+              "maxLiquidCapacityHp": null,
+              "maxKnifeLengthHp": null,
+              "knifeTipAngle": null
+            },
+            "productSkuFragileLabelAttr": null,
+            "latestShippingModeEditRecord": null,
+            "productSkuSameReference": null,
+            "productSkuSubSellMode": null
+          },
+          "productSkuSaleExtAttr": {
+            "productSkuCustomizationTmpl": null,
+            "productSkuShippingMode": null,
+            "productSkuAccessories": null,
+            "productSkuIndividuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "productSkuStockDisplayOption": null
+          },
+          "productSkuNonAuditExtAttr": null,
+          "productSkuSuggestedPrice": {
+            "suggestedPrice": 2280,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": "CNY",
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuUsSuggestedPrice": {
+            "suggestedPrice": null,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": null,
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuMultiPack": {
+            "skuClassification": 1,
+            "numberOfPieces": 1,
+            "pieceUnitCode": 1,
+            "numberOfPiecesNew": 1,
+            "pieceNewUnitCode": 1,
+            "individuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            }
+          },
+          "productSkuImageProcessExtVOList": [
+            {
+              "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+              "imgTag": 0,
+              "isOcr": false
+            }
+          ],
+          "productSkuQuantity": null,
+          "productSkuSensitiveApprove": {
+            "productSkuId": 599425584218,
+            "sensitiveApprovePass": false,
+            "sensitiveCateProblem": false,
+            "sensitiveLimitProblem": null
+          }
+        },
+        {
+          "productSkuId": 408158216949,
+          "thumbUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "productSkuThumbUrlI18nVOList": [],
+          "productSkuSpecList": [
+            {
+              "parentSpecId": 3001,
+              "parentSpecName": "尺码",
+              "specId": 2388079,
+              "specName": "50cmX80cm",
+              "unitSpecName": null
+            }
+          ],
+          "currencyType": "CNY",
+          "supplierPrice": 1657,
+          "siteSupplierPrices": null,
+          "siteReferPriceList": null,
+          "extCode": "",
+          "productSkuWhExtAttr": {
+            "productSkuVolume": {
+              "len": 500,
+              "width": 400,
+              "height": 20,
+              "inputLen": null,
+              "inputWidth": null,
+              "inputHeight": null,
+              "inputUnit": null
+            },
+            "productSkuWeight": {
+              "value": 200000,
+              "inputValue": null,
+              "inputUnit": null
+            },
+            "productSkuNetWeight": null,
+            "productSkuVolumeLabel": null,
+            "productSkuWmsVolume": null,
+            "productSkuWmsWeight": null,
+            "productSkuWmsVolumeLabel": null,
+            "productSkuBarCodes": [],
+            "productSkuSensitiveAttr": {
+              "isSensitive": 0,
+              "sensitiveTypes": [],
+              "sensitiveList": [],
+              "isForce2Normal": false,
+              "force2NormalTypes": null
+            },
+            "productSkuSensitiveLimit": {
+              "maxBatteryCapacity": null,
+              "maxLiquidCapacity": null,
+              "maxKnifeLength": null,
+              "maxBatteryCapacityHp": null,
+              "maxLiquidCapacityHp": null,
+              "maxKnifeLengthHp": null,
+              "knifeTipAngle": null
+            },
+            "productSkuFragileLabelAttr": null,
+            "latestShippingModeEditRecord": null,
+            "productSkuSameReference": null,
+            "productSkuSubSellMode": null
+          },
+          "productSkuSaleExtAttr": {
+            "productSkuCustomizationTmpl": null,
+            "productSkuShippingMode": null,
+            "productSkuAccessories": null,
+            "productSkuIndividuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "productSkuStockDisplayOption": null
+          },
+          "productSkuNonAuditExtAttr": null,
+          "productSkuSuggestedPrice": {
+            "suggestedPrice": 3800,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": "CNY",
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuUsSuggestedPrice": {
+            "suggestedPrice": null,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": null,
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuMultiPack": {
+            "skuClassification": 1,
+            "numberOfPieces": 1,
+            "pieceUnitCode": 1,
+            "numberOfPiecesNew": 1,
+            "pieceNewUnitCode": 1,
+            "individuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            }
+          },
+          "productSkuImageProcessExtVOList": [
+            {
+              "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+              "imgTag": 0,
+              "isOcr": false
+            }
+          ],
+          "productSkuQuantity": null,
+          "productSkuSensitiveApprove": {
+            "productSkuId": 408158216949,
+            "sensitiveApprovePass": false,
+            "sensitiveCateProblem": false,
+            "sensitiveLimitProblem": null
+          }
+        },
+        {
+          "productSkuId": 495611181787,
+          "thumbUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "productSkuThumbUrlI18nVOList": [],
+          "productSkuSpecList": [
+            {
+              "parentSpecId": 3001,
+              "parentSpecName": "尺码",
+              "specId": 2382805,
+              "specName": "60cmX90cm",
+              "unitSpecName": null
+            }
+          ],
+          "currencyType": "CNY",
+          "supplierPrice": 2182,
+          "siteSupplierPrices": null,
+          "siteReferPriceList": null,
+          "extCode": "",
+          "productSkuWhExtAttr": {
+            "productSkuVolume": {
+              "len": 450,
+              "width": 350,
+              "height": 30,
+              "inputLen": null,
+              "inputWidth": null,
+              "inputHeight": null,
+              "inputUnit": null
+            },
+            "productSkuWeight": {
+              "value": 300000,
+              "inputValue": null,
+              "inputUnit": null
+            },
+            "productSkuNetWeight": null,
+            "productSkuVolumeLabel": null,
+            "productSkuWmsVolume": null,
+            "productSkuWmsWeight": null,
+            "productSkuWmsVolumeLabel": null,
+            "productSkuBarCodes": [],
+            "productSkuSensitiveAttr": {
+              "isSensitive": 0,
+              "sensitiveTypes": [],
+              "sensitiveList": [],
+              "isForce2Normal": false,
+              "force2NormalTypes": null
+            },
+            "productSkuSensitiveLimit": {
+              "maxBatteryCapacity": null,
+              "maxLiquidCapacity": null,
+              "maxKnifeLength": null,
+              "maxBatteryCapacityHp": null,
+              "maxLiquidCapacityHp": null,
+              "maxKnifeLengthHp": null,
+              "knifeTipAngle": null
+            },
+            "productSkuFragileLabelAttr": null,
+            "latestShippingModeEditRecord": null,
+            "productSkuSameReference": null,
+            "productSkuSubSellMode": null
+          },
+          "productSkuSaleExtAttr": {
+            "productSkuCustomizationTmpl": null,
+            "productSkuShippingMode": null,
+            "productSkuAccessories": null,
+            "productSkuIndividuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "productSkuStockDisplayOption": null
+          },
+          "productSkuNonAuditExtAttr": null,
+          "productSkuSuggestedPrice": {
+            "suggestedPrice": 5130,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": "CNY",
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuUsSuggestedPrice": {
+            "suggestedPrice": null,
+            "specialSuggestedPrice": null,
+            "suggestedPriceCurrencyType": null,
+            "suggestedPriceProveFiles": null
+          },
+          "productSkuMultiPack": {
+            "skuClassification": 1,
+            "numberOfPieces": 1,
+            "pieceUnitCode": 1,
+            "numberOfPiecesNew": 1,
+            "pieceNewUnitCode": 1,
+            "individuallyPacked": null,
+            "productSkuNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            },
+            "mixedType": null,
+            "totalNetContent": {
+              "netContentNumber": null,
+              "netContentUnitCode": null
+            }
+          },
+          "productSkuImageProcessExtVOList": [
+            {
+              "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+              "imgTag": 0,
+              "isOcr": false
+            }
+          ],
+          "productSkuQuantity": null,
+          "productSkuSensitiveApprove": {
+            "productSkuId": 495611181787,
+            "sensitiveApprovePass": false,
+            "sensitiveCateProblem": false,
+            "sensitiveLimitProblem": null
+          }
+        }
+      ],
+      "skcStatus": 10,
+      "selectedSecondaryStatus": 10,
+      "matchSelected": true,
+      "bomId": null
+    }
+  ],
+  "goodsAdvantageLabelVOList": [],
+  "goodsLayerDecorationVOList": [
+    {
+      "lang": "zh",
+      "floorId": 1474340203393,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 0,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203425,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 1,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203457,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 2,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/8feaad1f-8d4f-4dd6-b394-9c90a11d1bc7.jpg",
+          "height": 1536,
+          "width": 1536,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203489,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 3,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203521,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 4,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203553,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 5,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/43fb54ff-b5d8-47c4-b9f4-3ce4999c904c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203585,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 6,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203617,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 7,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203649,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 8,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203681,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 9,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    }
+  ],
+  "goodsLayerDecorationCustomizeI18nVOList": [],
+  "productGuideFileI18nList": [],
+  "productGuideFileNewVOList": [],
+  "productImageProcessExtVOList": [
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/8feaad1f-8d4f-4dd6-b394-9c90a11d1bc7.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/43fb54ff-b5d8-47c4-b9f4-3ce4999c904c.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    },
+    {
+      "imgUrl": "https://pfs.file.temu.com/product-material-private-tag/21152341308/ef5f87f2-a2ef-4e1b-a375-9ec50e2aad1a_704x572.png",
+      "imgTag": 0,
+      "isOcr": null
+    }
+  ],
+  "productCreateTime": 1792744097000,
+  "productCategoryPredictList": null,
+  "productAuditDraftVO": null,
+  "isImproveSalesInfo": false,
+  "productWarehouseRoute": null,
+  "vehicleLibraryRelationDTOList": null,
+  "canEditSkuAccessories": true,
+  "canEditSizeTemplate": true,
+  "withinSizeTemplateEditTimesLimit": null,
+  "skcQcAdjustmentNote": null,
+  "inProcessAddSizeSpecEditTask": null,
+  "productGuideFileRejectVO": null,
+  "inProcessEditTaskList": [],
+  "siteTeamId": 1010
+}

@@ -1,0 +1,212 @@
+[
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776388793,\"rand_num\":700092,\"crc32\":3169616058,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"56d2cff\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-container\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/seller/auth/userInfo\",\"timestamp\":1792776388793,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/seller/auth/userInfo\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[305]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[300]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg/quick/api/merchant/msgBox/totalUnreadMsgNum\",\"timestamp\":1792776388793,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg/quick/api/merchant/msgBox/totalUnreadMsgNum\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[302]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[109]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg/quick/api/merchant/rule/unreadNum\",\"timestamp\":1792776388793,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg/quick/api/merchant/rule/unreadNum\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[306]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[75]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/checkAbleFeedback\",\"timestamp\":1792776388793,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/checkAbleFeedback\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[302]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[129]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/queryFeedbackNotReadTotal\",\"timestamp\":1792776388793,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/queryFeedbackNotReadTotal\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[275]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[88]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 4057,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776393576,\"rand_num\":436392,\"crc32\":1722197921,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/children/list\",\"timestamp\":1792776393576,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/children/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[326]},\"reqP\":{\"values\":[73]},\"rspP\":{\"values\":[5589]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 8885,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776394578,\"rand_num\":692797,\"crc32\":2775503550,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"timestamp\":1792776394578,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[425]},\"reqP\":{\"values\":[43]},\"rspP\":{\"values\":[944]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 9826,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776397577,\"rand_num\":153043,\"crc32\":845787166,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/algocategory/algo/tracker/categorySearchTracker\",\"timestamp\":1792776397577,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/algocategory/algo/tracker/categorySearchTracker\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[268]},\"reqP\":{\"values\":[182]},\"rspP\":{\"values\":[66]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"timestamp\":1792776397577,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[650]},\"reqP\":{\"values\":[23]},\"rspP\":{\"values\":[688]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 12794,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776397579,\"rand_num\":192478,\"crc32\":3780709087,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"timestamp\":1792776397579,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[295]},\"reqP\":{\"values\":[24]},\"rspP\":{\"values\":[688]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/query\",\"timestamp\":1792776397579,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[289]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[48985]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/sku/spec/parent/list\",\"timestamp\":1792776397579,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/sku/spec/parent/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[283]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[984]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 12794,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/front_log",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776397797,\"rand_num\":588660,\"crc32\":3857511837,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"56d2cff\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"bg-frontend-pmm\"},\"datas\":[{\"category\":6,\"type\":600,\"timestamp\":1792776397797,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"mmrId\":\"938d740c371f464fb1c9f1eef52cb215\",\"pageUrl\":\"https://agentseller.temu.com/goods/edit?productDraftId=58470426121&from=menu&st_time=1792776359206\",\"url\":\"https://agentseller.temu.com/goods/edit?productDraftId=58470426121&from=menu&st_time=1792776359206\",\"eventTime\":\"1792776397\",\"reportTime\":\"1792776397\",\"pageName\":\"goods\",\"module\":\"\",\"system\":\"sc\",\"tag\":\"page_view\",\"s1\":\"page_update\",\"s2\":\"https://agentseller.temu.com/goods/edit\",\"data\":\"{\\\"from\\\":\\\"https://agentseller.temu.com/goods/create/category\\\",\\\"to\\\":\\\"https://agentseller.temu.com/goods/edit?productDraftId=58470426121&from=menu&st_time=1792776359206\\\"}\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{},\"fvalues\":{}}],\"level\":1}",
+    "ts": 13102,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776399578,\"rand_num\":690060,\"crc32\":3628124379,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/draft/add\",\"timestamp\":1792776399578,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/draft/add\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[700]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[92]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 14812,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776399579,\"rand_num\":126127,\"crc32\":2694753440,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"56d2cff\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-container\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/bg-ladyfish/mms/menu/page/feedback/entrance\",\"timestamp\":1792776399579,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/bg-ladyfish/mms/menu/page/feedback/entrance\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[269]},\"reqP\":{\"values\":[59]},\"rspP\":{\"values\":[67]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/quick/merchant/pop/query\",\"timestamp\":1792776399579,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/quick/merchant/pop/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[644]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[90]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 14812,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776402569,\"rand_num\":772826,\"crc32\":2635330381,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[358]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[10321]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[363]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[83]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[363]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[83]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[370]},\"reqP\":{\"values\":[27]},\"rspP\":{\"values\":[18574]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[371]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[10321]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg-brando-mms/goods/site/language/relation/list\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg-brando-mms/goods/site/language/relation/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[607]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[22161]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[783]},\"reqP\":{\"values\":[23]},\"rspP\":{\"values\":[16066]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/supplier/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[788]},\"reqP\":{\"values\":[34]},\"rspP\":{\"values\":[736]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/draft/query\",\"timestamp\":1792776402569,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/draft/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[276]},\"reqP\":{\"values\":[34]},\"rspP\":{\"values\":[1911]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 17928,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776403575,\"rand_num\":210713,\"crc32\":970350952,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/entity/officeAddress/query\",\"timestamp\":1792776403575,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/entity/officeAddress/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[270]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[66]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/config/common/size/query\",\"timestamp\":1792776403575,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/config/common/size/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[345]},\"reqP\":{\"values\":[69]},\"rspP\":{\"values\":[149181]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 18860,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776403575,\"rand_num\":585360,\"crc32\":3478957106,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/sizespec/querySizeSpecClassCatByClassId\",\"timestamp\":1792776403575,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/sizespec/querySizeSpecClassCatByClassId\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[547]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[89]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/gray-key/batch-match\",\"timestamp\":1792776403575,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/gray-key/batch-match\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[552]},\"reqP\":{\"values\":[482]},\"rspP\":{\"values\":[1734]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/sizespec/querySizeSpecConfig\",\"timestamp\":1792776403575,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/sizespec/querySizeSpecConfig\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[393]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[1724]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 18860,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776405727,\"rand_num\":832367,\"crc32\":3813899179,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/query\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[657]},\"reqP\":{\"values\":[41]},\"rspP\":{\"values\":[74064]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/sku/spec/parent/list\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/sku/spec/parent/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[391]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[984]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/lollipop/gray/agent/seller/batchMatchBySupplierIdsWithMulGray\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/lollipop/gray/agent/seller/batchMatchBySupplierIdsWithMulGray\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[273]},\"reqP\":{\"values\":[107]},\"rspP\":{\"values\":[169]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/phoenix-mms/model/queryMapping\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/phoenix-mms/model/queryMapping\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[277]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[143]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/product/check/cat/queryConfig\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/product/check/cat/queryConfig\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[280]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[66]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/product/check/common/queryConfig\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/product/check/common/queryConfig\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[284]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[294]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/queryWhiteList\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/queryWhiteList\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[288]},\"reqP\":{\"values\":[22]},\"rspP\":{\"values\":[149]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/image/dimensionImageCheckCatInGray\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/image/dimensionImageCheckCatInGray\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[290]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[66]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/path/list\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/path/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[298]},\"reqP\":{\"values\":[45]},\"rspP\":{\"values\":[923]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[379]},\"reqP\":{\"values\":[27]},\"rspP\":{\"values\":[18574]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/sku/site/suggestedPrice/gray/query\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/sku/site/suggestedPrice/gray/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[383]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[77]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/queryProductSensitiveLimitInfo\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/queryProductSensitiveLimitInfo\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[386]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[530]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/pg/template/query\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/pg/template/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[386]},\"reqP\":{\"values\":[59]},\"rspP\":{\"values\":[152]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/vehicle/library/match\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/template/vehicle/library/match\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[387]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[87]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/lollipop/gray/agent/seller/batchMatchBySupplierIdsWithMulGray\",\"timestamp\":1792776405727,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/lollipop/gray/agent/seller/batchMatchBySupplierIdsWithMulGray\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[261]},\"reqP\":{\"values\":[107]},\"rspP\":{\"values\":[170]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 21044,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776406576,\"rand_num\":88507,\"crc32\":2586357021,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"timestamp\":1792776406576,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[1265]},\"reqP\":{\"values\":[120]},\"rspP\":{\"values\":[1461]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"timestamp\":1792776406576,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/site/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[271]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[10321]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"timestamp\":1792776406576,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[283]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[83]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"timestamp\":1792776406576,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[285]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[83]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 21825,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776407571,\"rand_num\":19649,\"crc32\":2222173155,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"f887eb7\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-goods\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/region/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[502]},\"reqP\":{\"values\":[23]},\"rspP\":{\"values\":[16066]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/supplier/flag/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[507]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[83]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/product/queryGuideFileRule\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/product/queryGuideFileRule\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[513]},\"reqP\":{\"values\":[38]},\"rspP\":{\"values\":[308]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg-brando-mms/goods/site/language/relation/list\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg-brando-mms/goods/site/language/relation/list\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[743]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[22161]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/category/brand/property/value/pageQuery\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/category/brand/property/value/pageQuery\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[747]},\"reqP\":{\"values\":[30]},\"rspP\":{\"values\":[88]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/visage-agent-seller/config/common/category/query\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[752]},\"reqP\":{\"values\":[88]},\"rspP\":{\"values\":[944]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/anniston-agent-seller/image/upload/template/queryTemplate\",\"timestamp\":1792776407571,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/anniston-agent-seller/image/upload/template/queryTemplate\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[768]},\"reqP\":{\"values\":[19]},\"rspP\":{\"values\":[490]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 22913,
+    "status": 200
+  }
+]

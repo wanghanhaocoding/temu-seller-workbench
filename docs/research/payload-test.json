@@ -1,0 +1,312 @@
+{
+  "productName": "【测试】复刻发布验证专用商品 - 请勿审核",
+  "extCode": "TEST-REPLICA-001",
+  "catId": 12253,
+  "lastCatId": 12253,
+  "carouselImageUrls": [
+    "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+    "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+    "https://img.kwcdn.com/product/fancy/8feaad1f-8d4f-4dd6-b394-9c90a11d1bc7.jpg",
+    "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+    "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+    "https://img.kwcdn.com/product/fancy/43fb54ff-b5d8-47c4-b9f4-3ce4999c904c.jpg",
+    "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+    "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+    "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+    "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg"
+  ],
+  "productPropertyList": [],
+  "productSpecPropertyVOS": [],
+  "sizeTemplateId": null,
+  "sizeTemplateIds": [],
+  "showSizeTemplateIds": [],
+  "productSkcReqs": [],
+  "productI18nReqs": [
+    {
+      "language": "en",
+      "productName": "【测试】复刻发布验证专用商品 - 请勿审核"
+    }
+  ],
+  "productWhExtAttrReq": {
+    "outerGoodsUrl": "",
+    "productCatConfig": null,
+    "productFragileLabelAttr": {
+      "isFragile": false
+    },
+    "sensitiveTransNormalFiles": [],
+    "productOuterPackage": {
+      "packageShape": 1,
+      "packageType": 2
+    },
+    "productOrigin": {
+      "countryShortName": "CN",
+      "countryName": "China",
+      "region2Id": 43000000000031
+    },
+    "productOriginCertFiles": [],
+    "copyFromProductId": null,
+    "personalizationSwitch": null,
+    "newProductCatMisplace": null,
+    "semiManagedSiteMode": null,
+    "hpHotProduct": null
+  },
+  "productSaleExtAttrReq": {
+    "bodyShape": null,
+    "inventoryRegion": null,
+    "isManorGift": null,
+    "productSemiManaged": null,
+    "productShipment": null,
+    "productCustomizationTechnology": null,
+    "productAssembleInfo": null,
+    "productNoCharger": null,
+    "productSecondHand": null,
+    "discreetShipping": null,
+    "ipCodes": null,
+    "manufacturingLocation": {
+      "region1ShortNames": [
+        "CN"
+      ]
+    }
+  },
+  "productNonAuditExtAttrReq": {
+    "cosmeticInfoVO": {
+      "propertyInfoList": null
+    },
+    "productCatManagement": null,
+    "california65WarningInfoVO": {
+      "california65WarningType": null,
+      "california65ChemicalNames": null
+    }
+  },
+  "goodsModelReqs": null,
+  "goodsLayerDecorationReqs": [
+    {
+      "lang": "zh",
+      "floorId": 1474340203393,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 0,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203425,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 1,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203457,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 2,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/8feaad1f-8d4f-4dd6-b394-9c90a11d1bc7.jpg",
+          "height": 1536,
+          "width": 1536,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203489,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 3,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203521,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 4,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203553,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 5,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/43fb54ff-b5d8-47c4-b9f4-3ce4999c904c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203585,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 6,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203617,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 7,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/59b93c37-b2f8-4394-8d84-e3b2d12fdd8c.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203649,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 8,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/351eb355-f15c-4941-bc04-2e8b2d065f33.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    },
+    {
+      "lang": "zh",
+      "floorId": 1474340203681,
+      "key": "DecImage",
+      "type": "image",
+      "priority": 9,
+      "contentList": [
+        {
+          "imgUrl": "https://img.kwcdn.com/product/fancy/9887507a-8347-47f1-be1e-eaa94aa97544.jpg",
+          "height": 1500,
+          "width": 1500,
+          "text": null,
+          "textModuleDetails": {
+            "fontSize": null,
+            "fontColor": null,
+            "fontFamily": null,
+            "align": null,
+            "backgroundColor": null
+          }
+        }
+      ]
+    }
+  ],
+  "productGuideFileNewReqList": [],
+  "outerPackageImages": [
+    {
+      "imageUrl": "https://pfs.file.temu.com/product-material-private-tag/21152341308/ef5f87f2-a2ef-4e1b-a375-9ec50e2aad1a_704x572.png",
+      "signedImageUrl": "https://agentseller.temu.com/product-material-private-tag/21152341308/ef5f87f2-a2ef-4e1b-a375-9ec50e2aad1a_704x572.png?signASM=q-sign-algorithm%3Dsha1%26q-ak%3DalSRz9ZvBtGL7cATmv5kKM5vmbzy5gmX%26q-sign-time%3D1792773040%3B1793032240%26q-key-time%3D1792773040%3B1793032240%26q-header-list%3D%26q-url-param-list%3D%26q-signature%3D96f722d882263c33b1411d7e6c342bc7d2276558"
+    }
+  ],
+  "materialImgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg"
+}

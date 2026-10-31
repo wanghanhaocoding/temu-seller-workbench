@@ -1,0 +1,3619 @@
+{
+  "templateId": 155379,
+  "inputMaxSpecNum": 2,
+  "chooseAllQualifySpec": false,
+  "singleSpecValueNum": 20,
+  "properties": [
+    {
+      "templatePid": 1965501,
+      "pid": 1013,
+      "refPid": 423,
+      "name": "节假日",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 25073,
+          "value": "圣诞节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 25074,
+          "value": "万圣节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 25075,
+          "value": "复活节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 25076,
+          "value": "光明节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 25077,
+          "value": "感恩节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 29500,
+          "value": "圣帕特里克节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 29501,
+          "value": "情人节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35436,
+          "value": "父亲节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35437,
+          "value": "母亲节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35438,
+          "value": "毕业季",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35439,
+          "value": "六月节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35440,
+          "value": "独立日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35441,
+          "value": "慕尼黑啤酒节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35442,
+          "value": "亡灵节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35443,
+          "value": "排灯节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37473,
+          "value": "阵亡将士纪念日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37474,
+          "value": "圣尼古拉斯节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37547,
+          "value": "宽扎节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37548,
+          "value": "劳动节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37549,
+          "value": "祖父母节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37733,
+          "value": "地球日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37734,
+          "value": "普林节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37735,
+          "value": "绿帽子节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37736,
+          "value": "自由日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37737,
+          "value": "土拨鼠日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37738,
+          "value": "全国红衣日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37739,
+          "value": "棕树节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37740,
+          "value": "花环日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37741,
+          "value": "五月五",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37742,
+          "value": "护士节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37743,
+          "value": "宰牲节/古尔邦节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37744,
+          "value": "巴士底日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37746,
+          "value": "航空日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37747,
+          "value": "敬老节",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37748,
+          "value": "圣尼古拉斯日",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 5,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": false,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965502,
+      "pid": 4,
+      "refPid": 20,
+      "name": "护理说明",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 2207,
+          "value": "只能手洗",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2210,
+          "value": "只能干洗",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2211,
+          "value": "机洗",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": true,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965503,
+      "pid": 112,
+      "refPid": 131,
+      "name": "形状",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 2463,
+          "value": "矩形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2466,
+          "value": "圆形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2890,
+          "value": "方形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35515,
+          "value": "多边形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2891,
+          "value": "半圆形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37937,
+          "value": "八边形",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 37938,
+          "value": "不规则形状",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 5902,
+          "value": "椭圆",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965504,
+      "pid": 151,
+      "refPid": 555,
+      "name": "制造类型",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 3298,
+          "value": "手工制作",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3299,
+          "value": "机器制作",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": false,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965505,
+      "pid": 150,
+      "refPid": 556,
+      "name": "背衬材料",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 3282,
+          "value": "聚氯乙烯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3283,
+          "value": "乙烯醋酸乙烯酯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3284,
+          "value": "黄麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3285,
+          "value": "橡胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3286,
+          "value": "绒面革",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3288,
+          "value": "聚丙烯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3290,
+          "value": "乙烯基",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 201704,
+          "value": "TPR(热塑性橡胶材料)",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 471703,
+          "value": "聚氨酯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 527977,
+          "value": "PET（聚对苯二甲酸乙醇酯）",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 51056,
+          "value": "tpr",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 470558,
+          "value": "TPE",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": false,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965506,
+      "pid": 10,
+      "refPid": 26,
+      "name": "图案",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 215,
+          "value": "纯色",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 218,
+          "value": "条纹",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 222,
+          "value": "格子",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2445,
+          "value": "格仔",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2446,
+          "value": "花卉",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2448,
+          "value": "方格布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2450,
+          "value": "佩斯利",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 2451,
+          "value": "波尔卡圆点",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 5,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": false,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965507,
+      "pid": 127,
+      "refPid": 202,
+      "name": "编织类型",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 3316,
+          "value": "编织",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3318,
+          "value": "针织",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 3320,
+          "value": "钩编",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 434513,
+          "value": "无纺",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 574274,
+          "value": "毡呢",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 85389,
+          "value": "梭织",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965508,
+      "pid": 2,
+      "refPid": 2016,
+      "name": "材料",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        "%"
+      ],
+      "values": [
+        {
+          "vid": 1742,
+          "value": "TPR(热塑性橡胶材料)",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46251,
+          "value": "埃及棉",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 104,
+          "value": "蚕丝",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 46248,
+          "value": "涤纶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46389,
+          "value": "涤纶凝胶纤维",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 58398,
+          "value": "海草",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 58399,
+          "value": "海绵",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 36249,
+          "value": "黄麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46288,
+          "value": "麂皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 46278,
+          "value": "记忆海绵",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 74,
+          "value": "腈纶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 49968,
+          "value": "聚氨纤维（氨纶 ）",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 46313,
+          "value": "聚氨酯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46390,
+          "value": "聚氨酯泡棉",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46375,
+          "value": "聚丙烯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 1685,
+          "value": "PP(聚丙烯)",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 100,
+          "value": "PVC(聚氯乙烯)",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46295,
+          "value": "聚氯乙烯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 1407,
+          "value": "聚酯纤维",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 78,
+          "value": "棉",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 36247,
+          "value": "木棉",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 58401,
+          "value": "木质",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 95,
+          "value": "尼龙",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46391,
+          "value": "凝胶记忆海绵",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46387,
+          "value": "泡沫",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46372,
+          "value": "皮革和麂皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 46388,
+          "value": "荞麦",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46606,
+          "value": "热熔胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46369,
+          "value": "人造毛皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46370,
+          "value": "人造皮革",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46254,
+          "value": "人造丝",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 58137,
+          "value": "绒面革",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 1307,
+          "value": "乳胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 35738,
+          "value": "丝绸",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 1309,
+          "value": "塑料",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 1310,
+          "value": "橡胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 961,
+          "value": "雪尼尔",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "雪尼尔为材质，非成分，请勿使用，可选用涤纶代替。",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 88,
+          "value": "亚麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 110,
+          "value": "羊毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 29965,
+          "value": "羊皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 75,
+          "value": "羊绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 46294,
+          "value": "乙烯醋酸乙烯酯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 1740,
+          "value": "EVA(乙烯-醋酸乙烯共聚物)",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 46292,
+          "value": "乙烯基",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 111,
+          "value": "竹纤维",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 1155,
+          "value": "PE（聚乙烯）",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 965,
+          "value": "硅胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        },
+        {
+          "vid": 1775,
+          "value": "TPE",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": null,
+          "noteImgUrl": null
+        }
+      ],
+      "chooseMaxNum": 0,
+      "inputMaxNum": 0,
+      "maxValue": "100",
+      "minValue": "0",
+      "valuePrecision": 2,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": true,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": "材质",
+      "numberInputTitle": "成分比例",
+      "valueRule": 1,
+      "controlType": 16,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965509,
+      "pid": 1467,
+      "refPid": 1960,
+      "name": "品牌名",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": null,
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": false,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": true,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": null,
+      "noteImgUrl": null,
+      "parentTemplatePid": 0,
+      "referenceType": 1,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965510,
+      "pid": 1829,
+      "refPid": 4095,
+      "name": "是否有面积≥2.16m²的sku",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 69449,
+          "value": "是",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 69450,
+          "value": "否",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": true,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": "有面积>2.16m²的sku则选‘是’等于或小于则选'否'",
+      "noteImgUrl": "",
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965511,
+      "pid": 1832,
+      "refPid": 4096,
+      "name": "是否有最长边≥1.8msku",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 69451,
+          "value": "是",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 69452,
+          "value": "否",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": true,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": "直径或最长边有任何一项大于1.8米选'是'，小于或等于则选'否'。",
+      "noteImgUrl": "",
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965512,
+      "pid": 2077,
+      "refPid": 6958,
+      "name": "材质类型",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 198652,
+          "value": "纺织品材质",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198653,
+          "value": "非纺织品材质",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": true,
+      "showType": 0,
+      "noteText": "",
+      "noteImgUrl": "",
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965513,
+      "pid": 2078,
+      "refPid": 6959,
+      "name": "纺织品材质",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 198659,
+          "value": "金龟绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 199682,
+          "value": "仿剑麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198658,
+          "value": "金钻绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198657,
+          "value": "德芙绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198656,
+          "value": "水晶绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198663,
+          "value": "拉舍尔",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198662,
+          "value": "蛋糕绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198661,
+          "value": "圈绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198660,
+          "value": "珊瑚绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198667,
+          "value": "丝毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198666,
+          "value": "菠萝圈",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198665,
+          "value": "长毛绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198664,
+          "value": "雪芙绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198671,
+          "value": "麂皮绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198670,
+          "value": "丝光绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198669,
+          "value": "云毯",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198668,
+          "value": "金丝绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198675,
+          "value": "仿羊毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198674,
+          "value": "仿羊绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198673,
+          "value": "羊羔绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198672,
+          "value": "多尼尔",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198679,
+          "value": "仿麂皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198678,
+          "value": "仿羊皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198677,
+          "value": "仿椰棕",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198676,
+          "value": "仿兔毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198683,
+          "value": "植绒/簇绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198682,
+          "value": "帆布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198681,
+          "value": "真亚麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198680,
+          "value": "仿亚麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198687,
+          "value": "青年布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198686,
+          "value": "水洗布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198685,
+          "value": "拉毛布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198684,
+          "value": "网眼布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198691,
+          "value": "灯芯绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198690,
+          "value": "莱赛尔纤维",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198689,
+          "value": "硅藻丝",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198688,
+          "value": "牛津布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198695,
+          "value": "真羊绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198694,
+          "value": "真羊皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198693,
+          "value": "桑蚕丝",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198692,
+          "value": "摇粒绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198698,
+          "value": "真丝",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198697,
+          "value": "真羊毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198696,
+          "value": "真兔毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198967,
+          "value": "科技布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198966,
+          "value": "雪尼尔",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198965,
+          "value": "天鹅绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198964,
+          "value": "法兰绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198968,
+          "value": "缎面",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 200159,
+          "value": "宝石绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 544225,
+          "value": "钻石绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 544226,
+          "value": "仿藤编",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 242286,
+          "value": "软软绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198652
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": true,
+      "showType": 1,
+      "noteText": "",
+      "noteImgUrl": "",
+      "parentTemplatePid": 1965512,
+      "referenceType": null,
+      "templatePropertyValueParentList": [
+        {
+          "vidList": [
+            198656,
+            198657,
+            198658,
+            198659,
+            198660,
+            198661,
+            198662,
+            198663,
+            198664,
+            198665,
+            198666,
+            198667,
+            198668,
+            198669,
+            198670,
+            198671,
+            198672,
+            198673,
+            198674,
+            198675,
+            198676,
+            198677,
+            198678,
+            198679,
+            198680,
+            198681,
+            198682,
+            198683,
+            198684,
+            198685,
+            198686,
+            198687,
+            198688,
+            198689,
+            198690,
+            198691,
+            198692,
+            198693,
+            198694,
+            198695,
+            198696,
+            198697,
+            198698,
+            198964,
+            198965,
+            198966,
+            198967,
+            198968,
+            199682,
+            200159,
+            242286,
+            544225,
+            544226
+          ],
+          "parentVidList": [
+            198652
+          ]
+        }
+      ]
+    },
+    {
+      "templatePid": 1965514,
+      "pid": 2079,
+      "refPid": 6960,
+      "name": "非纺织品材质",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 198722,
+          "value": "草编",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198721,
+          "value": "苎麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198720,
+          "value": "纸",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198703,
+          "value": "丝圈",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198702,
+          "value": "硅藻土",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198701,
+          "value": "硅藻泥",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198707,
+          "value": "硅胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198706,
+          "value": "pu皮",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198705,
+          "value": "pvc",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198704,
+          "value": "仿皮革",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198711,
+          "value": "POM",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198710,
+          "value": "仿真草坪",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198709,
+          "value": "pp",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198708,
+          "value": "EVA",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198971,
+          "value": "无纺布",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198715,
+          "value": "椰棕",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198970,
+          "value": "尼龙",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198714,
+          "value": "PE",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198969,
+          "value": "橡胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198713,
+          "value": "XPE",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198712,
+          "value": "ABS塑料",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198719,
+          "value": "竹",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198718,
+          "value": "剑麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198973,
+          "value": "黄麻",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198717,
+          "value": "木板",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198972,
+          "value": "乳胶",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198716,
+          "value": "真皮革",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198653
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 1,
+      "noteText": "",
+      "noteImgUrl": "",
+      "parentTemplatePid": 1965512,
+      "referenceType": null,
+      "templatePropertyValueParentList": [
+        {
+          "vidList": [
+            198701,
+            198702,
+            198703,
+            198704,
+            198705,
+            198706,
+            198707,
+            198708,
+            198709,
+            198710,
+            198711,
+            198712,
+            198713,
+            198714,
+            198715,
+            198716,
+            198717,
+            198718,
+            198719,
+            198720,
+            198721,
+            198722,
+            198969,
+            198970,
+            198971,
+            198972,
+            198973
+          ],
+          "parentVidList": [
+            198653
+          ]
+        }
+      ]
+    },
+    {
+      "templatePid": 1965515,
+      "pid": 2080,
+      "refPid": 6962,
+      "name": "每平方米克重（g/㎡）",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 198739,
+          "value": "≥1000g",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198656
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198738,
+          "value": "≥800g且<1000g",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198656
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198737,
+          "value": "≥600g且<800g",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198656
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 198736,
+          "value": "<600g",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": [
+            198656
+          ],
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 1,
+      "noteText": "",
+      "noteImgUrl": "",
+      "parentTemplatePid": 1965513,
+      "referenceType": null,
+      "templatePropertyValueParentList": [
+        {
+          "vidList": [
+            198736,
+            198737,
+            198738,
+            198739
+          ],
+          "parentVidList": [
+            198656
+          ]
+        }
+      ]
+    },
+    {
+      "templatePid": 1965516,
+      "pid": 2357,
+      "refPid": 7592,
+      "name": "商品绒毛类型",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 0,
+      "valueUnit": [
+        ""
+      ],
+      "values": [
+        {
+          "vid": 335294,
+          "value": "割绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335297,
+          "value": "栽绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335298,
+          "value": "植绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335300,
+          "value": "簇绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335301,
+          "value": "粘绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335302,
+          "value": "绳绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 563123,
+          "value": "拉绒",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        },
+        {
+          "vid": 335293,
+          "value": "无绒毛",
+          "lang2Value": null,
+          "propValueLangList": null,
+          "group": null,
+          "specId": null,
+          "parentVids": null,
+          "extendInfo": null,
+          "noteText": "",
+          "noteImgUrl": ""
+        }
+      ],
+      "chooseMaxNum": 1,
+      "inputMaxNum": 0,
+      "maxValue": "",
+      "minValue": "",
+      "valuePrecision": 0,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 0,
+      "controlType": 1,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": "",
+      "noteImgUrl": "",
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    },
+    {
+      "templatePid": 1965517,
+      "pid": 1776,
+      "refPid": 3980,
+      "name": "平方克重（g/㎡）",
+      "lang2Name": null,
+      "refPropLangList": null,
+      "propertyValueType": 1,
+      "valueUnit": [
+        "g/㎡"
+      ],
+      "values": null,
+      "chooseMaxNum": 0,
+      "inputMaxNum": 0,
+      "maxValue": "9999",
+      "minValue": "1",
+      "valuePrecision": 255,
+      "showCondition": null,
+      "required": true,
+      "requiredRuleType": null,
+      "requiredRule": null,
+      "isSale": false,
+      "parentSpecId": null,
+      "canNote": false,
+      "isImportant": false,
+      "isSku": false,
+      "mainSale": null,
+      "feature": 0,
+      "propertyChooseTitle": null,
+      "numberInputTitle": null,
+      "valueRule": 2,
+      "controlType": 0,
+      "hasSub": null,
+      "showType": 0,
+      "noteText": "单位：g/㎡；多件装只需填写一件的布料单位重量，计算方式：1件净重 / 1件面积",
+      "noteImgUrl": "",
+      "parentTemplatePid": 0,
+      "referenceType": null,
+      "templatePropertyValueParentList": null
+    }
+  ]
+}

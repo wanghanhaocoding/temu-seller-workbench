@@ -1,0 +1,121 @@
+{
+  "productSkuId": 599425584218,
+  "thumbUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+  "productSkuThumbUrlI18nVOList": [],
+  "productSkuSpecList": [
+    {
+      "parentSpecId": 3001,
+      "parentSpecName": "尺码",
+      "specId": 1546000,
+      "specName": "40cmX60cm",
+      "unitSpecName": null
+    }
+  ],
+  "currencyType": "CNY",
+  "supplierPrice": 1148,
+  "siteSupplierPrices": null,
+  "siteReferPriceList": null,
+  "extCode": "",
+  "productSkuWhExtAttr": {
+    "productSkuVolume": {
+      "len": 400,
+      "width": 300,
+      "height": 20,
+      "inputLen": null,
+      "inputWidth": null,
+      "inputHeight": null,
+      "inputUnit": null
+    },
+    "productSkuWeight": {
+      "value": 140000,
+      "inputValue": null,
+      "inputUnit": null
+    },
+    "productSkuNetWeight": null,
+    "productSkuVolumeLabel": null,
+    "productSkuWmsVolume": null,
+    "productSkuWmsWeight": null,
+    "productSkuWmsVolumeLabel": null,
+    "productSkuBarCodes": [],
+    "productSkuSensitiveAttr": {
+      "isSensitive": 0,
+      "sensitiveTypes": [],
+      "sensitiveList": [],
+      "isForce2Normal": false,
+      "force2NormalTypes": null
+    },
+    "productSkuSensitiveLimit": {
+      "maxBatteryCapacity": null,
+      "maxLiquidCapacity": null,
+      "maxKnifeLength": null,
+      "maxBatteryCapacityHp": null,
+      "maxLiquidCapacityHp": null,
+      "maxKnifeLengthHp": null,
+      "knifeTipAngle": null
+    },
+    "productSkuFragileLabelAttr": null,
+    "latestShippingModeEditRecord": null,
+    "productSkuSameReference": null,
+    "productSkuSubSellMode": null
+  },
+  "productSkuSaleExtAttr": {
+    "productSkuCustomizationTmpl": null,
+    "productSkuShippingMode": null,
+    "productSkuAccessories": null,
+    "productSkuIndividuallyPacked": null,
+    "productSkuNetContent": {
+      "netContentNumber": null,
+      "netContentUnitCode": null
+    },
+    "totalNetContent": {
+      "netContentNumber": null,
+      "netContentUnitCode": null
+    },
+    "mixedType": null,
+    "productSkuStockDisplayOption": null
+  },
+  "productSkuNonAuditExtAttr": null,
+  "productSkuSuggestedPrice": {
+    "suggestedPrice": 2280,
+    "specialSuggestedPrice": null,
+    "suggestedPriceCurrencyType": "CNY",
+    "suggestedPriceProveFiles": null
+  },
+  "productSkuUsSuggestedPrice": {
+    "suggestedPrice": null,
+    "specialSuggestedPrice": null,
+    "suggestedPriceCurrencyType": null,
+    "suggestedPriceProveFiles": null
+  },
+  "productSkuMultiPack": {
+    "skuClassification": 1,
+    "numberOfPieces": 1,
+    "pieceUnitCode": 1,
+    "numberOfPiecesNew": 1,
+    "pieceNewUnitCode": 1,
+    "individuallyPacked": null,
+    "productSkuNetContent": {
+      "netContentNumber": null,
+      "netContentUnitCode": null
+    },
+    "mixedType": null,
+    "totalNetContent": {
+      "netContentNumber": null,
+      "netContentUnitCode": null
+    }
+  },
+  "productSkuImageProcessExtVOList": [
+    {
+      "imgUrl": "https://img.kwcdn.com/product/fancy/b3efe3bb-1f5c-409f-97ce-86b971d65957.jpg",
+      "imgTag": 0,
+      "isOcr": false
+    }
+  ],
+  "productSkuQuantity": null,
+  "productSkuSensitiveApprove": {
+    "productSkuId": 599425584218,
+    "sensitiveApprovePass": false,
+    "sensitiveCateProblem": false,
+    "sensitiveLimitProblem": null
+  }
+}

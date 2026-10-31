@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.log
+
+# 本地运行数据：凭据 / cookie / session / token / 数据库 / 采集与出图产物
+# 参考 server/db.mjs（缺失时自动 mkdir），无需入库
+data/
+
+# 工具链临时产物
+.workflow/
+.pi-tmp/
+__trash_probe__/
+.tests/
+
+# 第三方反混淆、逆向抓取产物（非本项目代码，体积大）
+docs/research/app-extract/
+docs/research/app-extract2/

@@ -1,0 +1,109 @@
+{
+  "categories": {
+    "cat1": {
+      "catId": 9711,
+      "catName": "家居、厨房用品",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat2": {
+      "catId": 12015,
+      "catName": "家居装饰",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat3": {
+      "catId": 12253,
+      "catName": "门口地垫",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat4": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat5": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat6": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat7": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat8": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat9": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "cat10": {
+      "catId": 0,
+      "catName": "",
+      "catEnName": null,
+      "catType": null
+    },
+    "catType": 0
+  },
+  "supplierId": 634418231468795,
+  "productId": null,
+  "goodsId": null,
+  "productName": null,
+  "productI18nList": null,
+  "goodsI18nList": null,
+  "editTaskSupportI18nLanguages": null,
+  "productType": null,
+  "sourceType": 0,
+  "supplierSourceType": null,
+  "temuSupplier": null,
+  "mainParentSpecIds": [],
+  "sizeTemplateId": null,
+  "sizeTemplateIds": null,
+  "showSizeTemplateIds": null,
+  "imageLanguageList": null,
+  "carouselImageUrls": [],
+  "guideFilePageImages": [],
+  "carouselImageI18nVOList": [],
+  "carouseVideoVOList": [],
+  "detailVideoVOList": [],
+  "materialImgUrl": "",
+  "outerPackageImages": [],
+  "goodsModelList": null,
+  "productPropertyList": null,
+  "productSpecPropertyVOS": null,
+  "productWhExtAttr": null,
+  "productLocalExtAttr": null,
+  "productSaleExtAttr": null,
+  "productNonAuditExtAttr": null,
+  "productSkcList": [],
+  "goodsAdvantageLabelVOList": null,
+  "goodsLayerDecorationVOList": null,
+  "goodsLayerDecorationCustomizeI18nVOList": null,
+  "productGuideFileI18nList": null,
+  "productGuideFileNewVOList": null,
+  "productImageProcessExtVOList": [],
+  "productCreateTime": null,
+  "productCategoryPredictList": null,
+  "productAuditDraftVO": null,
+  "isImproveSalesInfo": null,
+  "productWarehouseRoute": null,
+  "vehicleLibraryRelationDTOList": null,
+  "canEditSkuAccessories": true
+}

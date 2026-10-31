@@ -1,0 +1,32 @@
+[
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776498228,\"rand_num\":246240,\"crc32\":3140362466,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"56d2cff\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-container\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg/quick/api/merchant/msgBox/totalUnreadMsgNum\",\"timestamp\":1792776498228,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg/quick/api/merchant/msgBox/totalUnreadMsgNum\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[265]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[109]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/seller/auth/userInfo\",\"timestamp\":1792776498228,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/seller/auth/userInfo\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[276]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[300]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/bg/quick/api/merchant/rule/unreadNum\",\"timestamp\":1792776498228,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/bg/quick/api/merchant/rule/unreadNum\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[277]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[75]}},\"api_ratio\":1},{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/checkAbleFeedback\",\"timestamp\":1792776498228,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/checkAbleFeedback\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[280]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[129]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 51640,
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "url": "https://us.pftk.temu.com/pmm/api/pmm/api",
+    "headers": {
+      "sec-ch-ua-platform": "\"Windows\"",
+      "Referer": "https://agentseller.temu.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "sec-ch-ua": "\"Not_A Brand\";v=\"99\", \"Chromium\";v=\"142\"",
+      "Content-Type": "application/json",
+      "sec-ch-ua-mobile": "?0"
+    },
+    "postData": "{\"version\":0,\"report_time_ms\":1792776498634,\"rand_num\":920609,\"crc32\":675548759,\"biz_side\":\"supply\",\"common_tags\":{\"uid\":\"33422344517873\",\"did\":\"k43wm03y1h\",\"mid\":\"634418231468795\",\"p\":\"50\",\"releaseVersion\":\"56d2cff\",\"region\":\"US_PUBLIC\",\"env\":\"PROD\",\"appName\":\"temu-sca-container\"},\"datas\":[{\"category\":1,\"type\":100,\"id_raw_value\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/queryFeedbackNotReadTotal\",\"timestamp\":1792776498634,\"tags\":{\"network\":\"4\",\"conn\":\"1\",\"url\":\"https://agentseller.temu.com/api/kiana/marvel-mms/api/ultraman/FeedbackMmsQueryRpcService/queryFeedbackNotReadTotal\",\"code\":\"200\",\"method\":\"POST\",\"errorCode\":\"0\"},\"extras\":{},\"lvalues\":{\"rspT\":{\"values\":[380]},\"reqP\":{\"values\":[4]},\"rspP\":{\"values\":[88]}},\"api_ratio\":1}],\"level\":1}",
+    "ts": 52107,
+    "status": 200
+  }
+]

@@ -1,0 +1,1611 @@
+/**
+ * 本地后端服务
+ *
+ * 把 server/cli.mjs 里已验证的能力暴露成 HTTP，供前端调用。
+ *
+ * 启动：node server/api-server.mjs
+ * 端口：8787
+ */
+
+import http from 'node:http';
+import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
+import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists } from './db.mjs';
+import { EXTRACT_DETAIL, DETAIL_SCHEMA } from './detail-extract.mjs';
+// 写库门禁按命名空间引用：detail-extract.mjs 的写库前自检是 detail_json 的唯一准入点
+import * as detailExtract from './detail-extract.mjs';
+import { checkThrottle, recordCollect, markBanned, throttleStatus, clearBan } from './throttle.mjs';
+import { SOURCES, getSource, buildUrl, EXTRACT_ITEMS, isThrottled } from './sources.mjs';
+import { parseSales, parsePrice } from './num.mjs';
+import { fullAnalytics } from './analytics-api.mjs';
+import { createSessionClient } from './session-manager.mjs';
+import { startLogin, loginStatus, openShop } from './temu-browser.mjs';
+import { queryProducts, categoryStats, productStats, exportProducts, setRemoveStatus, lookupProduct, mapLiveRow, distribution, SALE_STATUS_VALUES, queryViolations, violationStats } from './product-db.mjs';
+import { runSync } from './product-sync-core.mjs';
+import { runViolationSync } from './violation-sync-core.mjs';
+import {
+  startOfflineTask, resumeOfflineTask, getOfflineStatus, stopOfflineTask,
+  listOfflineLog, listOfflineJobs, OFFLINE_REASONS, REAL_DELIST_MAX, CONFIRM_TOKEN,
+} from './offline-task.mjs';
+import {
+  listTaskTypes, startTask, resumeTask, getTaskStatus, stopTask, listTaskJobs, listTaskLog, getTaskDef,
+  saveTaskConfig, getTaskConfig, listTaskConfigs,
+} from './task-runner.mjs';
+import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
+import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
+import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
+import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
+import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, WorkbenchError } from './pod-workbench.mjs';
+import { doubaoStatus, openChat as openDoubaoChat } from './doubao-web.mjs';
+import {
+  MAX_N as SN_MAX_N, MAX_REFS as SN_MAX_REFS, MAX_REF_BYTES, SENSENOVA_MODEL, SIZE_PRESETS as SN_SIZE_PRESETS,
+  SensenovaError,
+  generateImages as snGenerate, listGallery as snGallery, listRefs as snListRefs,
+  readGalleryImage as snReadGalleryImage, readRef as snReadRef, refsDir as snRefsDir,
+  removeRef as snRemoveRef, safeName as snSafeName, saveRef as snSaveRef,
+  saveSensenovaKey, sensenovaKeyStatus,
+} from './sensenova-image.mjs';
+import { listPriceComparing, tabCounts, orderDetail, appealReasons } from './price-compare.mjs';
+import { TemuClient } from './temu-client.mjs';
+
+const PORT = Number(process.env.PORT ?? 8787);
+const PROFILE = process.env.TEMU_PROFILE ?? 'C:/Users/wanghanhao/.temu-manager/userData/7009';
+const MALL_ID = process.env.TEMU_MALL_ID ?? '634418231468795';
+
+// ── 客户端池（复用登录态，避免频繁换票）──────────────
+let clientPromise = null;
+let clientExpiry = 0;
+const CLIENT_TTL = 15 * 60 * 1000; // 15 分钟（短于 seller_temp 的 24h，留出安全边界）
+
+/** 手动同步状态（同一时间只允许一个；并发拉取：在售档约 1 分钟、四档约 3 分钟，必须异步 + 轮询进度） */
+const syncState = {
+  running: false,
+  startedAt: null,
+  progress: null,
+  lastResult: null,
+  error: null,
+};
+
+const SESSION_FILE = path.join(process.cwd(), 'data', 'session.json');
+
+/** 「违规待整改」同步状态（与商品同步互斥，两者都打 Temu 接口） */
+const violationState = {
+  running: false,
+  startedAt: null,
+  progress: null,
+  lastResult: null,
+  error: null,
+};
+
+/** 三级回退：保存的会话 → 续期 → profile cookie */
+async function buildClient() {
+  return createSessionClient({ profileDir: PROFILE, mallId: MALL_ID });
+}
+
+async function getClient({ force = false } = {}) {
+  if (!force && clientPromise && Date.now() < clientExpiry) {
+    try {
+      return await clientPromise;
+    } catch {
+      // 缓存里是 rejected promise，重建
+      clientPromise = null;
+    }
+  }
+  if (!clientPromise || force) {
+    clientPromise = buildClient().catch((e) => {
+      clientPromise = null;
+      clientExpiry = 0;
+      throw e;
+    });
+    clientExpiry = Date.now() + CLIENT_TTL;
+  }
+  return clientPromise;
+}
+
+/**
+ * 带自动重登的调用。
+ * 遇到 Invalid Login State 时强制重建客户端并重试一次。
+ */
+async function withAuth(fn) {
+  try {
+    return await fn(await getClient());
+  } catch (e) {
+    const expired = /Invalid Login State|40001|登录已失效/i.test(e.message ?? '');
+    if (!expired) throw e;
+    console.log('[auth] 会话失效，重新换票…');
+    const client = await getClient({ force: true });
+    return fn(client);
+  }
+}
+
+// ── 访问控制（本机自用工具的加固）──────────────────────
+// 该服务能触发对真实商品的不可逆下架，所以：
+//   1. 只绑本机（listen host 见文件末尾）
+//   2. CORS 只放行本机前端，绝不用 *
+//   3. 除 /api/handshake 外都要求 X-API-Token（令牌存 data/api-token.txt，0o600）
+const HOST = process.env.HOST ?? '127.0.0.1';
+// 自有采集扩展（FEAT-direct-connect）的固定来源。扩展 ID 由 manifest.json 的 `key`
+// （RSA2048 公钥 SPKI DER 的 base64）按 Chrome 规则算出：ID = sha256(DER) 前 16 字节，
+// 每个 nibble(0-15) 映射 'a'+n（0→a … 15→p）。本仓库实测：
+//   sha256(base64decode(key)) = 781dbaa51d5cf5d3e6a76b2101c487d9823a6213eb7fa278054c9ca02310635d
+//   → 'chrome-extension://hibnlkkfbnfmpfndogkhglcbabmeihnj'
+// 复现命令见 extension/collect-assistant/README.md「固定扩展 ID（可复现）」。
+// 只精确放行这一个来源：不用通配、不删原 4 个 localhost origin、不给任何路由加免鉴权旁路。
+const EXTENSION_ORIGIN = 'chrome-extension://hibnlkkfbnfmpfndogkhglcbabmeihnj';
+const ALLOWED_ORIGINS = new Set([
+  'http://localhost:5173', 'http://127.0.0.1:5173',
+  'http://localhost:4173', 'http://127.0.0.1:4173',
+  EXTENSION_ORIGIN,
+]);
+
+const TOKEN_FILE = path.join(process.cwd(), 'data', 'api-token.txt');
+function loadApiToken() {
+  try {
+    const t = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (t.length >= 16) return t;
+  } catch { /* 首次运行，下面生成 */ }
+  const t = crypto.randomBytes(24).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
+    fs.writeFileSync(TOKEN_FILE, t, { mode: 0o600 });
+  } catch (e) {
+    console.error('[auth] 令牌写入失败:', e.message);
+  }
+  return t;
+}
+const API_TOKEN = loadApiToken();
+
+/** 只给白名单来源发 CORS 头；其他来源一个都不发（浏览器会拦下读取与预检） */
+function corsHeaders(origin) {
+  if (!origin || !ALLOWED_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'Content-Type, X-API-Token',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+  };
+}
+
+// ── 工具 ──────────────────────────────────────────────
+function json(res, status, data, extraHeaders = {}) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+/** /api/session 与 /api/session/refresh 共用的返回结构 */
+function sessionPayload(info) {
+  return {
+    accountId: info.accountId,
+    malls: (info.mallList ?? []).map((m) => ({
+      mallId: m.mallId,
+      mallName: m.mallName,
+      mallStatus: m.mallStatus,
+    })),
+  };
+}
+
+const MAX_BODY_BYTES = 1024 * 1024; // 1MB，够用且不会有内存耗尽风险
+
+/**
+ * 图片扩展名白名单。与 server/infringement-detect-task.mjs 的 `IMAGE_EXTS` 同口径
+ * （两处都写死同一集合：一处是「载入待办」枚举，一处是目录校验计数，口径必须一致）。
+ */
+const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp']);
+/** 目录校验单目录最多统计的条数：超大目录也不会把只读诊断拖垮 */
+const SCAN_MAX = 5000;
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY_BYTES) throw new ApiError(413, `请求体过大（上限 ${MAX_BODY_BYTES} 字节）`);
+    chunks.push(c);
+  }
+  if (!chunks.length) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 采集写入共用内部分函数（POST /api/collect/import 与 POST /api/collect/import-raw 两条路由共用）。
+ *
+ * 为什么抽出来：详情门禁（只放行 fetchStatus==='ok'）+ 写入清单打印 + 写库这三步
+ *   必须**只有一份**——复制两份门禁会出现「一条路由收紧了、另一条忘了」的静默风险。
+ * 顺序固定：门禁 → 写入清单打印 → upsert → detail 写；不合格即整批 throw（throw 在 upsertGoods
+ *   之前 ⇒ 零行级副作用、无部分写）。
+ * @param {object[]} items 每项 {goodsId, detail?, ...12 列字段}
+ */
+function commitCollectItems(items) {
+  // ── 详情完备性门禁（在任何写之前，整批 fail-closed）──────────────
+  // 只放行 fetchStatus==='ok'（partial/parse_error/rate_limited 一律不落库）；
+  // 不合格即整批 throw ⇒ 不写 detail_json、也不写 items（无部分写、不污染下游 draft）。
+  const detailItems = items.filter((it) => it && it.detail != null);
+  const rejects = [];
+  for (const it of detailItems) {
+    const v = detailExtract.validateDetailForWrite(it.detail, it.goodsId);
+    if (!v.ok) {
+      const fs = (it.detail && typeof it.detail === 'object' && it.detail.fetchStatus != null) ? it.detail.fetchStatus : 'undefined';
+      rejects.push({ goodsId: String(it.goodsId), code: v.code, fetchStatus: fs, message: v.message });
+    }
+  }
+  if (rejects.length) {
+    const r0 = rejects[0];
+    throw new ApiError(400, '拒绝写入 detail_json（仅 fetchStatus===\'ok\' 才允许）：' + rejects.length + ' 条不合格，整批不写；'
+      + '首条 goodsId=' + r0.goodsId + ' code=' + r0.code + ' fetchStatus=' + r0.fetchStatus + '：' + r0.message);
+  }
+
+  // ── 写入清单（每次真写前逐条打印 + 原样进返回体）────────────────
+  const detailManifest = detailItems.map((it) => {
+    const na = (it.detail.provenance && Array.isArray(it.detail.provenance.notAvailable)) ? it.detail.provenance.notAvailable : [];
+    return {
+      table: 'collected_goods',
+      column: 'detail_json',
+      goodsId: String(it.goodsId),
+      fetchStatus: it.detail.fetchStatus,
+      schema: (it.detail._meta && it.detail._meta.schema) || null,
+      bytes: JSON.stringify(it.detail).length,
+      notAvailable: na,
+    };
+  });
+  for (const m of detailManifest) {
+    console.log('[write-manifest] UPDATE ' + m.table + '.' + m.column
+      + ' WHERE goods_id=' + m.goodsId
+      + ' (fetchStatus=' + m.fetchStatus + ', schema=' + m.schema
+      + ', bytes=' + m.bytes + ', notAvailable=' + m.notAvailable.length + ')');
+  }
+
+  const r = upsertGoods(items);
+  let detailWritten = 0;
+  for (const it of detailItems) {
+    const w = updateGoodsDetail(it.goodsId, it.detail);
+    if (w.updated === 1) detailWritten++;
+    else console.error('[detail-write] 警告：detail_json 未按预期更新 goods_id=' + it.goodsId + ' updated=' + w.updated);
+  }
+  recordCollect();
+  return { ...r, received: items.length, detailWritten, detailManifest, total: goodsStats().total };
+}
+
+/**
+ * 把库内 tags（TEXT / JSON 字符串）解析成数组再交给 upsertGoods（它会重新 stringify）。
+ * NULL -> []（空语义）；解析失败或结果非数组 -> console.warn 后安全退回 []，**绝不静默吞掉**。
+ * @param {string|null} raw 库内原始 tags 列值
+ * @param {string} goodsId
+ * @returns {Array}
+ */
+function parseExistingTags(raw, goodsId) {
+  if (raw == null) return [];
+  if (Array.isArray(raw)) return raw;
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch (e) {
+    console.warn('[import-raw] tags 解析失败，安全退回 [] goodsId=' + goodsId + ' raw=' + JSON.stringify(String(raw).slice(0, 200)) + ' err=' + e.message);
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    console.warn('[import-raw] tags 非数组，安全退回 [] goodsId=' + goodsId + ' type=' + (parsed === null ? 'null' : typeof parsed));
+    return [];
+  }
+  return parsed;
+}
+
+/**
+ * import-raw 的既有行逐字段合并（数据丢失修复）。
+ *
+ * 规则（本路由**只供详情回传**，不产出 price/sales/tags/keyword）：
+ *   · title/en_title/image/mall_id/url：新值非空 -> 新值；空/undefined -> 保留既有旧值
+ *   · price/sales/tags/keyword：既有行一律保留旧值；新行落 null/0/[]/''（与 upsertGoods 默认口径一致）
+ *   · detail：原样透传，由 commitCollectItems 写 detail_json
+ * 可观测性：对「保留了旧值」的字段逐行打印 [import-raw] 保留既有字段，不得静默。
+ * 为什么放在路由层而不是改 upsertGoods：upsertGoods 是两条采集路由（频道采集 import + 详情回传
+ *   import-raw）共用的无条件覆盖写入，改它会波及频道采集；本次修复只收敛在 import-raw。
+ * @param {{goodsId:string,url:?string,newTitle:string,newEnTitle:string,newImage:string,newMallId:string,detail:object}} p import-raw 从 envelope 派生的新值
+ * @param {object|undefined} existing findCollectedBaseByIds 的条目（snake_case 原始列）；undefined=新行
+ * @returns {object} 供 upsertGoods 消费的 item
+ */
+function mergeImportRawItem(p, existing) {
+  if (!existing) {
+    // 新行：price/sales/tags/keyword 落 upsertGoods 的默认空值口径
+    return {
+      goodsId: p.goodsId,
+      url: p.url ?? '',
+      title: p.newTitle || '',
+      enTitle: p.newEnTitle || '',
+      image: p.newImage || '',
+      mallId: p.newMallId || '',
+      price: null,
+      sales: 0,
+      tags: [],
+      keyword: '',
+      detail: p.detail,
+    };
+  }
+  const hasNew = (v) => v != null && v !== '';
+  const preserved = [];
+  // price/sales/tags/keyword 本路由不产出，既有行恒定保留（先列出，保证日志含固定子串 fields=price,sales,tags,keyword）
+  preserved.push('price', 'sales', 'tags', 'keyword');
+  const title = hasNew(p.newTitle) ? p.newTitle : (existing.title ?? '');
+  if (!hasNew(p.newTitle)) preserved.push('title');
+  const enTitle = hasNew(p.newEnTitle) ? p.newEnTitle : (existing.en_title ?? '');
+  if (!hasNew(p.newEnTitle)) preserved.push('en_title');
+  const image = hasNew(p.newImage) ? p.newImage : (existing.image ?? '');
+  if (!hasNew(p.newImage)) preserved.push('image');
+  const mallId = hasNew(p.newMallId) ? p.newMallId : (existing.mall_id ?? '');
+  if (!hasNew(p.newMallId)) preserved.push('mall_id');
+  const targetUrl = hasNew(p.url) ? p.url : (existing.url ?? '');
+  if (!hasNew(p.url)) preserved.push('url');
+  console.log('[import-raw] 保留既有字段 goodsId=' + p.goodsId + ' fields=' + preserved.join(','));
+  return {
+    goodsId: p.goodsId,
+    url: targetUrl,
+    title,
+    enTitle,
+    image,
+    mallId,
+    // price 直接透传旧值：upsertGoods 对非 number 落 null（旧值本就是 number|null，语义保持）
+    price: existing.price,
+    sales: existing.sales,
+    tags: parseExistingTags(existing.tags, p.goodsId),
+    keyword: existing.keyword ?? '',
+    detail: p.detail,
+  };
+}
+
+// ── 路由 ──────────────────────────────────────────────
+const routes = {
+  /** 登录状态 + 店铺信息 */
+  async 'GET /api/session'() {
+    return withAuth(async (client) => sessionPayload(await client.userInfo()));
+  },
+
+  /** 登录：弹出浏览器走中国站登录，跑完自动换票 */
+  async 'POST /api/login'() {
+    return startLogin();
+  },
+
+  /** 登录进度（前端轮询） */
+  async 'GET /api/login/status'() {
+    return loginStatus();
+  },
+
+  /** 强制刷新会话：登录完成后让后端丢掉旧客户端 */
+  async 'POST /api/session/refresh'() {
+    const client = await getClient({ force: true });
+    return sessionPayload(await client.userInfo());
+  },
+
+  /** 打开店铺：把当前有效会话注入浏览器并打开卖家后台 */
+  async 'POST /api/open-shop'() {
+    const client = await getClient();
+    return openShop({ cookie: client.globalCookie });
+  },
+
+  /** 商品列表（本地库，支持完整筛选） */
+  async 'GET /api/products'(url) {
+    const p = url.searchParams;
+    return queryProducts({
+      page: Number(p.get('page') ?? 1),
+      size: Math.min(200, Number(p.get('size') ?? 20)),
+      q: p.get('q') || undefined,
+      catId: p.get('catId') || undefined,
+      cat: p.get('cat') || undefined,
+      status: p.has('status') && p.get('status') !== '' ? Number(p.get('status')) : undefined,
+      onSale: p.has('onSale') && p.get('onSale') !== '' ? Number(p.get('onSale')) : undefined,
+      saleStatus: p.has('saleStatus') && p.get('saleStatus') !== '' ? Number(p.get('saleStatus')) : undefined,
+      priceMin: p.has('priceMin') && p.get('priceMin') !== '' ? Number(p.get('priceMin')) : undefined,
+      priceMax: p.has('priceMax') && p.get('priceMax') !== '' ? Number(p.get('priceMax')) : undefined,
+      salesMax: p.has('salesMax') && p.get('salesMax') !== '' ? Number(p.get('salesMax')) : undefined,
+      violationOnly: p.get('violationOnly') === '1',
+      sort: p.get('sort') || 'default',
+    });
+  },
+
+  /** 「违规待整改」明细（本地库；数据源见 server/violation-sync-core.mjs） */
+  async 'GET /api/violations'(url) {
+    const p = url.searchParams;
+    return {
+      ...queryViolations({
+        page: Number(p.get('page') ?? 1),
+        size: Math.min(200, Number(p.get('size') ?? 50)),
+        productId: p.get('productId') || undefined,
+        q: p.get('q') || undefined,
+      }),
+      stats: violationStats(),
+    };
+  },
+
+  /** 手动同步违规明细（异步跑，用 GET /api/violations/sync/status 轮询） */
+  async 'POST /api/violations/sync'() {
+    if (getTaskStatus().running) {
+      throw new ApiError(409, `有任务在跑（${getTaskStatus().taskLabel ?? ''}），请等它结束再同步：两者同时请求 Temu 容易触发限流`);
+    }
+    if (syncState.running) throw new ApiError(409, '正在同步商品，请等它结束再同步违规');
+    if (violationState.running) {
+      const p = violationState.progress;
+      throw new ApiError(409, `违规同步已在运行${p ? `（${p.done ?? 0}/${p.total ?? '?'}）` : ''}，请等它跑完`);
+    }
+
+    violationState.running = true;
+    violationState.startedAt = new Date().toISOString();
+    violationState.progress = null;
+    violationState.lastResult = null;
+    violationState.error = null;
+
+    (async () => {
+      try {
+        const client = await buildClient();
+        const summary = await runViolationSync({
+          client,
+          onProgress: (p) => { violationState.progress = { ...p, at: Date.now() }; },
+        });
+        violationState.lastResult = {
+          scanned: summary.scanned,
+          violatingProducts: summary.violatingProducts,
+          writtenRows: summary.writtenRows,
+          pruned: summary.pruned,
+          failedBatches: summary.failedBatches.length,
+          failedDetails: summary.failedDetails.length,
+          elapsedMs: summary.elapsedMs,
+          finishedAt: new Date().toISOString(),
+        };
+      } catch (e) {
+        violationState.error = e.message;
+        console.error('[violation-sync] 失败:', e.message);
+      } finally {
+        violationState.running = false;
+        violationState.progress = null;
+      }
+    })();
+
+    return { started: true, note: '已开始同步违规明细（约 1-3 分钟）；用 GET /api/violations/sync/status 查进度' };
+  },
+
+  /** 违规同步进度 */
+  async 'GET /api/violations/sync/status'() {
+    return {
+      running: violationState.running,
+      startedAt: violationState.startedAt,
+      progress: violationState.progress,
+      lastResult: violationState.lastResult,
+      error: violationState.error,
+      lastSync: violationStats().lastSync,
+    };
+  },
+
+  /** 分布看板：价格带 / 类目 / 类目×价格带矩阵 */
+  async 'GET /api/products/distribution'(url) {
+    return distribution({ onSale: url.searchParams.get('onSale') === '1' });
+  },
+
+  /** 商品统计 + 类目分布 */
+  async 'GET /api/products/meta'() {
+    return { stats: productStats(), categories: categoryStats() };
+  },
+
+  /** 商品导出 CSV */
+  async 'GET /api/products/export'(url) {
+    const p = url.searchParams;
+    const rows = exportProducts({
+      q: p.get('q') || undefined,
+      catId: p.get('catId') || undefined,
+      cat: p.get('cat') || undefined,
+      status: p.has('status') && p.get('status') !== '' ? Number(p.get('status')) : undefined,
+      onSale: p.has('onSale') && p.get('onSale') !== '' ? Number(p.get('onSale')) : undefined,
+      saleStatus: p.has('saleStatus') && p.get('saleStatus') !== '' ? Number(p.get('saleStatus')) : undefined,
+      priceMin: p.has('priceMin') && p.get('priceMin') !== '' ? Number(p.get('priceMin')) : undefined,
+      priceMax: p.has('priceMax') && p.get('priceMax') !== '' ? Number(p.get('priceMax')) : undefined,
+      salesMax: p.has('salesMax') && p.get('salesMax') !== '' ? Number(p.get('salesMax')) : undefined,
+      sort: p.get('sort') || 'default',
+    });
+
+    const Q = String.fromCharCode(34);
+    const NL = String.fromCharCode(10);
+    // CSV 公式注入防护：Excel/表格软件会把 = + - @ 开头的单元格当公式执行
+    const neutralize = (str) => (/^[=+\-@\t\r]/.test(str) ? `'${str}` : str);
+    const esc = (v) => {
+      if (v == null) return '';
+      const str = neutralize(String(v));
+      const needsQuote = str.indexOf(Q) >= 0 || str.indexOf(NL) >= 0 || str.indexOf(",") >= 0;
+      return needsQuote ? Q + str.split(Q).join(Q + Q) + Q : str;
+    };
+    const yuan = (fen) => (fen == null ? '' : (fen / 100).toFixed(2));
+    const SALE_LABEL = { 100: '在售', 0: '不在售', 200: '已下架/终止', 300: '已删除', '-1': '本地残留' };
+    const header = ['SPU(productId)','goodsId','SKC(skcId)','SKU(skuIds)','商品名称','叶子类目','类目路径','在售状态','累计销量','近7天销量','申报价下限CNY','申报价上限CNY','SKU数','主图','图片链接'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      lines.push([
+        esc(r.productId), esc(r.goodsId), esc(r.skcId), esc((r.skuIds ?? []).join(' ')),
+        esc(r.name), esc(r.category), esc(r.categoryPath), esc(SALE_LABEL[r.saleStatus] ?? ''),
+        esc(r.salesTotal ?? 0), esc(r.sales7d ?? ''),
+        esc(yuan(r.priceMin)), esc(yuan(r.priceMax)), esc(r.skuCount),
+        esc(r.imageUrl), esc(r.imageUrl),
+      ].join(','));
+    }
+    return { csv: lines.join('\n'), count: rows.length };
+  },
+
+  /** ── 核价 / 竞价 ─────────────────── */
+
+  /** 核价列表 */
+  async 'GET /api/price-compare'(url) {
+    const p = url.searchParams;
+    return withAuth((client) =>
+      listPriceComparing(client, {
+        tab: Number(p.get('tab') ?? 4),
+        page: Number(p.get('page') ?? 1),
+        size: Math.min(100, Number(p.get('size') ?? 20)),
+      }),
+    );
+  },
+
+  /** 核价各标签统计 */
+  async 'GET /api/price-compare/tabs'() {
+    return withAuth((client) => tabCounts(client));
+  },
+
+  /** 核价订单详情 */
+  async 'GET /api/price-compare/:id'(url, params) {
+    return withAuth((client) => orderDetail(client, params.id));
+  },
+
+  /** 申诉原因 */
+  async 'GET /api/price-compare/:id/reasons'(url, params) {
+    return withAuth((client) => appealReasons(client, params.id));
+  },
+
+  /** 按 SPU / SKC / SKU 精确查询（本地优先，未命中转实时接口） */
+  async 'GET /api/products/lookup'(url) {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) throw new ApiError(400, 'q 必填');
+
+    // 1) 本地库精确命中（SPU / 代表 SKC / goodsId）
+    const local = lookupProduct(q);
+    if (local.length) return { source: 'local', matchedBy: local[0].matchedBy ?? '本地库', items: local };
+
+    // 2) 非纯数字（商品名）→ 交回列表模糊查询
+    if (!/^\d+$/.test(q)) return { source: 'none', reason: '非数字，请用列表模糊搜索', items: [] };
+
+    // 3) 实时依次试 SPU → SKC → SKU（参数名必须复数 + 数组，实测单数会被忽略）
+    const id = Number(q);
+    for (const [kind, param] of [['SPU', 'productIds'], ['SKC', 'productSkcIds'], ['SKU', 'productSkuIds']]) {
+      const r = await withAuth((client) =>
+        client.globalReq('/visage-agent-seller/product/skc/pageQuery', {
+          page: 1, pageSize: 5, [param]: [id],
+        }),
+      );
+      const items = (r?.pageItems ?? []).map(mapLiveRow);
+      if (items.length) return { source: 'live', matchedBy: kind, items };
+    }
+
+    return { source: 'none', reason: '实时接口也没有命中（前台 goodsId 不支持在此搜索）', items: [] };
+  },
+
+  /** ── 通用任务中心 ─────────────────────────────── */
+
+  /** 任务类型清单（前端据此画 tab；interfaceStatus: ready/todo/needs-capture） */
+  async 'GET /api/tasks'() {
+    return { items: listTaskTypes(), running: getTaskStatus().running };
+  },
+
+  /** 当前任务状态 */
+  async 'GET /api/tasks/status'() {
+    return { status: getTaskStatus() };
+  },
+
+  /**
+   * 合规总览：把后台「消息中心 / 合规提醒」那几个数字一次聚合起来（均为只读）。
+   * 接口已逐个实测：实拍图待办 totalCount、未读消息 unreadMsgNum、通知明细 unreadPopMsg、规则未读 ruleNum、合规信息 total。
+   * 用 allSettled：单个源失败不拖垮整个面板，每个源各自带 error。
+   */
+  async 'GET /api/compliance-overview'() {
+    return withAuth(async (client) => {
+      const post = (path, body) => client.globalReq(path, body, { method: 'POST' });
+      const tasks = [
+        {
+          key: 'livePhoto', label: '商品实拍图待上传或有异常', jump: '/temu/tasks?task=orderCompliance',
+          run: async () => {
+            const r = await post('/visage-agent-seller/compliance/realPicture/todoList/query', {});
+            const res = r?.result ?? r;
+            return { count: Number(res?.totalCount ?? 0), jumpUrl: res?.jumpUrl ?? null };
+          },
+        },
+        {
+          key: 'compliance', label: '商品合规信息待补充', jump: '/temu/tasks?task=compliance',
+          run: async () => {
+            const r = await post('/ms/bg-flux-ms/compliance_property/page_query', { page_num: 1, page_size: 1, type: 2 });
+            const res = r?.result ?? r;
+            return { count: Number(res?.total ?? res?.totalCount ?? 0) };
+          },
+        },
+        {
+          key: 'qualification', label: '商品资质待上传或上传失败', jump: '/temu/tasks?task=compliance',
+          run: async () => {
+            const r = await post('/mms/arbok/product_cert/query/list', { page: 1, pageSize: 1 });
+            const res = r?.result ?? r;
+            return { count: Number(res?.total ?? res?.totalCount ?? 0) };
+          },
+        },
+        {
+          key: 'propAdjust', label: '商品类目/属性待处理', jump: '/temu/tasks?task=propertyConfirm',
+          run: async () => {
+            const r = await post('/visage-agent-seller/product/prop/adjust/task/pageQuery', { page: 1, pageSize: 1 });
+            const res = r?.result ?? r;
+            return { count: Number(res?.total ?? res?.totalCount ?? 0) };
+          },
+        },
+        {
+          key: 'unread', label: '未读消息', jump: null,
+          run: async () => {
+            const [num, detail, rule] = await Promise.all([
+              post('/bg/quick/api/merchant/msgBox/totalUnreadMsgNum', { queryGroup: 1 }),
+              post('/bg/quick/api/merchant/msgBox/unreadMsgDetail', { queryGroup: 1 }),
+              post('/bg/quick/api/merchant/rule/unreadNum', {}),
+            ]);
+            return {
+              count: Number((num?.result ?? num)?.unreadMsgNum ?? 0),
+              ruleUnread: Number((rule?.result ?? rule)?.ruleNum ?? 0),
+              messages: ((detail?.result ?? detail)?.unreadPopMsg ?? []).map((m) => ({
+                id: m?.id, title: m?.title ?? '', content: String(m?.content ?? '').replace(/<[^>]+>/g, '').slice(0, 200),
+              })),
+            };
+          },
+        },
+      ];
+
+      const settled = await Promise.allSettled(tasks.map((t) => t.run()));
+      const items = tasks.map((t, i) => {
+        const s = settled[i];
+        if (s.status === 'fulfilled') return { key: t.key, label: t.label, jump: t.jump, ...s.value };
+        return { key: t.key, label: t.label, jump: t.jump, count: null, error: String(s.reason?.message ?? s.reason).slice(0, 160) };
+      });
+      return { items, at: new Date().toISOString() };
+    });
+  },
+
+  /** 某店铺的全部任务配置（对齐竞品每个 tab 的已保存配置） */
+  async 'GET /api/task-config'(url) {
+    const mallId = url.searchParams.get('mallId');
+    return { items: listTaskConfigs({ mallId }) };
+  },
+
+  /** 某个任务的配置 */
+  async 'GET /api/task-config/:type'(url, params) {
+    const mallId = url.searchParams.get('mallId');
+    return { config: getTaskConfig({ mallId, taskType: params.type }) };
+  },
+
+  /** 保存某个任务的配置（不依赖登录态，按 mallId 存） */
+  async 'POST /api/task-config/:type'(url, params, body) {
+    const def = getTaskDef(params.type);
+    if (!def) throw new ApiError(404, `未注册的任务类型：${params.type}`);
+    const mallId = body?.mallId ?? url.searchParams.get('mallId');
+    if (!mallId) throw new ApiError(400, 'mallId 必填（按店铺保存配置）');
+    const options = body?.options ?? {};
+    const scope = body?.scope ?? {};
+    if (typeof options !== 'object' || typeof scope !== 'object') {
+      throw new ApiError(400, 'options/scope 必须是对象');
+    }
+    // 记住的真执行令牌：不传 = 不动已记住的；传空字符串 = 忘掉它
+    const confirmToken = body?.confirmToken;
+    if (confirmToken !== undefined && typeof confirmToken !== 'string') {
+      throw new ApiError(400, 'confirmToken 必须是字符串');
+    }
+    return { config: saveTaskConfig({ mallId, taskType: params.type, options, scope, confirmToken }) };
+  },
+
+  /** 任务的只读候选待办（用于前端「载入待办」；不发任何写请求） */
+  async 'GET /api/tasks/:type/candidates'(url, params) {
+    const def = getTaskDef(params.type);
+    if (!def) throw new ApiError(404, `未注册的任务类型：${params.type}`);
+    if (typeof def.listCandidates !== 'function') {
+      throw new ApiError(400, `${def.label} 未提供待办列表`);
+    }
+    const limit = Math.min(500, Number(url.searchParams.get('limit') ?? 200));
+    // 候选可以带筛选项（如「下架商品」要按类目/价格/销量筛候选），从 query 里解 JSON
+    let options = {};
+    const rawOpt = url.searchParams.get('options');
+    if (rawOpt) {
+      try { options = JSON.parse(rawOpt) ?? {}; } catch { throw new ApiError(400, 'options 不是合法 JSON'); }
+    }
+    const items = await (async () => {
+      // 候选分两类：本地库型（如「下架商品」按类目/价格/销量筛）不需要登录，
+      // 网络型（价格单/报名记录/JIT 商品）需要。所以不强制 withAuth：
+      // 拿不到客户端时给个「一用就抛可操作错误」的桩，本地库型不受影响。
+      let client = null;
+      let clientErr = null;
+      try { client = await getClient(); } catch (e) { clientErr = e; }
+      if (!client) {
+        const boom = async () => { throw clientErr ?? new Error('未登录'); };
+        client = { globalReq: boom, skcPage: boom };
+      }
+      return def.listCandidates({ client, limit, options });
+    })();
+    const list = (items ?? []).slice(0, limit);
+    return { total: (items ?? []).length, returned: list.length, items: list };
+  },
+
+  /**
+   * 目录校验（只读诊断）：按任务字段声明校验输入/输出目录，回图片数量与 5 个样本文件名。
+   *
+   * 边界：① 在既有鉴权链内（X-API-Token + 127.0.0.1 绑定 + CORS 白名单），不新增免鉴权旁路；
+   * ② 只 readdir 计数，不递归、不跟随符号链接（Dirent.isFile()）、不写盘、不碰 Temu；
+   * ③ 只回计数与 basename 样本，不回完整路径列表（R-05）；
+   * ④ 目录不存在/不可读一律 HTTP 200 + {ok:false,error} —— 这是诊断，不是错误，前端据此渲染标签。
+   * 注：本路由的文档覆盖由 TASK-008 收口。
+   */
+  async 'POST /api/tasks/:type/scan-input'(url, params, body) {
+    const def = getTaskDef(params.type);
+    if (!def) throw new ApiError(404, `未注册的任务类型：${params.type}`);
+    const field = String(body?.field ?? '');
+    const f = (def.fields ?? []).find((x) => x.name === field && x.check === 'dir');
+    if (!f) throw new ApiError(400, '该字段不可校验');
+    const dir = String(body?.dir ?? body?.options?.[field] ?? '').trim();
+    const fail = (error) => ({ ok: false, dir, imageCount: 0, samples: [], error });
+    if (!dir) return fail('目录为空');
+    try {
+      if (!fs.existsSync(dir)) return fail('目录不存在');
+      const files = fs.readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isFile() && IMAGE_EXT.has(path.extname(e.name).toLowerCase()));
+      const list = files.length > SCAN_MAX ? files.slice(0, SCAN_MAX) : files;
+      return {
+        ok: true,
+        dir,
+        imageCount: list.length,
+        samples: list.slice(0, 5).map((e) => path.basename(e.name)),
+        error: null,
+      };
+    } catch (e) {
+      return fail(String(e?.message ?? '目录不可读').slice(0, 200));
+    }
+  },
+
+  /**
+   * POD 出图·Ark 密钥状态。
+   * 只回「配没配、从哪来」，**绝不回显明文**（它存在 data/ai-config.json 或环境变量里）。
+   */
+  async 'GET /api/pod-image/settings'() {
+    return { ark: arkKeyStatus(), defaultModel: DEFAULT_MODEL, sizes: SIZES };
+  },
+
+  /** 保存/清空 Ark 密钥（传空字符串 = 清掉）。只写 data/ai-config.json，不进数据库、不进日志 */
+  async 'POST /api/pod-image/settings'(url, params, body) {
+    if (typeof body?.arkApiKey !== 'string') {
+      throw new ApiError(400, 'arkApiKey 必须是字符串（传空字符串可清空）');
+    }
+    return { ark: saveArkKey(body.arkApiKey) };
+  },
+
+  /** 豆包窗口状态（只读：开没开 / 登没登） */
+  async 'GET /api/pod-image/doubao/status'() {
+    return doubaoStatus();
+  },
+
+  /** 打开/复用豆包窗口（首次登录用）。会在桌面弹一个 Chromium 窗口，不会自己关 */
+  async 'POST /api/pod-image/doubao/open'() {
+    return openDoubaoChat();
+  },
+
+  /* ── POD 出图工作台（手工出图这条主线）────────── */
+
+  /**
+   * 工作台全量状态：项列表 + 收件箱 + 四个目录的绝对路径。
+   * 刻意一次返回：前端刷新一下就能拿到全部，不用多次往返对不上号。
+   * 每次现算不缓存 —— 他可能刚手工拖了张图进去、或删了个文件。
+   */
+  async 'GET /api/pod-workbench/state'() {
+    return listWorkbenchItems();
+  },
+
+  /** 生成/取回某张图的提示词。默认命中缓存就直接回；Codex 看图约 60s，故给足超时 */
+  async 'POST /api/pod-workbench/prompt'(url, params, body) {
+    return genWorkbenchPrompt(body.base, {
+      regenerate: !!body.regenerate,
+      ratio: body.ratio,
+      subject: body.subject,
+    });
+  },
+
+  /** 手工改过的提示词存回缓存（改完能复制，也能被归档带上） */
+  async 'POST /api/pod-workbench/prompt/save'(url, params, body) {
+    return saveWorkbenchPrompt(body.base, body.text);
+  },
+
+  /** 归档：把收件箱里的图 move 成 out/<名>.<后缀>，并写 .prompt.txt 留档 */
+  async 'POST /api/pod-workbench/attach'(url, params, body) {
+    return attachWorkbenchFile(body.base, body.file);
+  },
+
+  /** 撤销归档：挂错了靠它回头（产物移回收件箱） */
+  async 'POST /api/pod-workbench/unarchive'(url, params, body) {
+    return unarchiveWorkbenchFile(body.base);
+  },
+
+  /** 在资源管理器里打开工作台目录（把下载的图拖进去用） */
+  async 'POST /api/pod-workbench/reveal'(url, params, body) {
+    return revealWorkbenchDir(body.which);
+  },
+
+  /* ── 日日新生图（独立页，不碰 Temu，没登录态也能用）────────
+     接口契约与坑位都在 server/sensenova-image.mjs，这里只做「参数搬运 + 状态码」。 */
+
+  /** 密钥状态 + 页面下拉要用的档位。只回「有没有、从哪来」，绝不回明文 */
+  async 'GET /api/sensenova/settings'() {
+    return {
+      key: sensenovaKeyStatus(),
+      model: SENSENOVA_MODEL,
+      sizes: SN_SIZE_PRESETS,
+      maxN: SN_MAX_N,
+      maxRefs: SN_MAX_REFS,
+    };
+  },
+
+  /** 保存/清空密钥（空串 = 清空）；存 data/ai-config.json（0o600），不入库不入日志 */
+  async 'POST /api/sensenova/settings'(url, params, body) {
+    if (typeof body?.apiKey !== 'string') throw new ApiError(400, '缺少 apiKey（传空字符串表示清空）');
+    return { key: saveSensenovaKey(body.apiKey) };
+  },
+
+  /** 出图。一次 10–60s（上游要推理），前端需给足超时。refs 是参考图文件名数组 */
+  async 'POST /api/sensenova/generate'(url, params, body) {
+    return snGenerate({
+      prompt: body?.prompt,
+      size: body?.size,
+      n: body?.n,
+      watermark: body?.watermark === true,
+      promptExtend: body?.promptExtend !== false,
+      outputFormat: body?.outputFormat === 'jpeg' ? 'jpeg' : 'png',
+      refs: body?.refs,
+    });
+  },
+
+  /** 图库（最新在前，带留档的提示词，供「复用参数」） */
+  async 'GET /api/sensenova/gallery'(url) {
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 60) || 60));
+    return snGallery(limit);
+  },
+
+  /** 参考图列表 */
+  async 'GET /api/sensenova/refs'() {
+    return { dir: snRefsDir(), files: snListRefs() };
+  },
+
+  /** 删一张参考图 */
+  async 'POST /api/sensenova/ref/remove'(url, params, body) {
+    return snRemoveRef(body?.name);
+  },
+
+  /** 预览单张图的提示词：只读、不落盘、不花钱（Codex 走已有订阅），
+   * 供「真执行前先看一眼到底会拿什么提示词去出图」。
+   */
+  async 'POST /api/pod-image/prompt'(url, params, body) {
+    const cfg = resolveOptions(body?.options ?? {});
+    const file = String(body?.image ?? '').trim();
+    if (!file) throw new ApiError(400, '缺少 image（图片文件名）');
+    const src = path.join(path.resolve(cfg.inputDir), file);
+    if (!fs.existsSync(src)) throw new ApiError(404, `输入图不存在：${file}`);
+    const detail = cfg.promptMode === 'codex' ? await askCodex({ imagePath: src }) : '';
+    return {
+      image: file,
+      detail,
+      prompt: buildPrompt({ template: cfg.promptTemplate, subject: cfg.subject, ratio: cfg.ratio, detail }),
+    };
+  },
+
+  /** 停止当前任务（当前项处理完后退出，可用 resume 续跑） */
+  async 'POST /api/tasks/stop'() {
+    return stopTask();
+  },
+
+  /** 最近任务（含 failed/remaining，供前端判断能否续跑） */
+  async 'GET /api/tasks/jobs'(url) {
+    return {
+      items: listTaskJobs({
+        limit: url.searchParams.get('limit') ?? 20,
+        taskType: url.searchParams.get('taskType') || null,
+      }),
+    };
+  },
+
+  /** 任务日志 / 失败清单（可按 batchId 或 taskType 过滤） */
+  async 'GET /api/tasks/log'(url) {
+    const p = url.searchParams;
+    return {
+      items: listTaskLog({
+        limit: p.get('limit') ?? 200,
+        onlyFailed: p.get('onlyFailed') === '1',
+        batchId: p.get('batchId') || null,
+        taskType: p.get('taskType') || null,
+      }),
+    };
+  },
+
+  /** 启动任意已注册任务；items 支持 [{key,label,payload}]，也支持 {productIds:[...]} 简化写法 */
+  async 'POST /api/tasks/:type/start'(url, params, body) {
+    if (syncState.running) {
+      throw new ApiError(409, '正在同步 Temu，请等同步结束再启动任务：两者同时请求 Temu 容易触发限流');
+    }
+    const items = Array.isArray(body.items) && body.items.length
+      ? body.items
+      : (Array.isArray(body.productIds) ? body.productIds.map((id) => ({ key: id, label: String(id), payload: { productId: Number(id) } })) : []);
+    const r = await startTask({
+      taskId: params.type,
+      getClient: () => buildClient(),
+      items,
+      options: body.options ?? {},
+      dryRun: body.dryRun !== false,
+      confirm: body.confirm,
+      batchSize: body.batchSize,
+    });
+    if (!r.started) throw new ApiError(409, r.reason);
+    return r;
+  },
+
+  /** 续跑任意任务 */
+  async 'POST /api/tasks/resume'(url, params, body) {
+    if (!body.batchId) throw new ApiError(400, 'batchId 必填');
+    const r = await resumeTask({
+      batchId: body.batchId,
+      mode: body.mode === 'remaining' ? 'remaining' : 'failed',
+      confirm: body.confirm,
+      getClient: () => buildClient(),
+    });
+    if (!r.started) throw new ApiError(409, r.reason);
+    return r;
+  },
+
+  /** 批量下架：可选演练（默认 dryRun=true，绝不真下架） */
+  async 'POST /api/products/offline/batch'(url, params, body) {
+    const r = await startOfflineTask({
+      getClient: () => buildClient(),
+      productIds: body.productIds,
+      offSaleType: body.offSaleType ?? OFFLINE_REASONS[0].value,
+      reason: body.reason ?? '',
+      batchSize: body.batchSize ?? 20,
+      dryRun: body.dryRun !== false, // 只有显式 false 才是真下架
+      confirm: body.confirm,
+    });
+    if (!r.started) throw new ApiError(409, r.reason);
+    return { ...r, realDelistMax: REAL_DELIST_MAX };
+  },
+
+  /** 最近任务（判断能否续跑） */
+  async 'GET /api/products/offline/jobs'(url) {
+    return { items: listOfflineJobs({ limit: url.searchParams.get('limit') ?? 20 }) };
+  },
+
+  /** 续跑：mode=failed 只重试失败项，mode=remaining 继续整个未完成任务 */
+  async 'POST /api/products/offline/resume'(url, params, body) {
+    if (!body.batchId) throw new ApiError(400, 'batchId 必填');
+    const r = await resumeOfflineTask({
+      getClient: () => buildClient(),
+      batchId: body.batchId,
+      mode: body.mode === 'remaining' ? 'remaining' : 'failed',
+      confirm: body.confirm,
+    });
+    if (!r.started) throw new ApiError(409, r.reason);
+    return r;
+  },
+
+  /** 批量下架进度 */
+  async 'GET /api/products/offline/status'() {
+    return {
+      status: getOfflineStatus(),
+      reasons: OFFLINE_REASONS,
+      confirmToken: CONFIRM_TOKEN,
+      realDelistMax: REAL_DELIST_MAX,
+    };
+  },
+
+  /** 停止批量下架（当前商品处理完后退出） */
+  async 'POST /api/products/offline/stop'() {
+    return stopOfflineTask();
+  },
+
+  /** 批量下架日志 / 失败清单 */
+  async 'GET /api/products/offline/log'(url) {
+    return {
+      items: listOfflineLog({
+        limit: url.searchParams.get('limit') ?? 200,
+        onlyFailed: url.searchParams.get('onlyFailed') === '1',
+      }),
+    };
+  },
+
+  /** 手动同步 Temu 商品（在售状态四档 + 图 + 申报价 + 类目） */
+  async 'POST /api/products/sync'(url, params, body) {
+    // 同步与批量任务都打 Temu 接口，同时跑很容易触发限流（40002），所以互斥
+    if (getTaskStatus().running) {
+      throw new ApiError(409, `有任务在跑（${getTaskStatus().taskLabel ?? ''}），请等它结束再同步：两者同时请求 Temu 容易触发限流`);
+    }
+    if (syncState.running) {
+      const p = syncState.progress;
+      throw new ApiError(409, `同步已在运行${p ? `（${p.label} ${p.done}/${p.total}）` : ''}，请等它跑完`);
+    }
+
+    const buckets = Array.isArray(body.buckets) && body.buckets.length
+      ? body.buckets.map(Number)
+      : SALE_STATUS_VALUES;
+    const bad = buckets.filter((b) => !SALE_STATUS_VALUES.includes(b));
+    if (bad.length) throw new ApiError(400, `非法档位: ${bad.join(', ')}（只能是 ${SALE_STATUS_VALUES.join('/')}）`);
+
+    syncState.running = true;
+    syncState.startedAt = new Date().toISOString();
+    syncState.progress = null;
+    syncState.lastResult = null;
+    syncState.error = null;
+
+    // 后台跑：长任务不能挂在 HTTP 请求上。用独立客户端，不干扰列表页共用的会话缓存。
+    (async () => {
+      try {
+        const client = await buildClient();
+        const summary = await runSync({
+          client,
+          buckets,
+          onProgress: (p) => { syncState.progress = { ...p, at: Date.now() }; },
+        });
+        syncState.lastResult = {
+          counts: summary.counts,
+          received: summary.received,
+          written: summary.written,
+          staleMarked: summary.staleMarked,
+          elapsedMs: summary.elapsedMs,
+          finishedAt: new Date().toISOString(),
+        };
+      } catch (e) {
+        syncState.error = e.message;
+        console.error('[sync] 失败:', e.message);
+      } finally {
+        syncState.running = false;
+        syncState.progress = null;
+      }
+    })();
+
+    return { started: true, buckets, note: `已开始同步 ${buckets.length} 个档位（在售档约 1 分钟，四档约 3 分钟）；用 GET /api/products/sync/status 查进度` };
+  },
+
+  /** 手动同步进度 */
+  async 'GET /api/products/sync/status'() {
+    return {
+      running: syncState.running,
+      startedAt: syncState.startedAt,
+      progress: syncState.progress,
+      lastResult: syncState.lastResult,
+      error: syncState.error,
+      lastSync: productStats().lastSync,
+    };
+  },
+
+  /** 商品详情 */
+  async 'GET /api/products/:id'(url, params) {
+    return withAuth((client) =>
+      client.globalReq('/visage-agent-seller/product/query', {
+        productId: Number(params.id),
+      }),
+    );
+  },
+
+  /** 商品下架（按 SPU/productId） ⭐ */
+  async 'POST /api/products/:id/offline'(url, params, body) {
+    const productId = Number(params.id);
+    if (!Number.isFinite(productId) || productId <= 0) throw new ApiError(400, 'productId 无效');
+
+    const reason = body.reason ? String(body.reason) : '无';
+
+    return withAuth(async (client) => {
+      // 不传 skcIds 时，自动把该 SPU 下的全部 SKC 一起下架
+      const skcRows = await client.skcsByProductId(productId);
+      if (!skcRows.length) throw new ApiError(404, `未找到 SPU ${productId} 下的 SKC`);
+
+      const skcIds = Array.isArray(body.skcIds) && body.skcIds.length
+        ? body.skcIds.map(Number)
+        : skcRows.map((r) => Number(r.productSkcId));
+
+      const foreign = skcIds.filter((id) => !skcRows.some((r) => Number(r.productSkcId) === id));
+      if (foreign.length) throw new ApiError(400, `SKC 不属于该 SPU: ${foreign.join(', ')}`);
+
+      const { results, allOk } = await client.offlineProducts({ productId, skcIds, reason });
+
+      // 下架后用 Temu 的权威值回写本地状态，刷新「在售/已下架」筛选
+      let removeStatus = null;
+      if (allOk) {
+        const fresh = await client.skcsByProductId(productId);
+        const v = fresh.map((r) => r.removeStatus).find((x) => x != null);
+        if (v != null && setRemoveStatus(productId, v)) removeStatus = v;
+      }
+
+      return { productId, skcIds, allOk, results, removeStatus };
+    });
+  },
+
+  /** 类目模板 */
+  async 'GET /api/categories/:catId'(url, params) {
+    return withAuth(async (client) => {
+      const t = await client.globalReq('/anniston-agent-seller/category/template/query', {
+        catId: Number(params.catId),
+      });
+      return {
+        templateId: t.templateId,
+        properties: (t.properties ?? []).map((p) => ({
+          pid: p.pid,
+          name: p.name,
+          values: (p.values ?? []).map((v) => ({ vid: v.vid, value: v.value })),
+        })),
+      };
+    });
+  },
+
+  /** 创建草稿 */
+  async 'POST /api/drafts'(url, params, body) {
+    const catId = Number(body.catId);
+    if (!catId) throw new ApiError(400, 'catId 必填');
+    return withAuth(async (client) => {
+      const draftId = await client.draftAdd(catId);
+      return { productDraftId: draftId };
+    });
+  },
+
+  /** ── 采集商品库 ─────────────────────────── */
+
+  /** 采集库列表 */
+  async 'GET /api/collect'(url) {
+    const p = url.searchParams;
+    return queryGoods({
+      page: Number(p.get('page') ?? 1),
+      size: Math.min(100, Number(p.get('size') ?? 20)),
+      q: p.get('q') || undefined,
+      keyword: p.get('keyword') || undefined,
+      minPrice: p.has('minPrice') ? Number(p.get('minPrice')) : undefined,
+      maxPrice: p.has('maxPrice') ? Number(p.get('maxPrice')) : undefined,
+      minSales: p.has('minSales') ? Number(p.get('minSales')) : undefined,
+      sort: p.get('sort') || 'newest',
+    });
+  },
+
+  /** 采集库统计 */
+  async 'GET /api/collect/stats'() {
+    return { stats: goodsStats(), keywords: goodsKeywords() };
+  },
+
+  /**
+   * 发布状态（只读聚合 task_log）。
+   * 白名单 taskType（默认 publishFromCollect，其他值 400）→ `listTaskLog` 取行 → `publishStatesFromLog` 折叠。
+   * 只回「有日志记录的 goodsId」；缺失即「待发布」（由前端本地计算，不 join 采集库全表）。
+   * 不碰 Temu、不写库，天然落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内。
+   */
+  async 'GET /api/collect/publish-status'(url) {
+    const taskType = url.searchParams.get('taskType') ?? PUBLISH_TASK_TYPE;
+    if (taskType !== PUBLISH_TASK_TYPE) throw new ApiError(400, '未支持的 taskType：' + taskType);
+    const limit = Math.min(2000, Number(url.searchParams.get('limit') ?? 2000));
+    // PERF-001：折叠下推到 SQL（每 item_key 只取最新一行、只选必要列），不再 SELECT * 全量读 2000 行 + JS 折叠。
+    const rows = listTaskLog({ taskType, limit, latestPerItem: true });
+    return publishStatesFromLog(rows, { taskType });
+  },
+
+  /** 导入采集结果（从浏览器桥直接推送）
+   *  详情门禁（R-03/R-11）：只有通过写库前自检的 detail 才允许写 detail_json；
+   *  任何一条不合格即整批 400 —— throw 发生在 upsertGoods 之前，故不产生任何行级写入。
+   *  写入清单（Session 硬约束）：每次真写 detail_json 前把将写入的每条逐条打印，不静默。
+   *  实现：门禁 / 打印 / 写库收敛到内部分函数 commitCollectItems（与本文件下方 import-raw 共用）。 */
+  async 'POST /api/collect/import'(url, params, body) {
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (!items.length) {
+      // 空结果 → 可能是风控
+      if (body.banned || body.pageSn === 10009) markBanned();
+      throw new ApiError(400, 'items 不能为空（可能是页码异常或被风控）');
+    }
+    return commitCollectItems(items);
+  },
+
+  /**
+   * 导入扩展桥回传的「原始页面数据」（自有采集插件 → 本机前端 → 本路由）。
+   *
+   * 为什么新路由：扩展**不持令牌、不直连后端**（后端只放行 5173/4173 且写路由要 X-API-Token），
+   *   所以由前端采集页把扩展回传的原始 store 原样 POST 到这里，由服务端 buildDetail() 规范化。
+   * 入参 {items:[{goodsId, store|rawStore, readFrom, waitedMs, url}]}。
+   * 逐条：① detailExtract.buildDetail(collected, {goodsId, url}) 规范化成 envelope
+   *       ② 取回既有行，按 mergeImportRawItem 逐字段合并
+   *       ③ 复用 commitCollectItems 的「门禁 → [write-manifest] → 写库」（与 import 同一份门禁）
+   * 失败路径：显式 ApiError + message 带 fetchStatus=<值>，绝不静默；空壳（429/parse_error/partial）
+   *   一律被门禁拒绝，不会把空壳当真详情落库。
+   * 安全：本路由天然落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内，不新增免鉴权旁路。
+   *
+   * ⚠️ 本路由**只供详情回传**：基础 12 列字段对**已有行**采用「只补空、不清空」语义 ——
+   *   title/en_title/image/mall_id/url 仅在回传值非空时才覆盖，空值保留库内旧值；
+   *   price/sales/tags/keyword 本路由**不产出**，已有行一律原样保留（新行才落 null/0/[]/''）。
+   *   背景：扩展重采只回传详情 envelope，若按 upsertGoods 的无条件覆盖语义原样透传，
+   *   会把既有行的 price/sales/tags/keyword 静默清成 null/0/[]/''（数据丢失 bug）。
+   */
+  async 'POST /api/collect/import-raw'(url, params, body) {
+    const raws = Array.isArray(body.items) ? body.items : [];
+    if (!raws.length) throw new ApiError(400, 'items 不能为空');
+    // ── 幂等预检（在 buildDetail 之前）────────────────────────────
+    // 「已在采集箱的就不再采」：全部 goodsId 都已存在 → 直接早退，**不写清单、不写库**，
+    // 回 200 { ok:true, skipped:true, reason:'already_exists' } —— 这是**成功**、不是失败，
+    // 绝不用 error 语义，也绝不记进失败列表。
+    // 既省掉一次无意义的 buildDetail，又兼底并发竞态（预检说不存在、但 import-raw 时已被别的
+    // 入口写入）；因早退在 merge / upsert / updateGoodsDetail 之前，行数与 detail_json 均不变。
+    // 注：既有行的 mergeImportRawItem「只补空、不清空」逻辑**保留**（下方仍用），作兼容与兼底。
+    const existingIds = [...new Set(raws
+      .map((it) => String(it && it.goodsId != null ? it.goodsId : ''))
+      .filter((id) => id && goodsExists(id)))];
+    if (existingIds.length && existingIds.length === raws.length) {
+      console.log('[import-raw] 已存在，跳过（幂等；不写清单、不写库）goodsId=' + existingIds.join(',') + ' count=' + existingIds.length);
+      return { ok: true, skipped: true, reason: 'already_exists', goodsId: existingIds[0], skippedCount: existingIds.length };
+    }
+    const missing = [];
+    const prepared = [];
+    for (const it of raws) {
+      const goodsId = String(it && it.goodsId != null ? it.goodsId : '');
+      if (!goodsId) { missing.push('(缺 goodsId)'); continue; }
+      const targetUrl = (it && it.url) || null;
+      const collected = {
+        store: (it && it.store) || null,
+        rawStore: (it && it.rawStore) || null,
+        readFrom: (it && it.readFrom) || 'initial_props_store',
+        waitedMs: it && it.waitedMs,
+        url: targetUrl,
+      };
+      const env = detailExtract.buildDetail(collected, { goodsId, url: targetUrl }).envelope;
+      const firstBanner = (env.carousel && Array.isArray(env.carousel.bannerList) && env.carousel.bannerList[0]) || null;
+      prepared.push({
+        goodsId,
+        url: targetUrl,
+        // 12 列基础字段从 envelope 派生；是否覆盖既有行由 mergeImportRawItem 决定（只补空、不清空）
+        newTitle: (env.identity && env.identity.title) || (it && it.title) || '',
+        newEnTitle: (env.identity && env.identity.titleEn) || '',
+        newImage: (firstBanner && firstBanner.url) || '',
+        newMallId: (env.identity && env.identity.mallId) || '',
+        detail: env,
+      });
+    }
+    if (missing.length) {
+      throw new ApiError(400, '拒绝写入：' + missing.length + ' 条缺少 goodsId');
+    }
+    // 单次主键 IN 批量取回既有行（ARCH-003：读入口收敛到 db.mjs），再逐字段合并
+    const baseMap = findCollectedBaseByIds(prepared.map((p) => p.goodsId));
+    const items = prepared.map((p) => mergeImportRawItem(p, baseMap.get(p.goodsId)));
+    return commitCollectItems(items);
+  },
+
+  /** 详情下发：按 goodsIds 取 url + 下发详情提取脚本（服务端只下发代码字符串，人工在浏览器执行后回传 import） */
+  async 'POST /api/collect/detail/prepare'(url, params, body) {
+    const goodsIds = Array.isArray(body.goodsIds) ? body.goodsIds.map(String).filter(Boolean) : [];
+    if (!goodsIds.length) throw new ApiError(400, 'goodsIds 不能为空');
+    // PERF-002：单次主键 IN 批量查询建 goods_id→url Map（取代 N 次 queryGoods 全表扫 + 最多 N×500 行物化）
+    const urlMap = findGoodsUrlsByIds(goodsIds);
+    const found = goodsIds.map((goodsId) => ({
+      goodsId,
+      url: urlMap.get(goodsId) ?? null,
+      found: urlMap.has(goodsId),
+    }));
+    const targets = found.filter((x) => x.found).map((x) => ({ goodsId: x.goodsId, url: x.url }));
+    const missing = found.filter((x) => !x.found).map((x) => x.goodsId);
+    console.log('[detail-prepare] 下发详情提取脚本 goodsIds=' + goodsIds.join(',') + ' count=' + goodsIds.length + ' missing=' + missing.length);
+    return { ok: missing.length === 0, goodsIds, targets, missing, schema: DETAIL_SCHEMA, extractCode: EXTRACT_DETAIL };
+  },
+
+  /**
+   * 采集箱存在性查询（只读、幂等）：扩展点击「采集」前的**先判后采**预检。
+   *
+   * 语义：**已存在也是成功**——命中即在**页面提取之前**跳过采集（不注入提取脚本、不发采集请求、
+   *   不写库），省掉 inject + 最多 15s 轮询 + 一次无意义的平台请求；HTTP 200 { exists:true }，
+   *   **不是** 400、**不是**失败（扩展据此走中性提示，而非红色失败）。
+   * 为什么收敛成独立只读路由：把「已存在→跳过」的判定前移到扩展侧；判定只读 collected_goods
+   *   主键（db.mjs 的 goodsExists，ARCH-003），不碰 Temu、不写库。
+   * 安全：天然落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内，不新增免鉴权旁路。
+   */
+  async 'GET /api/collect/goods/:goodsId/exists'(url, params) {
+    const goodsId = String(params.goodsId ?? '').trim();
+    if (!goodsId) throw new ApiError(400, 'goodsId 不能为空');
+    return { goodsId, exists: goodsExists(goodsId) };
+  },
+
+  /** 采集商品详情（只读；detail_json 只在 import 门禁（fetchStatus==='ok'）通过时才有值） */
+  async 'GET /api/collect/goods/:goodsId/detail'(url, params) {
+    const goodsId = String(params.goodsId);
+    const row = getGoodsDetail(goodsId);
+    if (row === null) throw new ApiError(404, '采集库没有该商品：' + goodsId);
+    if (row.detail == null) throw new ApiError(404, '该商品未采集详情（detail_json 为空）：' + goodsId);
+    return {
+      goodsId: row.goodsId,
+      fetchStatus: row.detail.fetchStatus ?? null,
+      detailBytes: row.detailBytes,
+      detail: row.detail,
+    };
+  },
+
+  /** 采集：返回页面提取脚本（由调用方在浏览器执行后回传） */
+  async 'POST /api/collect/prepare'(url, params, body) {
+    const kws = Array.isArray(body.keywords) ? body.keywords.filter(Boolean) : [];
+    if (!kws.length) throw new ApiError(400, 'keywords 不能为空');
+
+    const t = checkThrottle();
+    if (!t.allowed) {
+      throw new ApiError(429, `采集受限：${t.reason}，请等待 ${Math.ceil((t.waitMs ?? 0) / 1000)} 秒`);
+    }
+
+    return {
+      keywords: kws,
+      urls: kws.map(k => `https://www.temu.com/search_result.html?search_key=${encodeURIComponent(k)}`),
+      extractCode: `(() => {
+  const rd = window.rawData;
+  if (!rd || !rd.store) return { ok: false, error: 'rawData unavailable' };
+  const s = rd.store;
+  return {
+    ok: true,
+    searchKey: s.searchKey || '',
+    items: (s.goodsList || []).map(({ data: g }) => ({
+      goodsId: String(g.goodsId || ''),
+      title: (g.title || '').replace(/\s+/g, ' ').trim(),
+      enTitle: (g.pageAlt || '').replace(/\s+/g, ' ').trim(),
+      image: g.thumbUrl || '',
+      price: g.priceInfo && g.priceInfo.price != null ? g.priceInfo.price : null,
+      sales: parseInt(g.salesNum || '0', 10) || 0,
+      mallId: String(g.mallId || ''),
+      url: g.seoLinkUrl ? 'https://www.temu.com' + g.seoLinkUrl : '',
+      tags: (g.goodsTags || []).map(t => t.text).filter(Boolean),
+    })).filter(x => x.goodsId),
+  };
+})()`,
+    };
+  },
+
+  /** 导出 CSV */
+  async 'GET /api/collect/export'(url) {
+    const p = url.searchParams;
+    const rows = [];
+    let page = 1;
+    while (true) {
+      const r = queryGoods({
+        page, size: 500,
+        keyword: p.get('keyword') || undefined,
+        q: p.get('q') || undefined,
+        minPrice: p.has('minPrice') ? Number(p.get('minPrice')) : undefined,
+        maxPrice: p.has('maxPrice') ? Number(p.get('maxPrice')) : undefined,
+        minSales: p.has('minSales') ? Number(p.get('minSales')) : undefined,
+        sort: p.get('sort') || 'sales_desc',
+      });
+      rows.push(...r.items);
+      if (rows.length >= r.total || !r.items.length || page > 100) break;
+      page++;
+    }
+
+    const esc = (v) => {
+      if (v == null) return '';
+      let str = String(v);
+      if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`; // 公式注入防护
+      return /[",\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+    };
+    const priceStr = (c) => (c == null ? '' : (Number(c) / 100).toFixed(2));
+
+    const header = ['goodsId','标题','英文标题','价格USD','销量','店铺ID','采集源','标签','链接'];
+    const lines = [header.join(',')];
+    for (const it of rows) {
+      lines.push([
+        esc(it.goodsId), esc(it.title), esc(it.enTitle), esc(priceStr(it.price)),
+        esc(it.sales), esc(it.mallId), esc(it.keyword),
+        esc((it.tags || []).join('|')), esc(it.url),
+      ].join(','));
+    }
+    return { csv: lines.join('\n'), count: rows.length };
+  },
+
+  /** 采集库分析 */
+  async 'GET /api/collect/analytics'() {
+    return fullAnalytics();
+  },
+
+  /** 采集源列表 */
+  async 'GET /api/collect/sources'() {
+    return { sources: SOURCES.map(s => ({ id: s.id, name: s.name, type: s.type, url: s.url, expect: s.expect })) };
+  },
+
+  /** 取某个源的提取脚本 */
+  async 'GET /api/collect/sources/:id/extract'(url, params) {
+    const src = getSource(params.id);
+    if (!src) throw new ApiError(404, '源不存在');
+    return {
+      id: src.id,
+      name: src.name,
+      url: buildUrl(src, url.searchParams.get('kw') ?? undefined),
+      code: EXTRACT_ITEMS,
+      expect: src.expect,
+    };
+  },
+
+  /** 批量删除采集商品（只删本地库，不动 Temu） */
+  async 'POST /api/collect/delete'(url, params, body) {
+    if (!Array.isArray(body.goodsIds) || !body.goodsIds.length) {
+      throw new ApiError(400, '缺少 goodsIds');
+    }
+    return deleteGoods(body.goodsIds);
+  },
+
+  /** 采集限流状态 */
+  async 'GET /api/collect/throttle'() {
+    return throttleStatus();
+  },
+
+  /** 手动解除冷却 */
+  async 'POST /api/collect/throttle/clear'() {
+    clearBan();
+    return { ok: true };
+  },
+
+  /** 资质列表 */
+  async 'GET /api/certificates'() {
+    return withAuth((client) => client.globalReq('/mms/arbok/product_cert/query/list', {}));
+  },
+};
+
+// ── 简易路由匹配 ──────────────────────────────────────
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function matchRoute(method, pathname) {
+  for (const [key, handler] of Object.entries(routes)) {
+    const [m, pattern] = key.split(' ');
+    if (m !== method) continue;
+
+    const patParts = pattern.split('/');
+    const urlParts = pathname.split('/');
+    if (patParts.length !== urlParts.length) continue;
+
+    const params = {};
+    let ok = true;
+    for (let i = 0; i < patParts.length; i++) {
+      const p = patParts[i];
+      if (p.startsWith(':')) {
+        // 畸形百分号编码（如 %E0%A4%A）会让 decodeURIComponent 抛 URIError。
+        // 这里当成「本条路由不匹配」处理，绝不能把异常抛到请求处理之外。
+        let decoded;
+        try { decoded = decodeURIComponent(urlParts[i]); } catch { ok = false; break; }
+        params[p.slice(1)] = decoded;
+      } else if (p !== urlParts[i]) { ok = false; break; }
+    }
+    if (ok) return { handler, params };
+  }
+  return null;
+}
+
+// ── 服务 ──────────────────────────────────────────────
+
+/**
+ * 图片预览要回二进制，所以像 /api/handshake 一样在统一 JSON 分发之前特判掉
+ * （否则会被 JSON.stringify 毁成一堆数字）。只认已知目录里的单个文件名，
+ * 路径穿越在 readWorkbenchImage 里挡。
+ */
+function streamWorkbenchImage(res, url, cors) {
+  try {
+    const { content, mime, bytes } = readWorkbenchImage(url.searchParams.get('dir'), url.searchParams.get('name'));
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    json(res, 404, { error: e.message }, cors);
+  }
+}
+
+/** 回一张二进制图。reader(name) → {content, mime, bytes}，异常带自己的状态码 */
+function streamImage(res, url, cors, reader) {
+  try {
+    const { content, mime, bytes } = reader(url.searchParams.get('name'));
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    json(res, e instanceof SensenovaError ? e.status : 500, { error: e.message }, cors);
+  }
+}
+
+/**
+ * 参考图上传走**原始二进制**，不走 JSON。
+ * 全局 MAX_BODY_BYTES 是 1MB，而实拍图动辄几 MB，base64 还要再涨 1/3 —— 塞进 JSON 必被 413。
+ * 文件名走查询串（前端从 File.name 传），RequestBody 就是图片字节本身，没有转码开销。
+ * 上限仍按 MAX_REF_BYTES（30MB）卡住，不会因为放宽就无限吃内存。
+ */
+async function readRawBody(req, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > maxBytes) throw new SensenovaError(`参考图超过 ${Math.round(maxBytes / 1048576)}MB 上限`, 413);
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function uploadRef(req, res, url, cors) {
+  try {
+    const name = snSafeName(url.searchParams.get('name'));
+    const buf = await readRawBody(req, MAX_REF_BYTES + 1);
+    return json(res, 200, snSaveRef(name, buf), cors);
+  } catch (e) {
+    return json(res, e instanceof SensenovaError ? e.status : 500, { error: e.message }, cors);
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  // 整个处理体都在 try 内：任何未预期异常都不能让进程退出（曾因畸形 URL 崩溃过）
+  try {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const origin = req.headers.origin;
+    const cors = corsHeaders(origin);
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors);
+      return res.end();
+    }
+
+    // 来源存在但不在白名单 → 直接拒绝（防止「简单请求」绕过预检产生副作用）
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      // 诊断（安全网）：扩展来源被拒时给出一行可定位日志 ——
+      // 若扩展 ID 与后端白名单不一致，这条会立刻指出到底收到的是哪个来源。
+      if (origin.startsWith('chrome-extension://')) {
+        console.warn('[cors] 拒绝未授权扩展来源 ' + origin + '（如为你的采集扩展，把它加到 ALLOWED_ORIGINS）');
+      }
+      return json(res, 403, { error: '来源不允许' }, cors);
+    }
+
+    // 握手：前端用它换取访问令牌（只放行本机前端来源；恶意页面读不到响应）
+    if (url.pathname === '/api/handshake') {
+      return json(res, 200, { token: API_TOKEN }, cors);
+    }
+
+    // 其余接口一律要求令牌
+    if (req.headers['x-api-token'] !== API_TOKEN) {
+      return json(res, 401, { error: '缺少或错误的 X-API-Token' }, cors);
+    }
+
+    // 二进制接口（图片预览 / 参考图上传）要在统一 JSON 序列化之前处理掉
+    if (url.pathname === '/api/pod-workbench/image') {
+      return streamWorkbenchImage(res, url, cors);
+    }
+    if (url.pathname === '/api/sensenova/image') {
+      return streamImage(res, url, cors, snReadGalleryImage);
+    }
+    if (url.pathname === '/api/sensenova/ref') {
+      return req.method === 'POST' ? uploadRef(req, res, url, cors) : streamImage(res, url, cors, snReadRef);
+    }
+
+    const hit = matchRoute(req.method, url.pathname);
+    if (!hit) return json(res, 404, { error: 'Not Found' }, cors);
+
+    const body = req.method === 'POST' ? await readBody(req) : {};
+    const result = await hit.handler(url, hit.params, body);
+    json(res, 200, result, cors);
+  } catch (e) {
+    const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
+      ? e.status
+      : 500;
+    console.error(`[unhandled ${req.method} ${req.url}]`, e);
+    // 默认不回内部原文（避免泄漏路径/SQL/接口细节）；但「可操作的业务信号」必须透出，
+    // 否则前端只剩「内部错误」，用户不知道该去重新登录还是等限流恢复。
+    const ACTIONABLE = /登录过期|请重新登录|Invalid Login State|登录已失效|请求频繁|频率|frequent|Try Again Later|未登录|没有店铺|Cookies|数据库被占用|无法读取 Temu/i;
+    const text = e.message ?? '';
+    const msg = status !== 500 ? text : (ACTIONABLE.test(text) ? text.slice(0, 200) : '内部错误');
+    try {
+      if (!res.headersSent) json(res, status, { error: msg });
+      else res.end();
+    } catch { /* 响应已不可写，忽略 */ }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`API server: http://${HOST}:${PORT}（仅本机可访问）`);
+  console.log(`profile: ${PROFILE}`);
+  console.log(`mallId: ${MALL_ID}`);
+});

@@ -1,0 +1,147 @@
+/**
+ * POD 出图 · 提示词生成
+ *
+ * 使用者的手工流程是：把实拍图丢给 Codex → Codex 看图写一段超详细中文提示词 → 贴到豆包出图。
+ * 这里把「看图写描述」这一步自动化，调用**本机已装且已登录的 codex CLI**（走使用者已有的订阅，
+ * 不新增任何凭据）。
+ *
+ * 两个刻意的设计：
+ *   1. **只让 Codex 产出「图案描述」那一段**，不产出整段提示词。
+ *      骨架（透视校正/满版铺满/不新增物体/尺寸）由模板保证逐字一致 —— 否则每次生成的
+ *      骨架措辞都会漂，出图结果也就跟着漂。
+ *   2. **提示词走 stdin（`-`）而不是命令行参数**。它是几百字的中文、含引号和换行，
+ *      走命令行参数要处理 cmd.exe 的转义，极易出坑；路径参数则自己加引号。
+ *
+ * 三个必需的安全/环境参数：
+ *   · `-s read-only`            —— 它只是要看图写字，不该有权改我们的仓库
+ *   · `--ephemeral`             —— 别把几百次批量调用灌进使用者的 Codex 会话历史
+ *   · `--skip-git-repo-check`   —— 本项目不是 git 仓库，不加这个 Codex 会拒绝运行
+ */
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/** 给 Codex 的话术：只要「图案描述」这一段 */
+export const ASK_FOR_DETAIL = [
+  '我做 POD 项目的，现在要把这张实拍图里商品的印刷图案提取出来，做成可直接印刷的平面图。',
+  '请你只输出【图案本身的超详细中文描述】这一段，它会被拼进出图提示词里，因此必须满足：',
+  '1) 一段话连续输出，不要分段、不要标题、不要编号、不要任何解释或前后缀；',
+  '2) 覆盖：整体主题与风格、构图与各主要元素的相对位置、关键元素及其细节、画面上的文字（按原图准确拼写）、配色与色调、明暗层次；',
+  '3) 只描述这张图里真实存在的内容，绝不新增原图没有的物体、文字、标志或装饰；',
+  '4) 用于指导「忠实还原」：明确指出哪些元素、文字与布局必须保持原样。',
+].join('\n');
+
+/**
+ * 提示词骨架 —— 与使用者手工在用的那段逐字对齐。
+ * `{{SUBJECT}}` 商品名（门垫/沙滩巾…）；`{{DETAIL}}` 由 Codex 看图产出的描述。
+ * 宽高比不在骨架里写死：官方推荐「指定档位 + 用自然语言描述宽高比」，
+ * 所以比例由 buildPrompt 追加在句尾（对齐手工提示词结尾的「，3:2」）。
+ */
+export const DEFAULT_PROMPT_TEMPLATE = '生成图片：请以我提供的图片为唯一视觉参考，只提取{{SUBJECT}}表面完整的印刷图案，并将斜拍的透视画面校正为正视、平整、可直接用于 POD 商品印刷的单张平面图；按照{{SUBJECT}}本身的宽高比例保留原图构图，不按整张照片的比例裁切，不拉伸变形，不裁掉图案边缘或任何主体细节。完整保留原图主题：{{DETAIL}}忠实保留原图的配色与明暗层次，不新增物体、文字、标志或装饰，不改写文字，不改变各元素的布局。最终只输出一件商品对应的一张完整印刷平面图，不出现{{SUBJECT}}实物、房间、拍摄环境、透视角度、产品模型、展示场景、手、边框、留白、阴影、水印或多视图；图案从画布一边完整铺到另一边，四周全幅满版、无空白边、无额外边框，确保重要图案不被裁切，并呈现清晰、干净、适合印刷的高分辨率成品。';
+
+/**
+ * 用「骨架 + 描述」拼出最终提示词。
+ * 说明：白空格会被压成单个空格 —— 提示词必须是一段连续的话；
+ * 手工编辑模板时即使换行排版，拼出来也不会带着换行跑到模型那边。
+ */
+export function buildPrompt({ template, subject = '商品', ratio = '3:2', detail = '' } = {}) {
+  const body = String(template ?? DEFAULT_PROMPT_TEMPLATE)
+    .replaceAll('{{SUBJECT}}', subject)
+    .replaceAll('{{DETAIL}}', String(detail).trim())
+    .replace(/\s+/g, ' ')
+    .trim()
+    // 骨架结尾是「…高分辨率成品。」，直接接比例会拼出「成品。，1:1」这种明显的拼接痕迹
+    .replace(/[。．.，,；;、：:]+$/, '');
+  return `${body}，${ratio}`;
+}
+
+/** 提示词结尾的比例段（buildPrompt 保证它就是最后一个「，」之后那段） */
+const RATIO_TAIL = /^[\d.]+:[\d.]+$/;
+
+/**
+ * 只把已有的提示词结尾的比例换掉，**不重跑 Codex**。
+ * 理由：比例只影响结尾那一段，而 Codex 看图一次要 60s —— 为了改个 3:2 → 3:4 重跑不值。
+ * 手工把结尾改得不像比例时原样返回，不硬改。
+ */
+export function replaceRatio(prompt, ratio) {
+  const text = String(prompt ?? '');
+  const at = text.lastIndexOf('，');
+  if (!ratio || at < 0) return text;
+  const tail = text.slice(at + 1).trim();
+  if (!RATIO_TAIL.test(tail)) return text;
+  return `${text.slice(0, at + 1)}${ratio}`;
+}
+
+/** cmd.exe 下给参数加引号（只允许不含双引号的值，含则直接拒绝） */
+function quoteArg(v) {
+  const s = String(v);
+  if (s.includes('"')) throw new Error(`路径不能含双引号：${s}`);
+  return `"${s}"`;
+}
+
+/**
+ * 调 codex CLI 看图产出描述。
+ * @returns {Promise<string>} 纯描述文本（已去掉可能的换行）
+ */
+export function askCodex({ imagePath, ask = ASK_FOR_DETAIL, cwd, model, timeoutMs = 300000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const workDir = cwd ?? path.join(os.tmpdir(), 'pod-codex-cwd');
+    fs.mkdirSync(workDir, { recursive: true });
+    const outFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pod-codex-')), 'last.txt');
+
+    const args = ['exec', '-i', quoteArg(path.resolve(imagePath)), '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-o', quoteArg(outFile)];
+    if (model) args.push('-m', quoteArg(model));
+    args.push('-'); // 提示词从 stdin 读
+
+    let child;
+    try {
+      // shell: true 才能在 Windows 上解析 npm 全局装的 codex.cmd
+      child = spawn('codex', args, { cwd: workDir, shell: true, windowsHide: true });
+    } catch (e) {
+      return reject(new Error(`启动 codex 失败：${e.message}`));
+    }
+
+    let stderr = '';
+    let stdoutTail = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill(); } catch { /* 已退出 */ }
+      reject(new Error(`codex 超时（${Math.round(timeoutMs / 1000)}s）未返回`));
+    }, timeoutMs);
+
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve(val);
+    };
+
+    child.stderr?.on('data', (d) => { stderr += d.toString(); });
+    child.stdout?.on('data', (d) => { stdoutTail = (stdoutTail + d.toString()).slice(-2000); });
+
+    child.on('error', (e) => finish(new Error(`无法执行 codex（装了吗？）：${e.message}`)));
+
+    child.on('close', (code) => {
+      if (code !== 0) {
+        const why = (stderr.trim() || stdoutTail.trim() || '无输出').replace(/\s+/g, ' ').slice(-300);
+        return finish(new Error(`codex 退出码 ${code}：${why}`));
+      }
+      let text = '';
+      try {
+        text = fs.readFileSync(outFile, 'utf8');
+      } catch {
+        text = stdoutTail; // -o 没落文件时退回 stdout 末尾
+      }
+      const clean = text.replace(/\s+/g, ' ').trim();
+      if (!clean) return finish(new Error('codex 返回空描述'));
+      finish(null, clean);
+    });
+
+    child.stdin?.on('error', () => { /* 子进程提前退出时忽略 EPIPE */ });
+    child.stdin?.end(ask);
+  });
+}

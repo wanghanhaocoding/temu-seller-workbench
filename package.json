@@ -1,0 +1,47 @@
+{
+  "name": "temu-seller-workbench",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "node server/api-server.mjs",
+    "dev:all": "concurrently -n api,web -c blue,green \"node server/api-server.mjs\" \"vite\"",
+    "desktop": "electron desktop/main.mjs",
+    "desktop:dev": "concurrently -n api,web,shell -c blue,green,magenta \"node server/api-server.mjs\" \"vite\" \"electron desktop/main.mjs\"",
+    "desktop:smoke": "concurrently -s first -k -n api,web,shell -c blue,green,magenta \"node server/api-server.mjs\" \"vite --port 5173 --strictPort\" \"node desktop/smoke/run.mjs\"",
+    "desktop:e2e": "concurrently -s first -k -n api,web,shell -c blue,green,magenta \"node server/api-server.mjs\" \"vite --port 5173 --strictPort\" \"node desktop/smoke/run.mjs --e2e\"",
+    "test": "node scripts/verify-all.mjs",
+    "verify:contract": "node scripts/verify-contract-alignment.mjs",
+    "verify:logs": "node scripts/verify-logs-evidence.mjs",
+    "build": "vite build",
+    "preview": "vite preview",
+    "cli": "node server/cli.mjs",
+    "collect:check": "node -e \"import('./server/throttle.mjs').then(m=>console.log(JSON.stringify(m.throttleStatus(),null,2)))\"",
+    "collect:export": "node server/export.mjs csv",
+    "collect:report": "node server/analytics.mjs",
+    "login": "node auto-login.mjs",
+    "db:import": "node import-collected.mjs",
+    "image:sensenova": "node sensenova-image.mjs",
+    "smoke:sensenova": "node scripts/smoke-sensenova-page.mjs"
+  },
+  "dependencies": {
+    "@ant-design/icons-vue": "^7.0.1",
+    "ant-design-vue": "^4.2.6",
+    "axios": "^1.7.9",
+    "better-sqlite3": "^13.0.3",
+    "dayjs": "^1.11.13",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^10.0.6",
+    "electron": "^45.1.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.3",
+    "vite": "^6.0.7"
+  }
+}

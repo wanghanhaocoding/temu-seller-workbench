@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Temu 采集助手（自有采集箱）",
+  "version": "0.2.0",
+  "description": "在 Temu 前台商品页一键把商品存进本机自有采集箱。优先由扩展后台直连本机后端（127.0.0.1:8787 的 /api/collect/import-raw），直连不可用时回退到本机前端页面转交。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwhs46nQMzuVVEjBvDncCfFJVes3BIUfBVpIhmOnCADf6qcAPAmS69XSC/fVR4sxG+DV47ZDE3y53gETUFLh6wqFmSQIV2j4oyfGFfc0KIyKvA71S9+T8fIcOZStq0KUoV1Tt1PAh9tm/l88/SUZQ51XXaoRsgZS2/UntkpOS3cCaBE3FxIQpDbjZ6MGqSZLHydc4RAh3oiLStDqwkRFp56BllIlWMirPqWoC44uzNDUcFfj5szkYcGz7Gim/RTsdnZ9vh36MNV/xcZNRw82ipq58Z9djECLDtqTVjEMhElT8wEdGXPHo5jjCYMjuhnHIg+2xa+eHxCO5gKhKcnhSEwIDAQAB",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8787/*",
+    "http://localhost:8787/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.temu.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*"
+      ],
+      "js": [
+        "content-localhost.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "inject.js"
+      ],
+      "matches": [
+        "*://*.temu.com/*"
+      ]
+    }
+  ]
+}

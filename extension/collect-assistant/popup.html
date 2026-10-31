@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Temu 采集助手</title>
+  <style>
+    body {
+      width: 280px; margin: 0; padding: 12px;
+      font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #262626;
+    }
+    h1 { font-size: 14px; margin: 0 0 8px; }
+    .status { font-size: 13px; padding: 8px 10px; border-radius: 6px; background: #f5f5f5; }
+    .status[data-kind="ready"] { background: #f6ffed; border: 1px solid #b7eb8f; }
+    .status[data-kind="pending"] { background: #fff7e6; border: 1px solid #ffd591; }
+    .last { margin-top: 8px; font-size: 12px; color: #595959; line-height: 1.6; word-break: break-all; }
+    button {
+      margin-top: 10px; width: 100%; padding: 8px 12px; border: none; border-radius: 6px;
+      background: #ff6b35; color: #fff; font-size: 13px; cursor: pointer;
+    }
+    button:hover { background: #ff5722; }
+    .hint { margin-top: 10px; font-size: 11px; color: #8c8c8c; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Temu 采集助手（自有采集箱）</h1>
+  <div id="status" class="status" data-kind="ready">读取中…</div>
+  <div id="last" class="last"></div>
+  <button id="open" type="button">打开我的采集箱</button>
+  <div class="hint">数据只经本机前端（localhost:5173）转交，扩展不持令牌、不直连后端。</div>
+  <script src="popup.js"></script>
+</body>
+</html>
