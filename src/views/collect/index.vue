@@ -1,42 +1,6 @@
 <template>
   <div class="crud-page">
     <div class="ele-body ele-body-card">
-      <!-- 统计卡片 -->
-      <a-row :gutter="[16, 16]" class="stat-row">
-        <a-col :xs="12" :sm="8" :md="6" :lg="4">
-          <a-card :bordered="false" class="stat-card">
-            <div class="stat-label">商品总数</div>
-            <div class="stat-value">{{ stats.total ?? 0 }}</div>
-          </a-card>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6" :lg="5">
-          <a-card :bordered="false" class="stat-card">
-            <div class="stat-label">价格区间</div>
-            <div class="stat-value small">
-              {{ fmtPrice(stats.priceMin) }} ~ {{ fmtPrice(stats.priceMax) }}
-            </div>
-          </a-card>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6" :lg="4">
-          <a-card :bordered="false" class="stat-card">
-            <div class="stat-label">均价</div>
-            <div class="stat-value">{{ fmtPrice(stats.priceAvg) }}</div>
-          </a-card>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6" :lg="4">
-          <a-card :bordered="false" class="stat-card">
-            <div class="stat-label">总销量</div>
-            <div class="stat-value">{{ (stats.salesTotal ?? 0).toLocaleString() }}</div>
-          </a-card>
-        </a-col>
-        <a-col :xs="12" :sm="8" :md="6" :lg="4">
-          <a-card :bordered="false" class="stat-card">
-            <div class="stat-label">店铺数</div>
-            <div class="stat-value">{{ stats.malls ?? 0 }}</div>
-          </a-card>
-        </a-col>
-      </a-row>
-
       <!-- 采集操作 -->
       <a-card :bordered="false" class="filter-card">
         <a-space wrap>
@@ -256,7 +220,6 @@ import { h } from 'vue';
 const loading = ref(false);
 const items = ref([]);
 const total = ref(0);
-const stats = ref({});
 const keywordList = ref([]);
 
 const collecting = ref(false);
@@ -460,13 +423,12 @@ async function loadThrottle() {
   } catch {}
 }
 
-async function loadStats() {
+async function loadKeywords() {
   try {
     const r = await fetchCollectStats();
-    stats.value = r.stats ?? {};
     keywordList.value = r.keywords ?? [];
   } catch (e) {
-    message.error('统计加载失败: ' + e.message);
+    message.error('关键词加载失败: ' + e.message);
   }
 }
 
@@ -528,7 +490,7 @@ function handleBatchDelete() {
         message.success(`已删除 ${r.deleted} 条`);
         selectedIds.value = [];
         await loadData();
-        await loadStats();
+        await loadKeywords();
       } catch (e) {
         message.error('删除失败: ' + e.message);
       } finally {
@@ -723,7 +685,7 @@ async function handleRawImport(payloads) {
     message.success(`已导入 ${r?.detailWritten ?? 0} 条详情（收到 ${r?.received ?? items.length} 条）`);
     postCollectResult(true, r?.detailWritten ?? 0, '');
     await loadData();
-    await loadStats();
+    await loadKeywords();
   } catch (e) {
     // 门禁拒绝会带 fetchStatus=<值> 的明确 message，原样透出，不静默
     message.error('导入失败：' + e.message, 8);
@@ -757,7 +719,7 @@ onMounted(async () => {
   window.addEventListener('message', onCollectMessage);
   await loadSources();
   await loadThrottle();
-  await loadStats();
+  await loadKeywords();
   await loadData();
   await loadPublishStatus();
 });
@@ -768,31 +730,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.stat-row {
-  margin-bottom: 16px;
-}
-
-.stat-card {
-  border-radius: 8px;
-  background: #fafafa;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: #8c8c8c;
-  margin-bottom: 4px;
-}
-
-.stat-value {
-  font-size: 20px;
-  font-weight: 600;
-  color: #262626;
-}
-
-.stat-value.small {
-  font-size: 15px;
-}
-
 .filter-card {
   margin-bottom: 16px;
 }
