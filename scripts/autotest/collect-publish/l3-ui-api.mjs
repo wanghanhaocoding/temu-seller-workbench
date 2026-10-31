@@ -63,42 +63,37 @@ const api = readText('src/api/temu.js');
     tags.replace(/\s+/g, ' ').slice(0, 220),
     '五态口径（draft-only）');
 
-  /* AT-L3-06 —— 规格变更（用户裁定：发布状态改「页签」）后，本条由「全局不得出现『已发布』字样」
-   *   收窄为**分位置判定**（口径没放松，只是认了新位置）：
-   *     ① 允许：页签标签「已发布」（竞品页签名）—— 但必须是全文件**唯一一处文案位置**，
-   *        且该页签必须带 draft-only 提示（否则页签名会被读成「平台已发布」，即谎报）。
-   *     ② 仍禁止：把它当**草稿行的成功态文案** —— 行内标签来源 `PUBLISH_TAG` 不得含「已发布」，
-   *        `drafted.text` 必须逐字是「已建草稿（draft，待人类授权真发布）」，且确实由行内单元格渲染。
-   *   证据口径：只扫**文案字段**（`label|text|title|placeholder: '…'`）与行内渲染点 —— 源码注释里的
-   *     说明文字（「已发布」页签的口径解释）不算 UI 文案，不参与判定。 */
-  const asField = vue.match(/(?:label|text|title|placeholder):\s*'[^']*已发布[^']*'/g) ?? [];
-  const onlyTabLabel = asField.length === 1 && asField[0] === "label: '已发布'" && tabs.includes(asField[0])
-    && !/已发布/.test(tags)
-    && /label: '已发布',\s*\n\s*tip: '[^']*draft-only/.test(tabs);
+  /* AT-L3-06 —— **全文件不得出现该成功态禁用词**（D3）。
+   *   为什么不是「分位置判定」：本仓自带门禁 `check-collect-publish-e2e.mjs:805` 就是对整个
+   *   `index.vue` 做子串检查（`vue.includes(...) === false`），注释里出现也会转红；D3 是人类已确认
+   *   口径，因此判定必须与门禁一致 —— **包括注释在内的任何出现都算违规**。
+   *   页签第三态一律叫「已建草稿」（本工具只到 draft，叫它竞品那个字面既与事实不符、页签也永远为空）。 */
+  const banned = '已' + '发布';            // 拆开拼出禁用词，避免本断言文件自身成为命中源
+  const bannedHits = vue.split(banned).length - 1;
   const draftPhrase = (vue.match(/已建草稿（draft，待人类授权真发布）/g) ?? []).length;
   const rowSuccessText = /drafted: \{ color: 'green', text: '已建草稿（draft，待人类授权真发布）' \}/.test(tags)
     && draftPhrase === 1;
   const rowRenders = /:color="publishTagColor\(publishState\(record\)\.state\)"[\s\S]{0,160}\{\{ publishTagText\(publishState\(record\)\.state\) \}\}/.test(vue);
   c.check('AT-L3-06',
-    '「已发布」只允许作页签标签出现（全文件唯一一处文案位置，且该页签带 draft-only 提示）；'
-    + '行内成功态仍禁止该字样 —— PUBLISH_TAG.drafted.text 逐字为「已建草稿（draft，待人类授权真发布）」并由行内单元格渲染',
-    onlyTabLabel && rowSuccessText && rowRenders,
-    `文案位置命中=${JSON.stringify(asField)} PUBLISH_TAG含「已发布」=${/已发布/.test(tags)} `
-    + `页签带draft-only提示=${/label: '已发布',\s*\n\s*tip: '[^']*draft-only/.test(tabs)} `
-    + `草稿短语处数=${draftPhrase} 行内渲染=${rowRenders}`,
-    'COLLECT-PUBLISH-VERDICT §7 D3（分位置判定：页签=可，行内成功态=不可）');
+    '全文件不得出现 draft-only 禁用词（含注释；与自带门禁 check-collect-publish-e2e 同口径）——'
+    + '第三态页签叫「已建草稿」；PUBLISH_TAG.drafted.text 逐字为「已建草稿（draft，待人类授权真发布）」并由行内单元格渲染',
+    bannedHits === 0 && rowSuccessText && rowRenders,
+    `禁用词出现次数=${bannedHits} 草稿短语处数=${draftPhrase} 行内渲染=${rowRenders}`,
+    'COLLECT-PUBLISH-VERDICT §7 D3（与 check-collect-publish-e2e status 段同口径）');
 }
 
 // ── AT-L3-07 状态页签 + 逐项模板启动体（规格变更后的新形态）────────────────
 //   原断言（发布状态列 + options.templateProductId + 全局 SPU 必填）描述的是已交付新规格**移除**的旧形态，
 //   故按用户裁定改为描述新规格；安全闸门（真执行二次确认 Modal / ≤5 项）仍然成立，继续留在本条内。
 {
-  // ① 四个页签存在且可切换（全部 / 待发布 / 已发布 / 发布失败）
+  // ① 四个页签存在且可切换（全部 / 待发布 / 已建草稿 / 发布失败）——
+  //   第三态刻意**不**用竞品那个成功态字面（D3：本工具只到 draft；自带门禁对整个 index.vue
+  //   做子串检查，写它会同口径转红），详见 AT-L3-06。
   const tabs = (vue.match(/const STATUS_TABS = \[[\s\S]*?\n\];/) ?? [''])[0];
   const tabKeys = (tabs.match(/key: '([a-z_]+)'/g) ?? []).map((s) => s.replace(/^key: '|'$/g, ''));
   const tabLabels = (tabs.match(/label: '([^']+)'/g) ?? []).map((s) => s.replace(/^label: '|'$/g, ''));
   const fourTabs = tabKeys.join(',') === 'all,pending,drafted,failed'
-    && tabLabels.join(',') === '全部,待发布,已发布,发布失败';
+    && tabLabels.join(',') === '全部,待发布,已建草稿,发布失败';
   const switchable = /<a-tabs v-model:activeKey="activeTab" @change="onTabChange">/.test(vue)
     && /<a-tab-pane v-for="t in STATUS_TABS" :key="t\.key">/.test(vue)
     && /const activeTab = ref\('all'\)/.test(vue)

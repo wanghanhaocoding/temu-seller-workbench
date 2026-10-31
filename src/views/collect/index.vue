@@ -179,17 +179,6 @@
           </a-space>
         </div>
 
-        <!-- 选中条（本工具既有） -->
-        <div v-if="selectedIds.length" class="batch-bar">
-          <a-space>
-            <span class="batch-count">已选 {{ selectedIds.length }} 个商品</span>
-            <a-button size="small" @click="exportSelected">导出选中</a-button>
-            <a-button size="small" @click="copySelectedIds">复制 ID</a-button>
-            <a-button size="small" :loading="exporting" @click="handleExport">导出全部筛选结果</a-button>
-            <a-button size="small" type="link" @click="clearSelection">清空选择</a-button>
-          </a-space>
-        </div>
-
         <!-- 表格：列集对齐竞品（复选框 / ID / 商品信息 / 侵权状态 / 销量 /
              预发布店铺 / 商品模板 / 采集时间 / 操作） -->
         <a-table
@@ -505,7 +494,6 @@ import { h } from 'vue';
 import {
   fetchCollectedGoods,
   fetchCollectStats,
-  fetchExport,
   deleteCollected,
   fetchPublishStatus,
   startTask,
@@ -527,7 +515,6 @@ const items = ref([]);
 const total = ref(0);
 const keywordList = ref([]);
 
-const exporting = ref(false);
 const deleting = ref(false);
 const saving = ref(false);
 const importing = ref(false);
@@ -729,8 +716,10 @@ async function loadPublishStatus() {
   }
 }
 
-/* ── 状态页签（竞品：全部 / 待发布 / 已发布 / 发布失败）────────────────
- * 口径（诚实版）：drafted → 「已发布」页签（= 已建草稿，本工具只到 draft）；
+/* ── 状态页签（竞品形态：全部 / 待发布 / <成功态> / 发布失败）────────────────
+ * 口径（诚实版 + D3）：drafted → 页签 label 用「已建草稿」，而**不写**竞品那个成功态字面 ——
+ *   本工具硬约束是只到 draft（不得真发布）：写它既与事实不符（该页签永远为空），也违反 D3 的
+ *   禁用词，并会让自带验收的 status 段转红（check-collect-publish-e2e 对全文件做子串检查）。
  *   failed → 「发布失败」；pending / dry_run / skipped → 「待发布」（都还没写平台）。
  * 后端 GET /api/collect 无发布状态筛选参数 ⇒ 状态页签在本地过滤，
  *   为保证正确性，先把「当前筛选条件下的全部结果」拉齐（见 loadAllRows），而不是只过滤当前页。
@@ -744,7 +733,7 @@ const STATUS_TABS = [
   },
   {
     key: 'drafted',
-    label: '已发布',
+    label: '已建草稿',
     tip: '本工具只到草稿（draft-only）：此页签 = 已建草稿，不等于平台真发布（真发布需人类授权）',
   },
   { key: 'failed', label: '发布失败', tip: '最近一次发布任务显式失败（含 fetchStatus 等真实原因）' },
@@ -1274,10 +1263,6 @@ function handleBatchDelete() {
   });
 }
 
-function clearSelection() {
-  selectedIds.value = [];
-}
-
 /* ── 发布到草稿（draft-only：模板 SPU + 演练/真执行 + 令牌 + 二次确认 + ≤5）── */
 
 /** 逐项模板解析：模板取自该行 ref_template_id（只绑不建模板表；无值/非正整数 ⇒ 跳过并显式报出） */
@@ -1387,73 +1372,6 @@ function openPublishModal(rows) {
 async function confirmPublish() {
   const ok = await startPublish([...publishTargets.value]);
   if (ok) publishOpen.value = false;
-}
-
-/* ── 导出 ─────────────────────────────────────────────────── */
-function downloadCsv(csv, name) {
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-/** 导出选中的（从已选行生成，列与后端导出一致） */
-function exportSelected() {
-  const rows = selectedRows.value;
-  if (!rows.length) {
-    message.warning('没有选中商品');
-    return;
-  }
-  const esc = (v) => {
-    if (v == null) return '';
-    const s = String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  const header = ['goodsId', '标题', '英文标题', '价格USD', '销量', '店铺ID', '采集源', '标签', '链接'];
-  const lines = [header.join(',')];
-  for (const it of rows) {
-    lines.push([
-      it.goodsId, it.title, it.enTitle,
-      it.price == null ? '' : (Number(it.price) / 100).toFixed(2),
-      it.sales, it.mallId, it.keyword, (it.tags || []).join('|'), it.url,
-    ].map(esc).join(','));
-  }
-  downloadCsv(lines.join('\n'), `temu-collected-selected-${Date.now()}.csv`);
-  message.success(`已导出 ${rows.length} 条`);
-}
-
-async function copySelectedIds() {
-  if (!selectedIds.value.length) return;
-  try {
-    await navigator.clipboard.writeText(selectedIds.value.join('\n'));
-    message.success(`已复制 ${selectedIds.value.length} 个 ID`);
-  } catch {
-    message.error('复制失败');
-  }
-}
-
-/** 导出 CSV */
-async function handleExport() {
-  exporting.value = true;
-  try {
-    const data = await fetchExport(buildParams());
-    // 加 BOM 让 Excel 正确识别 UTF-8
-    const blob = new Blob(['﻿' + data.csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'temu-collected-' + Date.now() + '.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-    message.success(`已导出 ${data.count} 条商品`);
-  } catch (e) {
-    message.error('导出失败: ' + e.message);
-  } finally {
-    exporting.value = false;
-  }
 }
 
 /* ── 加载 ─────────────────────────────────────────────────── */
@@ -1647,19 +1565,6 @@ onUnmounted(() => {
 
 .warn {
   color: #d46b08;
-}
-
-.batch-bar {
-  margin-bottom: 12px;
-  padding: 10px 16px;
-  background: #e6f7ff;
-  border: 1px solid #91d5ff;
-  border-radius: 6px;
-}
-
-.batch-count {
-  font-weight: 600;
-  color: #1890ff;
 }
 
 .pagination-wrapper {
