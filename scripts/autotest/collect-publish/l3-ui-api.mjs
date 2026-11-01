@@ -10,8 +10,16 @@
  *   ③ 前后端口径一致性：后端 `PUBLISH_STATES` 与 UI `PUBLISH_TAG` 键集合必须相同。
  *
  * 规格变更对齐（用户裁定重做采集页 → 断言改为描述新规格，非产品缺陷）：
- *   · 发布状态改「页签」（全部 / 待发布 / 已发布 / 发布失败）⇒ 「已发布」成为**合法页签标签**，
- *     故 AT-L3-06 由「全局禁止『已发布』字样」收窄为**分位置判定**（页签=可，行内成功态=仍不可）。
+ *   · 发布状态改「页签」（全部 / 待发布 / 已发布 / 已建草稿 / 发布失败）⇒ 人工确认态「已发布」成为
+ *     **合法交付状态**（D3 口径修订，见下）。
+ *   · **D3 口径修订（W5 用户裁定）**：**旧口径** = `index.vue` 全文件不得出现成功态字面
+ *     （`vue.includes(<字面>) === false`，连注释都算违规）；**新口径** = **有界白名单** ——
+ *     自动/草稿路径**仍禁写**（行内草稿成功态逐字「已建草稿（draft，待人类授权真发布）」），
+ *     而**人工确认**（人在平台真发布后回工具标记）与 W3 竞品导入种子**可以**把它用作**已发布态**
+ *     （D3 本意是「不得谎报」，人工确认是如实的）。
+ *     **为何不是放开**：判据不是子串真值，而是「逐处枚举必须全部落进由锚点算出的可枚举白名单区域，
+ *     白名单外 1 处即失败」—— 实现见 harness.mjs 的 `assessPublishedLiteralD3`，
+ *     与自带门禁 `scripts/check-collect-publish-e2e.mjs` 的 status 段**共用同一份实现**（防两处口径漂移）。
  *   · 「发布状态」列取消、不再有全局「模板商品 SPU」必填、模板改**逐项**
  *     `item.payload.templateProductId` ⇒ AT-L3-07 断言新形态，并**显式否证**
  *     已移除的 `options.templateProductId` 与全局 SPU 必填。
@@ -22,7 +30,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { collector, isolateDb, load, readText, require_, ROOT, sleep } from './harness.mjs';
+import {
+  collector, isolateDb, load, readText, require_, ROOT, sleep,
+  // D3「有界白名单」判据的唯一实现（与 scripts/check-collect-publish-e2e.mjs 的 status 段共用）
+  PUBLISHED_SUCCESS_LITERAL, DRAFT_APPROVED_PHRASE,
+  assessPublishedLiteralD3, describePublishedLiteralD3,
+} from './harness.mjs';
 
 const c = collector('L3');
 // 变异体/回归可能让某个断言抛异常；此时必须**仍然**产出可解析的 AUTOTEST-RESULT（把已记录的断言
@@ -35,17 +48,25 @@ const PORT = Number(process.env.AUTOTEST_L3_PORT ?? 8802);
 const vue = readText('src/views/collect/index.vue');
 const api = readText('src/api/temu.js');
 
-// ── AT-L3-01 前端状态路由接线 ──────────────────────────────────────────────
+// ── AT-L3-01 前端状态接线（W2/W4：合并态读出口，含「已发布」）──────────────
 {
-  const ok = /export function fetchPublishStatus\(/.test(api)
-    && /http\.get\('\/api\/collect\/publish-status'/.test(api)
-    && /fetchPublishStatus\(\{ taskType: PUBLISH_TASK_TYPE, limit: 2000 \}\)/.test(vue)
-    && /const PUBLISH_TASK_TYPE = 'publishFromCollect'/.test(vue);
+  // 口径同步：W4 把页签/行内标签的取数从「task_log 派生态」单出口改为**合并态**出口
+  //   （GET /api/collect/publish-states，W2 新增；published 只可能来自人工确认 / W3 导入种子）。
+  //   判据换成新出口，但**不削弱**：仍要求 api 导出 + 路由字面 + 页面真实调用 + import 接线
+  //   + taskType 常量 + 挂载期「先读合并态再取数」+ 合并优先级**逐字消费后端**（前端不自造优先级）。
+  const apiExport = /export function fetchCollectPublishStates\(params = \{\}\)/.test(api);
+  const apiPath = /http\.get\('\/api\/collect\/publish-states'/.test(api);
+  const pageCall = /await fetchCollectPublishStates\(\{\}\)/.test(vue);
+  const pageImport = /fetchCollectPublishStates,/.test(vue);
+  const taskTypeConst = /const PUBLISH_TASK_TYPE = 'publishFromCollect'/.test(vue);
+  const mountedFirst = /onMounted\(async \(\) => \{[\s\S]{0,700}await loadPublishStates\(\);[\s\S]{0,120}await loadData\(\);/.test(vue);
+  const priorityFromServer = /publishPriority\.value = r\?\.priority \?\? \[\];/.test(vue);
   c.check('AT-L3-01',
-    'src/api/temu.js 暴露 fetchPublishStatus → GET /api/collect/publish-status；采集页以 taskType=publishFromCollect + limit=2000 调用',
-    ok,
-    `api 导出=${/export function fetchPublishStatus\(/.test(api)} 路径=${/\/api\/collect\/publish-status/.test(api)} 页面调用=${/fetchPublishStatus\(\{ taskType: PUBLISH_TASK_TYPE/.test(vue)}`,
-    'TASK-009 / 五态状态路由');
+    'src/api/temu.js 暴露 fetchCollectPublishStates → GET /api/collect/publish-states（合并态读出口，含 published）；'
+    + '采集页 import 并在 onMounted 先读合并态再取数；priority 逐字消费后端返回（前端不自造优先级）',
+    apiExport && apiPath && pageCall && pageImport && taskTypeConst && mountedFirst && priorityFromServer,
+    `api导出=${apiExport} 路径=${apiPath} 页面调用=${pageCall} import=${pageImport} taskType常量=${taskTypeConst} 挂载期顺序=${mountedFirst} 消费后端priority=${priorityFromServer}`,
+    'TASK-009 / W2 合并态读出口（五态 + published）');
 }
 
 // ── AT-L3-05/06 五态标签口径（draft-only 文案）+「已发布」分位置判定 ────────
@@ -63,41 +84,52 @@ const api = readText('src/api/temu.js');
     tags.replace(/\s+/g, ' ').slice(0, 220),
     '五态口径（draft-only）');
 
-  /* AT-L3-06 —— **全文件不得出现该成功态禁用词**（D3）。
-   *   为什么不是「分位置判定」：本仓自带门禁 `check-collect-publish-e2e.mjs:805` 就是对整个
-   *   `index.vue` 做子串检查（`vue.includes(...) === false`），注释里出现也会转红；D3 是人类已确认
-   *   口径，因此判定必须与门禁一致 —— **包括注释在内的任何出现都算违规**。
-   *   页签第三态一律叫「已建草稿」（本工具只到 draft，叫它竞品那个字面既与事实不符、页签也永远为空）。 */
-  const banned = '已' + '发布';            // 拆开拼出禁用词，避免本断言文件自身成为命中源
-  const bannedHits = vue.split(banned).length - 1;
+  /* AT-L3-06 —— 成功态字面：**有界白名单**（D3 口径修订，用户 W5 裁定）
+   *
+   * **旧口径**（已废止）：`vue.includes('已发布') === false` —— **全文件**禁写该字面，连注释都算违规；
+   *   本仓自带门禁 `check-collect-publish-e2e.mjs` 原先就是对整个 `index.vue` 做子串检查。
+   * **新口径**（本次修订）：**自动/草稿路径仍禁写** —— 行内草稿成功态必须逐字
+   *   「已建草稿（draft，待人类授权真发布）」；而**人工确认**（人在平台真发布后回工具标记，W2 写路由）
+   *   与 W3 从竞品「已发布」页签迁移的导入种子，**可以**把它用作**已发布态**。
+   *   理由：D3 的本意是「不得谎报」，人工确认是**如实**的（人确实在平台上发布了）。
+   * **为何不是放开**：判据不是子串真值，而是 harness.mjs 的 `assessPublishedLiteralD3` ——
+   *   ① 逐处枚举（行/列/归类，且总数必须 > 0）；② 每处必须落进**由锚点算出的可枚举白名单区域**
+   *   （锚点缺失即失败）；③ 白名单外 1 处即失败；④ PUBLISH_TAG / STATUS_TABS 里只允许 published 那一条
+   *   含该字面（自动/草稿态条目里出现即红）。负向复算（已实测）：把 drafted/dry_run 标签或发布弹窗、
+   *   工具栏文案改成该字面 ⇒ 转红；删掉 published 页签 label 或人工确认弹窗 ⇒ 锚点缺失转红；
+   *   仅「非渲染注释」不受限（注释不进渲染面，不可能对用户谎报）。
+   */
+  const d3 = assessPublishedLiteralD3(vue);
   const draftPhrase = (vue.match(/已建草稿（draft，待人类授权真发布）/g) ?? []).length;
-  const rowSuccessText = /drafted: \{ color: 'green', text: '已建草稿（draft，待人类授权真发布）' \}/.test(tags)
-    && draftPhrase === 1;
-  const rowRenders = /:color="publishTagColor\(publishState\(record\)\.state\)"[\s\S]{0,160}\{\{ publishTagText\(publishState\(record\)\.state\) \}\}/.test(vue);
+  if (!d3.ok) console.log('  ↳ D3 定位（白名单 + 逐处位置）：' + describePublishedLiteralD3(d3));
   c.check('AT-L3-06',
-    '全文件不得出现 draft-only 禁用词（含注释；与自带门禁 check-collect-publish-e2e 同口径）——'
-    + '第三态页签叫「已建草稿」；PUBLISH_TAG.drafted.text 逐字为「已建草稿（draft，待人类授权真发布）」并由行内单元格渲染',
-    bannedHits === 0 && rowSuccessText && rowRenders,
-    `禁用词出现次数=${bannedHits} 草稿短语处数=${draftPhrase} 行内渲染=${rowRenders}`,
-    'COLLECT-PUBLISH-VERDICT §7 D3（与 check-collect-publish-e2e status 段同口径）');
+    '成功态字面「' + PUBLISHED_SUCCESS_LITERAL + '」**有界**白名单（D3 新口径：自动/草稿路径仍禁写，'
+    + '人工确认/导入种子可用作已发布态）——①逐处枚举全部落进白名单（' + d3.whitelist.length + ' 区：published 页签 label/tip、'
+    + '人工确认行内入口/弹窗/处理函数、PUBLISH_TAG.published、来源说明 tooltip、非渲染注释）；②白名单外 0 处；'
+    + '③草稿成功态逐字「' + DRAFT_APPROVED_PHRASE + '」且自动/草稿路径文案 0 命中；④行内单元格逐字渲染该草稿态',
+    d3.ok && draftPhrase === 1,
+    `白名单外=${d3.unclassified.length} 逐处枚举=${d3.total} 归类=${JSON.stringify(d3.byRule)} 草稿短语处数=${draftPhrase} `
+    + `行内渲染=${d3.rowRendersDraftPhrase} published标签=${JSON.stringify(d3.tagPublishedText)} 页签label=${JSON.stringify(d3.publishedTabLabel)} `
+    + `自动路径残留=${d3.autoPathLeftovers.length}`,
+    'COLLECT-PUBLISH-VERDICT §7 D3 修订口径（与 check-collect-publish-e2e status 段共用 harness 同一实现）');
 }
 
 // ── AT-L3-07 状态页签 + 逐项模板启动体（规格变更后的新形态）────────────────
 //   原断言（发布状态列 + options.templateProductId + 全局 SPU 必填）描述的是已交付新规格**移除**的旧形态，
 //   故按用户裁定改为描述新规格；安全闸门（真执行二次确认 Modal / ≤5 项）仍然成立，继续留在本条内。
 {
-  // ① 四个页签存在且可切换（全部 / 待发布 / 已建草稿 / 发布失败）——
-  //   第三态刻意**不**用竞品那个成功态字面（D3：本工具只到 draft；自带门禁对整个 index.vue
-  //   做子串检查，写它会同口径转红），详见 AT-L3-06。
+  // ① 五个页签存在且可切换（全部 / 待发布 / 已发布 / 已建草稿 / 发布失败）——
+  //   「已发布」是 W2 人工确认态（人在平台真发布后回工具标记）+ W3 导入种子态的页签 label；
+  //   自动/草稿路径仍逐字叫「已建草稿（draft，待人类授权真发布）」（见 AT-L3-06 的有界白名单）。
   const tabs = (vue.match(/const STATUS_TABS = \[[\s\S]*?\n\];/) ?? [''])[0];
   const tabKeys = (tabs.match(/key: '([a-z_]+)'/g) ?? []).map((s) => s.replace(/^key: '|'$/g, ''));
   const tabLabels = (tabs.match(/label: '([^']+)'/g) ?? []).map((s) => s.replace(/^label: '|'$/g, ''));
-  const fourTabs = tabKeys.join(',') === 'all,pending,drafted,failed'
-    && tabLabels.join(',') === '全部,待发布,已建草稿,发布失败';
+  const fiveTabs = tabKeys.join(',') === 'all,pending,published,drafted,failed'
+    && tabLabels.join(',') === '全部,待发布,' + PUBLISHED_SUCCESS_LITERAL + ',已建草稿,发布失败';
   const switchable = /<a-tabs v-model:activeKey="activeTab" @change="onTabChange">/.test(vue)
     && /<a-tab-pane v-for="t in STATUS_TABS" :key="t\.key">/.test(vue)
     && /const activeTab = ref\('pending'\)/.test(vue)   // 用户裁定：默认页签 = 待发布（不是竞品那个默认「全部」）
-    && /function onTabChange\(key\) \{[\s\S]{0,240}activeTab\.value = key;[\s\S]{0,240}loadPublishStatus\(\)\.finally\(loadData\)/.test(vue);
+    && /function onTabChange\(key\) \{[\s\S]{0,240}activeTab\.value = key;[\s\S]{0,240}loadPublishStates\(\)\.finally\(loadData\)/.test(vue);
 
   // ② 「发布状态」列已随重做取消 —— 显式断言其**不存在**（不再是要求项）
   const cols = (vue.match(/const columns = \[[\s\S]*?\n\];/) ?? [''])[0];
@@ -132,10 +164,10 @@ const api = readText('src/api/temu.js');
   const modal = /Modal\.confirm\(\{/.test(vue) && /onOk: run/.test(vue);
 
   c.check('AT-L3-07',
-    'UI 新形态接线：①四页签（全部/待发布/已发布/发布失败）存在且可切换；②不再有「发布状态」列；'
+    'UI 新形态接线：①五页签（全部/待发布/已发布/已建草稿/发布失败）存在且可切换；②不再有「发布状态」列；'
     + '③启动体逐项 item.payload.templateProductId（取自行 ref_template_id）且显式无 options.templateProductId；'
     + '④不再要求全局模板商品 SPU 必填（发布前校验只剩令牌）；另：真执行二次确认 Modal + 真执行 ≤5 项仍成立',
-    fourTabs && switchable && noPublishColumn && perItem && startBodyClean && noGlobalTpl && noSpuRequired && maxFive && modal,
+    fiveTabs && switchable && noPublishColumn && perItem && startBodyClean && noGlobalTpl && noSpuRequired && maxFive && modal,
     `页签=[${tabLabels.join('|')}] 可切换=${switchable} 无发布状态列=${noPublishColumn} `
     + `逐项模板=${perItem} 启动体无options=${startBodyClean} 全文件无全局模板=${noGlobalTpl} `
     + `无SPU必填=${noSpuRequired} ≤5=${maxFive} Modal=${modal}`,
@@ -147,26 +179,40 @@ const api = readText('src/api/temu.js');
   const defaultDry = /const publishDryRun = ref\(true\)/.test(vue);
   const tokenInput = /<a-input\s+v-if="!publishDryRun"[\s\S]{0,220}PUBLISH_FROM_COLLECT/.test(vue);
   const confirmRequired = /真执行必须填写确认令牌/.test(vue);
-  const failedTitle = /v-if="publishState\(record\)\.state === 'failed'"[\s\S]{0,120}:title="publishState\(record\)\.message \|\| '发布失败（无 message）'"/.test(vue);
-  const refresh = /setTimeout\(loadPublishStatus, 5000\)/.test(vue);
+  // 失败态的真实 message 必须可见：W4 把状态标签移进「商品」单元格，tooltip = publishStateTip(record)，
+  //   而 publishStateTip 把后端给的日志原文（e.message）逐字带出（不再是旧的独立 tooltip 形态，
+  //   判据同步为「渲染面确实挂了 publishStateTip + 该函数确实带 e.message」，强度不变）。
+  const failedMessageVisible = /function publishStateTip\(record\) \{[\s\S]{0,600}if \(e\.message\) lines\.push\(`日志原文：\$\{e\.message\}`\)/.test(vue)
+    && /<a-tooltip :title="publishStateTip\(record\)" placement="topLeft">/.test(vue);
+  // 启动后刷新：refreshStatusAfterTask → 重拉合并态 + 失效索引 + 重取数
+  const refresh = /setTimeout\(refreshStatusAfterTask, 5000\)/.test(vue)
+    && /async function refreshStatusAfterTask\(\) \{[\s\S]{0,200}await loadPublishStates\(\);[\s\S]{0,120}invalidateStatusIndex\(\);[\s\S]{0,120}await loadData\(\);/.test(vue);
   c.check('AT-L3-08',
-    'UI 闸门：默认演练（publishDryRun=true）+ 仅真执行显示令牌输入框 + 令牌必填 + 失败态用 tooltip 展示真实 message + 启动后刷新状态',
-    defaultDry && tokenInput && confirmRequired && failedTitle && refresh,
-    `默认演练=${defaultDry} 令牌框=${tokenInput} 令牌必填=${confirmRequired} 失败态 message=${failedTitle} 自动刷新=${refresh}`,
+    'UI 闸门：默认演练（publishDryRun=true）+ 仅真执行显示令牌输入框 + 令牌必填 + 行内 tooltip 逐字带出失败态真实 message'
+    + '（publishStateTip 的「日志原文：${e.message}」）+ 启动后刷新合并态/索引/列表',
+    defaultDry && tokenInput && confirmRequired && failedMessageVisible && refresh,
+    `默认演练=${defaultDry} 令牌框=${tokenInput} 令牌必填=${confirmRequired} 失败态 message=${failedMessageVisible} 自动刷新=${refresh}`,
     '五态 UI 垂直切片');
 }
 
-// ── AT-L3-09 前后端五态枚举一致 ──────────────────────────────────────────
+// ── AT-L3-09 前后端态枚举一致（含 W2 新增的人工确认态 published）──────────
 {
   const statusMod = await load('server/publish-status.mjs');
   const uiKeys = (vue.match(/const PUBLISH_TAG = \{([\s\S]*?)\n\};/) ?? ['', ''])[1]
     .split('\n').map((l) => (l.match(/^\s*([a-z_]+):/) ?? [])[1]).filter(Boolean).sort().join(',');
-  const beKeys = [...statusMod.PUBLISH_STATES].sort().join(',');
+  const beLogKeys = [...statusMod.PUBLISH_STATES].sort().join(',');
+  // 合并态枚举必须来自后端的**同一张表**（MERGED_PUBLISH_STATES = 自动路径五态 + published）
+  const apiSrc = readText('server/api-server.mjs');
+  const mergedBlock = (apiSrc.match(/const MERGED_PUBLISH_STATES = Object\.freeze\(\[([^\]]*)\]\)/) ?? ['', ''])[1];
+  const beMergedKeys = [...mergedBlock.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort().join(',');
+  const expectUi = ['published', ...statusMod.PUBLISH_STATES].sort().join(',');
+  const autoPathHasNoPublished = !statusMod.PUBLISH_STATES.includes('published');
   c.check('AT-L3-09',
-    '前后端五态枚举一致：server/publish-status.mjs 的 PUBLISH_STATES 与 UI PUBLISH_TAG 键集合相同',
-    uiKeys === beKeys && beKeys === 'drafted,dry_run,failed,pending,skipped',
-    `UI=[${uiKeys}] BE=[${beKeys}]`,
-    '五态口径');
+    '前后端态枚举一致：UI PUBLISH_TAG 键集 === server/publish-status.mjs 的 PUBLISH_STATES（自动路径五态，**不含** published）'
+    + ' ∪ {published}，且逐字等于 server/api-server.mjs 的 MERGED_PUBLISH_STATES（合并出口同一张表）',
+    uiKeys === expectUi && beMergedKeys === uiKeys && beLogKeys === 'drafted,dry_run,failed,pending,skipped' && autoPathHasNoPublished,
+    `UI=[${uiKeys}] BE五态=[${beLogKeys}] BE合并态=[${beMergedKeys}] 自动路径无published=${autoPathHasNoPublished}`,
+    '五态口径 + W2 人工确认态');
 }
 
 // ── AT-L3-02/03/04 活体 HTTP 探针（隔离端口 + 隔离库）──────────────────────

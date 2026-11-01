@@ -190,9 +190,49 @@ export function fetchCollectStats() {
   return http.get('/api/collect/stats');
 }
 
-/** 发布状态（只读聚合 task_log：按 goodsId 回最新一次发布结果；params 支持 { taskType, limit }） */
+/** 发布状态（只读聚合 task_log：按 goodsId 回最新一次发布结果；params 支持 { taskType, limit }）
+ * 注：这是「task_log 派生态」的单独出口（五态里没有 published）。页签与行内标签改用下面那条
+ *     **合并态**出口（fetchCollectPublishStates）；本函数保留给只关心自动路径日志的调用方。 */
 export function fetchPublishStatus(params = {}) {
   return http.get('/api/collect/publish-status', { params });
+}
+
+/* ── 「已发布」人工确认（W2 新增：读出口 + 两条写路由）────────────
+ * 路径与 server/api-server.mjs 里同名路由逐字一致；失败一律走 http.js 响应拦截器统一 reject
+ * （Error，message = 服务端 error 字段），**不在封装里 try/catch 吞掉**：
+ *   confirm  —— 不存在的 goodsId → 404；state/source 或白名单外字段 → 400
+ *   unconfirm —— 没有人工确认记录（如只有 W3 导入种子）→ 404，绝不静默返回成功
+ */
+
+/**
+ * 批量读**合并态**发布状态（GET /api/collect/publish-states）。
+ * 返回 { ok, taskType, priority, mergedStates, recordStates, recordSources, states, counts, total }：
+ *   · `states[goodsId].state` ∈ pending / published / dry_run / drafted / failed / skipped（**已按优先级合并**）
+ *   · `states[goodsId].origin` ∈ priority：该行状态来自哪一层（confirm / task_log / imported / pending）
+ *   · `priority` 即合并优先级字面量（前端不要自造一套，逐字用后端给的）
+ * params：`{ goodsIds?, taskType?, state?, limit? }`；`goodsIds` 省略 ⇒ 任何有记录或有日志的 goodsId 全集。
+ */
+export function fetchCollectPublishStates(params = {}) {
+  return http.get('/api/collect/publish-states', { params });
+}
+
+/**
+ * 人工确认「已发布」（POST /api/collect/goods/:goodsId/confirm-published）。
+ * body 白名单 `{temuProductId, mallId, note}`（全部可选）；state/source 由服务端固定为
+ * published/confirm —— 本工具里唯一的「已发布」写入口，自动路径不得调用。
+ * 返回 { ok, record, publishState }（publishState 是**合并后**的单行态，UI 无需二次拉列表）。
+ */
+export function confirmCollectedPublished(goodsId, body = {}) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/confirm-published`, body);
+}
+
+/**
+ * 撤销人工确认「已发布」（POST /api/collect/goods/:goodsId/unconfirm-published）。
+ * **只删 source='confirm' 那一条**：W3 从竞品迁移的 source='imported' 种子不受影响。
+ * 无可撤销记录 → 404（不静默返回成功）。返回 { ok, deleted, goodsId, remaining, publishState }。
+ */
+export function unconfirmCollectedPublished(goodsId) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/unconfirm-published`);
 }
 
 /**

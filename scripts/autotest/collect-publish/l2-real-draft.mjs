@@ -5,7 +5,7 @@
  * 因此：
  *   · 每次真写前打印写入清单（本步硬约束）；
  *   · **绝不**调用平台真上架端点：本文件源码不含其连写拼法，注入 client 的真上架方法只计数并抛；
- *   · 采集库仍用**只读副本**（TEMU_DB_PATH=tmp）；真库 312 行写前写后逐行 sha256 比对；
+ *   · 采集库仍用**只读副本**（TEMU_DB_PATH=tmp）；真库**行数与逐行 sha256 测前测后相等**（不含任何写死总数）；
  *   · 结果**按真实执行记账**：跑不通就据实 fail/blocked，绝不为好看而拼凑。
  *
  * 场景 ↔ 阻塞原因对应：
@@ -17,15 +17,33 @@
  *   AT-L2-06/07 真库完整性 + 真上架 0 调用
  *
  * 运行：node scripts/autotest/collect-publish/l2-real-draft.mjs
+ *
+ * 通则（本项目通用，适用于本文件与一切断言）：**环境固有量一律不得写死** ——
+ *   总行数 / 列数 / 页数 / 条数上限**都不是**不变量。只能断言不变量：快照子集逐字节不变
+ *   （缺失=0 / 字段差=0 / 子集指纹 === `EXPECTED_FP`）、`COUNT(*)` 只增不减、测前测后相等、集合包含关系。
+ *   本文件此前把总数写死（`after.rows === 312`），库一增长就必红（与 `COUNT(*)=138`、列数 12/13 同一类 bug）；
+ *   措辞与共用实现 `scripts/lib/pre-migrate-snapshot.mjs` 的 `WHY_NOT_FIXED_TOTAL` 同源。
  */
 
-import { collector, isolateDb, copyRealCollectDb, realCollectFingerprint, captureConsole, load, readText, countMatches } from './harness.mjs';
+import { collector, isolateDb, copyRealCollectDb, realCollectFingerprint, captureConsole, load, readText, countMatches, openRealCollectDbReadonly } from './harness.mjs';
+// 行数不变量与「为何不能写死」的统一实现（**别在本文件再写一份快照比对**）
+import {
+  verifyPreservedRows, summarizePreservedRows, SNAPSHOT_ROWS, EXPECTED_FP, WHY_NOT_FIXED_TOTAL,
+} from '../../lib/pre-migrate-snapshot.mjs';
 
 const iso = isolateDb('l2');
 await copyRealCollectDb(iso.dbPath);
 process.env.TEMU_DB_PATH = iso.dbPath;
 
 const fingerprintBefore = realCollectFingerprint();
+
+// 行数不变量（真库**只读**复算）：迁移前快照的 138 行仍在 + 12 列逐字节不变 + COUNT(*) 只增不减。
+// 共用实现：scripts/lib/pre-migrate-snapshot.mjs#verifyPreservedRows（数据源 data/.backups/pre-migrate/temu.db）。
+const preservedBefore = (() => {
+  const h = openRealCollectDbReadonly();
+  try { return verifyPreservedRows(h); } finally { h.close(); }
+})();
+
 const c = collector('L2');
 
 const K_REAL_PUBLISH = ['product', 'Add'].join('');
@@ -300,11 +318,23 @@ if (client && realTpl && meat) {
 // ── AT-L2-06/07 真库完整性 + 真上架 0 调用 ────────────────────────────────
 {
   const after = realCollectFingerprint();
+  // 真正的不变量是「本套件不得改动真库」：同一进程内测前/测后各取一次指纹，**行数与逐行 sha256 必须相等**；
+  // 再加「迁移前快照 138 行逐字节不变 + COUNT(*) 只增不减」这一组独立不变量。
+  // 为何总数不能写死（旧写法 `after.rows === 312`）：312 只是当时那一刻的实例值，库一增长（实测已 24454 行）
+  //   就必红；写死总数会把「本套件没写真库」这条真受害的判据溶解成一个会失效的常量。
+  const rowsEqual = after.rows === fingerprintBefore.rows;
+  const preservedOk = preservedBefore.missing.length === 0
+    && preservedBefore.diffCount === 0
+    && preservedBefore.subsetFingerprint === EXPECTED_FP
+    && preservedBefore.currentRows >= SNAPSHOT_ROWS;
   c.check('AT-L2-06',
-    '真库完整性：L2 全程用只读副本（TEMU_DB_PATH=tmp），真库 312 行逐行 sha256 与写前一致',
-    after.rows === 312 && after.sha256 === fingerprintBefore.sha256,
-    `rows ${fingerprintBefore.rows}→${after.rows}；sha256 ${fingerprintBefore.sha256.slice(0, 16)}…→${after.sha256.slice(0, 16)}…`,
-    '本步硬约束（不得破坏真库）');
+    '真库完整性：L2 全程用只读副本（TEMU_DB_PATH=tmp），真库行数与逐行 sha256 测前测后相等，'
+    + '且迁移前快照 138 行仍在、12 列逐字节不变（缺失=0/字段差=0/子集指纹=DoD 常量）+ COUNT(*) 只增不减'
+    + ' —— 不与任何固定总数比较',
+    rowsEqual && after.sha256 === fingerprintBefore.sha256 && preservedOk,
+    `rows ${fingerprintBefore.rows}→${after.rows}（测前测后相等=${rowsEqual}）；sha256 ${fingerprintBefore.sha256.slice(0, 16)}…→${after.sha256.slice(0, 16)}…`
+    + ` ｜ ${summarizePreservedRows(preservedBefore)} ｜ ${WHY_NOT_FIXED_TOTAL}`,
+    '本步硬约束（真库只读；总数不写死）');
   const src = readText('server/publish-from-collect-task.mjs');
   const hits = countMatches(src, new RegExp(K_REAL_PUBLISH, 'g')) + countMatches(src, new RegExp(K_REAL_PUBLISH_PATH, 'g'));
   const selfHits = countMatches(readText('scripts/autotest/collect-publish/l2-real-draft.mjs'), new RegExp(K_REAL_PUBLISH_PATH, 'g'));

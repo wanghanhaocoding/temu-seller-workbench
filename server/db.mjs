@@ -303,7 +303,9 @@ function requireGroupId(id) {
 
 function requireGoodsId(goodsId) {
   const id = goodsId == null ? '' : String(goodsId);
-  if (!id) throw invalidInput('[collected_goods] goodsId 非法：' + JSON.stringify(goodsId));
+  // 空白（含全空白串）一律算非法入参：显式 400，而不是带着一个空白 id 去查库后回「不存在」（那会让人
+  // 以为是数据问题）。返回值保持原样（不 trim）——既有调用方的语义一字不改。
+  if (!id.trim()) throw invalidInput('[collected_goods] goodsId 非法：' + JSON.stringify(goodsId));
   return id;
 }
 
@@ -694,9 +696,274 @@ export function normalizeFirstSeenBound(value, kind) {
   return new Date(t).toISOString();
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+ * 「已发布」人工确认持久层（W2）
+ *
+ * 为什么必须新增这一层：本工具的发布状态此前**只能**从 `task_log` 聚合派生
+ *   （server/publish-status.mjs#publishStatesFromLog —— 自动路径的逐条事实），
+ *   没有任何位置能承载「人在平台上真发布之后回工具确认」这件事。
+ *   竞品的模型是「工具只负责建草稿 → 人在平台点发布 → 回工具人工确认（带可选 Temu 商品 ID）」，
+ *   本表就是那个「人工确认」的持久记录。
+ * 表设计：
+ *   · 一行 = 一个 goods_id 的一条**发布状态覆盖记录**（PRIMARY KEY 天然幂等：重复确认是 UPDATE 不是新增行）
+ *   · `source` 区分两种来源：`confirm`（人在工具里点「标记已发布」）/ `imported`（W3 从竞品迁移的种子）
+ *   · `state` 只允许 PUBLISH_RECORD_STATES（published / failed），非枚举值一律显式报错，不静默写坏状态
+ *   · 与 collected_goods **无外键**（保持「可空列 / 无 FK / 不建额外索引」的轻量口径）；
+ *     但写入前会校验 goods_id 在采集库里存在（拒绝悬空记录，见 GOODS_NOT_FOUND）
+ * 与 T1 同一套落地口径：幂等探测 → [write-manifest] → 事务 → 读回校验，失败即 throw（不静默）。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** 表 DDL（在本文件只出现 1 次：新建库与迁移库共用同一条） */
+const COLLECT_PUBLISH_STATE_DDL = `CREATE TABLE IF NOT EXISTS collect_publish_state (
+  goods_id          TEXT PRIMARY KEY,
+  state             TEXT NOT NULL,
+  source            TEXT NOT NULL,
+  mall_id           TEXT,
+  temu_product_id   TEXT,
+  note              TEXT,
+  updated_at        TEXT NOT NULL
+)`;
+
+/**
+ * 记录态枚举（**唯一来源**：库层校验 / 路由 / 前端都从这里取，杜绝清单漂移）。
+ *
+ * 只收两种「自动路径永远写不出来」的状态：
+ *   · published —— 人工确认「平台上已发布」（或 W3 从竞品「已发布」页签迁移来的种子）
+ *   · failed    —— W3 从竞品「发布失败」页签迁移来的种子（自动路径的失败在 task_log 里，不进本表）
+ * 竞品发布态 {0:待发布,10:发布中,20:发布失败} 里的「待发布 / 发布中」**不是本表的记录**：
+ *   它们由「本表无记录」与 `task_log` 派生态表达，故不在此枚举里（避免出现永不写入的枚举值）。
+ */
+export const PUBLISH_RECORD_STATES = Object.freeze(['published', 'failed']);
+
+/** 来源枚举：`confirm` = 人在工具里人工确认；`imported` = W3 从竞品迁移的种子 */
+export const PUBLISH_RECORD_SOURCES = Object.freeze(['confirm', 'imported']);
+
+/**
+ * 幂等迁移：建 `collect_publish_state` 表。
+ *
+ * 为什么新表而不是给 collected_goods 补列：一条 goodsId 只该有一条「人工确认」，
+ *   但同一 goodsId 未来可能有多个来源（confirm + imported）需要分别记账与撤销，
+ *   塞进 collected_goods 会立刻需要第二列/第三个可空字段并污染既有 16 列的行级不变量。
+ * 为什么安全/可回滚：**新表**，与 collected_goods 无外键、无触发器、**不建显式索引**
+ *   （`goods_id TEXT PRIMARY KEY` 自带 1 条隐式唯一索引，在 sqlite_master 里显示为
+ *   `sqlite_autoindex_collect_publish_state_1`，非本模块指令创建、也不会与既有索引集合冲突），
+ *   `collected_goods` 的 312 行一个字节都不动。
+ * 幂等：先探测表是否存在，已存在即跳过；二次运行结果逐字节一致。
+ * 落地顺序：先 `node scripts/backup-temu-db.mjs`（db+wal+shm 三件套）→ 本函数（import 期一次）。
+ *
+ * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库；副本验证用）
+ * @returns {{skipped:boolean, createdTable:boolean, before:number, after:number}}
+ */
+export function ensureCollectPublishStateTable(handle = db) {
+  const before = rowsIn(handle);
+  if (tableExists(handle, 'collect_publish_state')) {
+    if (before > 0) console.log('[migrate] collect_publish_state 已存在，跳过（rows=' + before + '）');
+    return { skipped: true, createdTable: false, before, after: before };
+  }
+
+  // 写入清单（Session 硬约束：每次真写前把将写入的内容逐条打印出来，不得静默）
+  console.log('[write-manifest] ' + COLLECT_PUBLISH_STATE_DDL.replace(/\s+/g, ' ') + ' @ ' + handle.name
+    + ' (新表 / 无外键 / 无触发器 / goods_id TEXT PRIMARY KEY 自带 1 条隐式唯一索引 / 不建显式索引 / 不动 collected_goods 任何行)');
+
+  handle.pragma('busy_timeout = 8000'); // 常驻 api-server 持连接，避免 SQLITE_BUSY
+  handle.transaction(() => {
+    handle.exec(COLLECT_PUBLISH_STATE_DDL);
+  })();
+
+  const after = rowsIn(handle);
+  const created = tableExists(handle, 'collect_publish_state');
+  const cols = created ? columnNames(handle, 'collect_publish_state') : [];
+  console.log('[migrate] collect_publish_state created=' + created + ' cols=[' + cols.join(',') + ']'
+    + ' rows(collected_goods): ' + before + ' -> ' + after);
+  if (!created) throw new Error('[migrate] 校验失败：collect_publish_state 未创建');
+  if (after !== before) throw new Error('[migrate] 校验失败：rows ' + before + ' -> ' + after + '（迁移不得增删行）');
+  return { skipped: false, createdTable: true, before, after };
+}
+
+/** 记录态枚举校验（非法值显式报错，绝不静默兜底成一个默认态） */
+function requirePublishRecordState(state) {
+  const s = state == null ? '' : String(state).trim();
+  if (!PUBLISH_RECORD_STATES.includes(s)) {
+    throw invalidInput('[collect_publish_state] state 非法（需 ' + PUBLISH_RECORD_STATES.join(' / ') + '）：' + JSON.stringify(state));
+  }
+  return s;
+}
+
+/** 来源枚举校验（非法值显式报错） */
+function requirePublishRecordSource(source) {
+  const s = source == null ? '' : String(source).trim();
+  if (!PUBLISH_RECORD_SOURCES.includes(s)) {
+    throw invalidInput('[collect_publish_state] source 非法（需 ' + PUBLISH_RECORD_SOURCES.join(' / ') + '）：' + JSON.stringify(source));
+  }
+  return s;
+}
+
+/**
+ * 可选 token 字段归一（mall_id / temu_product_id）：null / 空串 ⇒ null；非字符串或数字 ⇒ throw；
+ * 超长（> max）或含空白/控制字符 ⇒ throw（Temu 商品 ID 不该带空格，静默 trim 会把用户输错的值写成合法值）。
+ */
+function optionalPublishToken(field, raw, max) {
+  if (raw == null) return null;
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    throw invalidInput('[collect_publish_state] ' + field + ' 需字符串或数字（可空），收到 ' + typeof raw + '：' + JSON.stringify(raw).slice(0, 120));
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (s.length > max) throw invalidInput('[collect_publish_state] ' + field + ' 超长（>' + max + '）：' + s.length);
+  if (/[\s\u0000-\u001f\u007f]/.test(s)) throw invalidInput('[collect_publish_state] ' + field + ' 含空白或控制字符：' + JSON.stringify(s.slice(0, 80)));
+  return s;
+}
+
+/** 可选备注归一：null/空串 ⇒ null；非字符串 ⇒ throw；>500 字或含控制字符 ⇒ throw（允许正常空格与换行） */
+function optionalPublishNote(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') {
+    throw invalidInput('[collect_publish_state] note 需字符串（可空），收到 ' + typeof raw + '：' + JSON.stringify(raw).slice(0, 120));
+  }
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.length > 500) throw invalidInput('[collect_publish_state] note 超长（>500）：' + s.length);
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s)) throw invalidInput('[collect_publish_state] note 含控制字符');
+  return s;
+}
+
+/** 行 → API 形状（读出口统一映射，避免调用方各自拼字段名） */
+function mapPublishRecordRow(r) {
+  return {
+    goodsId: r.goods_id,
+    state: r.state,
+    source: r.source,
+    mallId: r.mall_id ?? null,
+    temuProductId: r.temu_product_id ?? null,
+    note: r.note ?? null,
+    updatedAt: r.updated_at,
+  };
+}
+
+/**
+ * 写入 / 覆盖一条发布状态记录（按 goods_id 幂等 upsert）。
+ *
+ * 语义：`state='published'` + `source='confirm'` 就是**本工具里唯一的「已发布」写入口** ——
+ *   自动路径（任务引擎 / 采集 / 发布任务）不得调用它，故自动路径永远写不出「已发布」（D3 口径）。
+ * 为什么 upsert 而不是 insert：同一个人可能先误点再纠正（改 mallId / 改 Temu 商品 ID / 改备注），
+ *   重复确认必须是**更新同一条**而不是堆多行（PRIMARY KEY 天然保证）。
+ * 为什么先查 collected_goods：无外键（轻量口径），但**拒绝写入悬空记录**是显式的 404 语义
+ *   （`err.code='GOODS_NOT_FOUND'`，路由映射 404），绝不静默写一条指向不存在商品的记录。
+ * 非法入参（goodsId 空 / state 非枚举 / source 非枚举 / mallId、temuProductId、note 类型或长度不对）
+ *   一律 throw `INVALID_INPUT`（路由映射 400），**不做任何部分写**。
+ * 真写前打印 [write-manifest]（含全部将写入的值），写入后读回校验，不一致即 throw。
+ *
+ * @param {{goodsId:string|number, state:string, source?:string, mallId?:string|number|null, temuProductId?:string|number|null, note?:string|null}} input
+ * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库；副本验证用）
+ * @returns {{goodsId:string,state:string,source:string,mallId:string|null,temuProductId:string|null,note:string|null,updatedAt:string}}
+ */
+export function upsertCollectPublishState(input, handle = db) {
+  const goodsId = requireGoodsId(input?.goodsId);
+  const state = requirePublishRecordState(input?.state);
+  const source = requirePublishRecordSource(input?.source ?? 'confirm');
+  const mallId = optionalPublishToken('mall_id', input?.mallId, 64);
+  const temuProductId = optionalPublishToken('temu_product_id', input?.temuProductId, 64);
+  const note = optionalPublishNote(input?.note);
+  const updatedAt = nowIso();
+
+  const exists = handle.prepare('SELECT 1 AS x FROM collected_goods WHERE goods_id = ?').get(goodsId);
+  if (!exists) throw codedError('GOODS_NOT_FOUND', '[collect_publish_state] 采集库没有该商品（拒绝写入悬空发布状态）：' + goodsId);
+
+  // 写入清单（真写前逐字段打印，不静默；含将覆盖的旧值）
+  const prev = readCollectPublishState(goodsId, handle);
+  console.log('[write-manifest] INSERT INTO collect_publish_state (goods_id, state, source, mall_id, temu_product_id, note, updated_at)'
+    + ' VALUES (…, ?, ?, ?, ?, ?) ON CONFLICT(goods_id) DO UPDATE SET … @ ' + handle.name
+    + ' (goods_id=' + goodsId + ', state=' + state + ', source=' + source
+    + ', mall_id=' + mallId + ', temu_product_id=' + temuProductId
+    + ', note=' + (note === null ? 'null' : JSON.stringify(note)) + ', updated_at=' + updatedAt
+    + ', prev=' + (prev ? JSON.stringify(prev) : 'null') + ')');
+
+  handle.pragma('busy_timeout = 8000');
+  handle.transaction(() => {
+    handle.prepare(`
+      INSERT INTO collect_publish_state (goods_id, state, source, mall_id, temu_product_id, note, updated_at)
+      VALUES (@goods_id, @state, @source, @mall_id, @temu_product_id, @note, @updated_at)
+      ON CONFLICT(goods_id) DO UPDATE SET
+        state = @state, source = @source, mall_id = @mall_id,
+        temu_product_id = @temu_product_id, note = @note, updated_at = @updated_at
+    `).run({
+      goods_id: goodsId, state, source, mall_id: mallId, temu_product_id: temuProductId, note, updated_at: updatedAt,
+    });
+  })();
+
+  const row = readCollectPublishState(goodsId, handle);
+  if (!row || row.state !== state || row.source !== source
+    || row.mallId !== mallId || row.temuProductId !== temuProductId || row.note !== note) {
+    throw new Error('[collect_publish_state] 校验失败：写入后读回不一致 goods_id=' + goodsId + ' → ' + JSON.stringify(row));
+  }
+  return row;
+}
+
+/**
+ * 读一条发布状态记录（只读）。空 goodsId / 无记录 ⇒ null（不抛异常，调用方决定 404 与否）。
+ * @param {string|number} goodsId
+ * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库；副本验证用）
+ * @returns {object|null}
+ */
+export function readCollectPublishState(goodsId, handle = db) {
+  const id = goodsId == null ? '' : String(goodsId);
+  if (!id) return null;
+  const r = handle
+    .prepare('SELECT goods_id, state, source, mall_id, temu_product_id, note, updated_at FROM collect_publish_state WHERE goods_id = ?')
+    .get(id);
+  return r ? mapPublishRecordRow(r) : null;
+}
+
+/**
+ * 批量读发布状态记录（只读；单次 `WHERE goods_id IN (…)` 命中主键索引，不做 N 次单行查询）。
+ * @param {{goodsIds?: (string|number)[]|string|number|null, source?: string|null}} [opts]
+ *   `goodsIds` 省略 ⇒ 全表；`source` 省略 ⇒ 不过滤（传入则必须是枚举值，非法即 throw）
+ * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库；副本验证用）
+ * @returns {object[]} 按 updated_at DESC, goods_id ASC（确定性序）
+ */
+export function listCollectPublishStates({ goodsIds, source = null } = {}, handle = db) {
+  const where = [];
+  const params = [];
+  if (goodsIds != null) {
+    const ids = [...new Set((Array.isArray(goodsIds) ? goodsIds : [goodsIds])
+      .map((x) => (x == null ? '' : String(x))).filter(Boolean))];
+    if (!ids.length) return [];
+    where.push(`goods_id IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
+  }
+  if (source != null) { where.push('source = ?'); params.push(requirePublishRecordSource(source)); }
+  const sql = 'SELECT goods_id, state, source, mall_id, temu_product_id, note, updated_at FROM collect_publish_state'
+    + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+    + ' ORDER BY updated_at DESC, goods_id ASC';
+  return handle.prepare(sql).all(...params).map(mapPublishRecordRow);
+}
+
+/**
+ * 删除一条发布状态记录（撤销）。
+ *
+ * `source` 省略 ⇒ 按主键删任意来源（W3 迁移重跑时清理用）；
+ * `source='confirm'` ⇒ **只**删人工确认记录（撤销语义：绝不顺手删掉 W3 的导入种子）。
+ * 不抛「不存在」异常（`deleted: 0` 由调用方决定 404），也不静默：真写前打 [write-manifest]。
+ * @param {string|number} goodsId
+ * @param {{source?: string|null}} [opts]
+ * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库；副本验证用）
+ * @returns {{deleted:number, goodsId:string, remaining:object|null}}
+ */
+export function deleteCollectPublishState(goodsId, { source = null } = {}, handle = db) {
+  const id = requireGoodsId(goodsId);
+  const src = source == null ? null : requirePublishRecordSource(source);
+  console.log('[write-manifest] DELETE FROM collect_publish_state WHERE goods_id = ?'
+    + (src ? ' AND source = ?' : '') + ' @ ' + handle.name + ' (goods_id=' + id + (src ? ', source=' + src : '') + ')');
+  const info = src
+    ? handle.prepare('DELETE FROM collect_publish_state WHERE goods_id = ? AND source = ?').run(id, src)
+    : handle.prepare('DELETE FROM collect_publish_state WHERE goods_id = ?').run(id);
+  return { deleted: info.changes, goodsId: id, remaining: readCollectPublishState(id, handle) };
+}
+
 // import 期一次（与 ensureDetailJsonColumn 同插入点口径：任何读路径之前结构就绪）
 ensureCollectBoxSchema();
 backfillInfringementStatus();
+ensureCollectPublishStateTable();
 
 /**
  * 批量写入采集结果（按 goods_id upsert）
@@ -919,6 +1186,8 @@ function mapCollectedRow(r) {
 
 /** 三种匹配模式（goodsId / extcode 共用一套），非法值显式报错而不是默默当 exact */
 const MATCH_MODES = ['both', 'exact', 'fuzzy'];
+/** `goodsIds` 白名单筛选的条数上限（无界 IN 会生成超长 SQL；500 与列表页容量同量级） */
+const GOODS_ID_LIST_MAX = 500;
 const requireMatchMode = (mode, name) => {
   const m = mode == null || mode === '' ? 'both' : String(mode);
   if (!MATCH_MODES.includes(m)) throw codedError('INVALID_FILTER', `[collected_goods] ${name} 非法（需 both/exact/fuzzy）：` + JSON.stringify(mode));
@@ -952,6 +1221,8 @@ const EXTCODE_JSON_PATHS = ['$.extcode', '$.raw.extcode', '$.extCode.value'];
  * @param {number} opts.minSales
  * @param {string|number} opts.goodsId   ID / 来源ID 两格共用（用户裁定：ID 直接用 goods_id）
  * @param {string} opts.goodsIdMode      both(默认) | exact | fuzzy
+ * @param {(string|number)[]} opts.goodsIds  goods_id **白名单**（W2：给「已发布 / 发布失败」页签用 ——
+ *        先由批量状态路由取 id 集，再用本筛选取这些行的完整数据；与 goodsId 同时传即 AND 叠加）
  * @param {string} opts.extcode          货号（detail_json 内的 extcode，JSON 提取，无索引）
  * @param {string} opts.extcodeMode      both(默认) | exact | fuzzy
  * @param {number} opts.groupId          分组筛选（可选；不传则不过滤。采集箱扩展列）
@@ -968,6 +1239,7 @@ export function queryGoods(opts = {}) {
     q,
     goodsId,
     goodsIdMode = 'both',
+    goodsIds,
     extcode,
     extcodeMode = 'both',
     minPrice,
@@ -998,6 +1270,17 @@ export function queryGoods(opts = {}) {
     if (mode !== 'fuzzy') { terms.push('goods_id = @gidExact'); params.gidExact = gid; }
     if (mode !== 'exact') { terms.push('goods_id LIKE @gidLike'); params.gidLike = `%${gid}%`; }
     where.push('(' + terms.join(' OR ') + ')');
+  }
+  // 白名单 id 集（W2 新增筛选，**不传即 WHERE 与之前逐字相同**）：命中主键索引的 IN 查询。
+  // 为什么需要：发布状态合并后的「已发布 / 发布失败」页签是先拿到 id 集（GET /api/collect/publish-states）
+  //   再取行；没有这个筛选，前端只能全量分页到本地过滤。上限 500 条（与导出/列表页容量同量级）避免无界 IN。
+  if (goodsIds != null) {
+    const ids = [...new Set((Array.isArray(goodsIds) ? goodsIds : [goodsIds])
+      .map((x) => (x == null ? '' : String(x))).filter(Boolean))];
+    if (!ids.length) throw codedError('INVALID_FILTER', '[collected_goods] goodsIds 筛选为空（要么不传该参数，要么给至少 1 个 id）：' + JSON.stringify(goodsIds));
+    if (ids.length > GOODS_ID_LIST_MAX) throw codedError('INVALID_FILTER', '[collected_goods] goodsIds 过多（上限 ' + GOODS_ID_LIST_MAX + '）：' + ids.length);
+    where.push(`goods_id IN (${ids.map((_, i) => '@gidList' + i).join(',')})`);
+    ids.forEach((v, i) => { params['gidList' + i] = v; });
   }
   // 货号（extcode）：不在任何列里，只能 JSON 提取（详见 jsonExtractGuarded 的代价说明）。
   if (extcode != null && String(extcode).trim() !== '') {

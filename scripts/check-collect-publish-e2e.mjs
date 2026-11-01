@@ -34,10 +34,14 @@
  * 运行：node scripts/check-collect-publish-e2e.mjs
  * 末行：全绿 `OK collect-publish-e2e 8/8`；失败 `❌ collect-publish-e2e <n>/8`。
  *
- * ⚠️ 列数判据的语义（与上一轮「行数写死」是同一类 bug 的第二次发作）：列数**不是**不变量 ——
+ * ⚠️ 不变量统则（本项目通用，适用于本脚本与一切断言）：**环境固有量一律不得写死** ——
+ *   总行数 / 列数 / 页数 / 条数上限**都不是**不变量，写死它们必然随库增长/环境演变而必红
+ *   （本项目已发生三次：`COUNT(*)=138` → 列数 12/13 → l1 的总行数 312）。
+ *   列数判据的语义（上述第二次发作）：列数**不是**不变量 ——
  *   `collected_goods` 已从 12 列合法扩展到 **16 列**（+ detail_json / ref_template_id / group_id / infringement_status）。
  *   真不变量：① 基线 12 列必须全部**存在**；② detail_json 的 ADD / DROP 相对**当时真实列数** ±1；
- *   ③ 「复位到基线」= 真实列数 −（存在 detail_json ? 1 : 0），**不是 12**；④ 额外列一律容忍，总数不作判据。
+ *   ③ 「复位到基线」= 真实列数 −（存在 detail_json ? 1 : 0），**不是 12**；④ 额外列一律容忍，总数不作判据；
+ *   ⑤ 行数类判据一律用不变量（快照 138 行逐字节不变 / COUNT(*) 只增不减 / 测前测后相等 / 集合包含）。
  *   共用实现：scripts/lib/pre-migrate-snapshot.mjs（BASE_COLUMNS / assertBaselineColumnsPresent /
  *   expectedAfterAdd / expectedAfterReset / WHY_NOT_FIXED_COLUMNS）。
  *
@@ -71,6 +75,12 @@ import {
   assertBaselineColumnsPresent, columnCount as colCount, hasColumn,
   expectedAfterAdd, expectedAfterReset, WHY_NOT_FIXED_COLUMNS,
 } from './lib/pre-migrate-snapshot.mjs';
+
+// D3「成功态字面 = 有界白名单」的唯一实现（与 L3 的 AT-L3-06 共用同一份判据，防两处口径漂移）
+import {
+  PUBLISHED_SUCCESS_LITERAL, DRAFT_APPROVED_PHRASE,
+  assessPublishedLiteralD3, describePublishedLiteralD3,
+} from './autotest/collect-publish/harness.mjs';
 
 /** 前置产物守护（缺即显式报错，不静默跳过） */
 const need = (p) => {
@@ -794,17 +804,38 @@ async function stageStatus() {
   const foreignTaskTypeIgnored = !res.states.G9;
   const emptyKeyIgnored = !res.states[''];
 
-  // UI 五态文案（从 vue 源码正则抽取；'待发布' 置于首位，其余按代码出现序）
+  // UI 五态文案 + 已发布态（从 vue 源码正则抽取；'待发布' 置于首位，其余按代码出现序）
   const vue = fs.readFileSync(path.join(ROOT, 'src', 'views', 'collect', 'index.vue'), 'utf8');
   const tagStart = vue.indexOf('const PUBLISH_TAG = {');
   expect(tagStart >= 0, 'index.vue 未找到 PUBLISH_TAG');
   const tagBlock = vue.slice(tagStart, vue.indexOf('};', tagStart));
   const texts = [...tagBlock.matchAll(/text:\s*'([^']+)'/g)].map((m) => m[1]);
   const uiTags = [...texts.filter((t) => t === '待发布'), ...texts.filter((t) => t !== '待发布')];
-  expect(uiTags.join(',') === '待发布,已建草稿（draft，待人类授权真发布）,发布失败,已演练,已跳过', 'uiTags=' + uiTags.join(','));
-  const uiHasPublishedWord = vue.includes('已发布');
-  expect(uiHasPublishedWord === false, 'index.vue 出现了「已发布」（draft-only 口径禁止）');
-  const pendingIsFrontendLocal = vue.includes("?? { state: 'pending' }") && !Object.keys(res.states).includes('pending');
+  // 页签集已含 W2/W4 新增的已发布态（label 逐字 = 白名单里的那一个）；顺序按 PUBLISH_TAG 代码序：
+  //   published → failed → drafted → dry_run → skipped → pending（本判据先把「待发布」提到首位，与改前一致）
+  expect(uiTags.join(',') === '待发布,' + PUBLISHED_SUCCESS_LITERAL + ',发布失败,' + DRAFT_APPROVED_PHRASE + ',已演练,已跳过', 'uiTags=' + uiTags.join(','));
+
+  /* ── D3 段：成功态字面从「全文件禁写」修订为「**有界**」（用户 W5 裁定）───────────────
+   * **旧口径**（已废止）：`const uiHasPublishedWord = vue.includes(<字面>); expect(uiHasPublishedWord === false, …)`
+   *   —— 断言实现为对整个 `src/views/collect/index.vue` 做子串检查，连注释里出现也算违规。
+   * **新口径**：**自动/草稿路径仍禁写**（行内草稿成功态必须逐字「已建草稿（draft，待人类授权真发布）」，
+   *   PUBLISH_TAG 其余条目与发布弹窗/执行链路的文案里不得出现该字面）；但**人工确认**
+   *   （人在平台真发布后回工具标记，W2 写路由）与 W3 从竞品迁移的导入种子，**可以**把它用作**已发布态**。
+   *   理由：D3 的本意是「不得谎报」，而人工确认是**如实**的。
+   * **为何不是放开**：判据不再是 includes 真值，而是 harness.mjs 的 `assessPublishedLiteralD3`：
+   *   ① 逐处枚举（行/列/归类，且总数必须 > 0）；② 每处必须落进**由锚点算出的可枚举白名单区域**
+   *   （锚点缺失即失败）；③ 白名单外 1 处即失败；④ PUBLISH_TAG / STATUS_TABS 两区只允许 published 那一条
+   *   含该字面（自动/草稿态条目里出现即红）；⑤ 另有草稿成功态逐字、已发布标签逐字、published 页签
+   *   label 逐字、自动/草稿路径文案 0 命中、行内单元格逐字渲染草稿态五条独立判据。
+   * 共用实现：`scripts/autotest/collect-publish/harness.mjs`（与 L3 的 AT-L3-06 同一份，防两处口径漂移）。
+   */
+  const d3 = assessPublishedLiteralD3(vue);
+  expect(d3.ok, 'D3（成功态字面有界白名单）未通过：' + d3.failures.join(' ｜ ') + ' ｜ ' + describePublishedLiteralD3(d3));
+  // pending 的来源（W2 后语义更新，**不删弱**）：本段 fixture 直接跑的 task_log 派生产物**永不出产 pending**
+  //   （缺失即待发布）；前端仍有本地兜底 `?? { state: 'pending', origin: 'none' }`；而 W2 的**合并**出口
+  //   会显式产出 pending（`MERGED_PUBLISH_STATES` 含 pending）—— 「谁产出 pending」必须逐条写清。
+  expect(!Object.keys(res.states).includes('pending'), 'task_log 派生产物竟出产 pending（应为缺失即待发布）');
+  const uiPendingFallback = vue.includes("?? { state: 'pending', origin: 'none' }");
 
   // 只读路由 + 既有鉴权链（源码级只读复算；api-server 不能被 import —— 它在 import 期 listen）
   const api = fs.readFileSync(path.join(ROOT, 'server', 'api-server.mjs'), 'utf8');
@@ -821,17 +852,37 @@ async function stageStatus() {
   const corsGuard = api.includes('ALLOWED_ORIGINS');
   const localBind = api.includes("HOST = process.env.HOST ?? '127.0.0.1'");
   expect(tokenGuard && corsGuard && localBind, '既有鉴权链（token/127.0.0.1/CORS）不完整：' + JSON.stringify({ tokenGuard, corsGuard, localBind }));
+  // W2 合并出口显式产出 pending（与前一行 task_log 出口「不出产 pending」并不矛盾，两者是不同出口）
+  const beMergedHasPending = /const MERGED_PUBLISH_STATES = Object\.freeze\(\[[^\]]*'pending'/.test(api);
+  const beConfirmRoutes = api.includes("'POST /api/collect/goods/:goodsId/confirm-published'")
+    && api.includes("'POST /api/collect/goods/:goodsId/unconfirm-published'")
+    && api.includes("'GET /api/collect/publish-states'");
+  expect(beMergedHasPending && beConfirmRoutes, 'W2 人工确认链路（合并出口 + 两条写路由）不完整：' + JSON.stringify({ beMergedHasPending, beConfirmRoutes }));
 
   return {
     counts,
+    d3: {
+      autoPathLeftovers: d3.autoPathLeftovers,
+      byRule: d3.byRule,
+      draftPhrase: d3.draftPhrase,
+      literal: d3.literal,
+      missingAnchors: d3.missingAnchors.length,
+      occurrences: d3.occurrences.map((o) => ({ line: o.line, rule: o.rule })),
+      publishedTabLabel: d3.publishedTabLabel,
+      rowRendersDraftPhrase: d3.rowRendersDraftPhrase,
+      tagDraftedText: d3.tagDraftedText,
+      tagPublishedText: d3.tagPublishedText,
+      unclassified: d3.unclassified.length,
+      whitelist: d3.whitelist,
+    },
     emptyKeyIgnored,
     foreignTaskTypeIgnored,
     newestWins,
-    pendingIsFrontendLocal,
+    pendingFallbackInUi: uiPendingFallback,
     routeHasTokenOk: tokenGuard && corsGuard && localBind,
     statesKeys: keys,
-    uiHasPublishedWord,
     uiTags,
+    w2ConfirmChain: { beConfirmRoutes, beMergedHasPending },
   };
 }
 
@@ -844,7 +895,7 @@ const safetyArgument = [
   '不牵连索引 / 唯一约束 / 主键 / 外键 / 视图 / 触发器：该列不建索引，实测 5 索引（含 pk 自动索引）/ 0 触发器 / 0 视图 / 无外键引用它',
   '所有读路径忽略新列：server/db.mjs 的 SELECT * 只映射具名字段，detail_json 不在映射表里，读取行为逐字节不变',
   '所有写路径仍合法：唯一写者是 server/db.mjs，INSERT 显式列 12 列，新列不参与；updateGoodsDetail 是独立单列 UPDATE',
-  '行级可断言（**不写死总数**）：以 data/.backups/pre-migrate/temu.db 为迁移前真快照（138 行），迁移后这 138 行在当前库**逐行 12 列逐字节不变**（缺失=0 / 字段差=0），快照 138 行子集 12 列 sha256 逐字节相等（753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72）；COUNT(*) 只增不减（本轮实测 312），**新增行总是允许**',
+  '行级可断言（**不写死总数**）：以 data/.backups/pre-migrate/temu.db 为迁移前真快照（138 行，= WHY_NOT_FIXED_TOTAL 里的冻结常量 SNAPSHOT_ROWS），迁移后这 138 行在当前库**逐行 12 列逐字节不变**（缺失=0 / 字段差=0），快照 138 行子集 12 列 sha256 逐字节相等（753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72，= 冻结常量 EXPECTED_FP）；COUNT(*) 只增不减（**实测行数记在 `stages[migrate].evidence.rows`，本行不写死：采集库会持续增长 —— 写死总数必随库增长而失效**），**新增行总是允许**',
 ];
 
 const rollbackSteps = [

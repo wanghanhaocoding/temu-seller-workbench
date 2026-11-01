@@ -4,7 +4,7 @@
  * 隔离口径：
  *   · `isolateDb('l1')` → TEMU_DB_PATH 指向系统临时目录，并把真库 `data/temu.db` 用 backup API
  *     复制过去（只读源；backup 才能带上 WAL 里的最新行）→ 一切写路径都落在**副本**上；
- *     真库只被只读打开取指纹（写前/写后比对，举证原有 312 行未变）。
+ *     真库只被只读打开取指纹（写前/写后比对，举证**本层未写真库**；总数不写死，见文件头通则）。
  *   · 注入缝（第 2 参）只替换 `materialize`（素材化需出网）与注入桩 client；
  *     **肉加载器用真实实现**（`loadCollectedMeat` 读副本里的真 detail_json）。
  *
@@ -15,9 +15,19 @@
  *   · R-03 闸门（fetchStatus!==ok）在建 draft 之前 fail-closed
  *
  * 运行：node scripts/autotest/collect-publish/l1-integration.mjs
+ *
+ * 通则（本项目通用，适用于本文件与一切断言）：**环境固有量一律不得写死** ——
+ *   总行数 / 列数 / 页数 / 条数上限**都不是**不变量。只能断言不变量：快照子集逐字节不变
+ *   （缺失=0 / 字段差=0 / 子集指纹 === `EXPECTED_FP`）、`COUNT(*)` 只增不减、测前测后相等、集合包含关系。
+ *   本文件先后两次把总数写死（`COUNT(*)=138` → `312`），库一增长就必红 —— 故改为不变量口径，
+ *   措辞与共用实现 `scripts/lib/pre-migrate-snapshot.mjs` 的 `WHY_NOT_FIXED_TOTAL` / `WHY_NOT_FIXED_COLUMNS` 同源。
  */
 
-import { collector, isolateDb, copyRealCollectDb, realCollectFingerprint, captureConsole, load, readText, countMatches, require_ } from './harness.mjs';
+import { collector, isolateDb, copyRealCollectDb, realCollectFingerprint, captureConsole, load, readText, countMatches, require_, openRealCollectDbReadonly } from './harness.mjs';
+// 行数/列数不变量与「为何不能写死」的统一实现（**别在本文件再写一份快照比对**）
+import {
+  verifyPreservedRows, summarizePreservedRows, SNAPSHOT_ROWS, EXPECTED_FP, WHY_NOT_FIXED_TOTAL,
+} from '../../lib/pre-migrate-snapshot.mjs';
 
 // ── 关键顺序：先隔离库，再 import 任何会开库的模块 ───────────────────────────
 const iso = isolateDb('l1');
@@ -25,6 +35,14 @@ await copyRealCollectDb(iso.dbPath);
 process.env.TEMU_DB_PATH = iso.dbPath;
 
 const fingerprintBefore = realCollectFingerprint();
+
+// 行数不变量（真库**只读**复算）：迁移前快照的 138 行仍在 + 12 列逐字节不变 + COUNT(*) 只增不减。
+// 共用实现：scripts/lib/pre-migrate-snapshot.mjs#verifyPreservedRows（数据源 data/.backups/pre-migrate/temu.db）。
+// 只读打开真库（不需备份/副本定义），开完立即关，不干扰后面的测前/测后指纹比对。
+const preservedBefore = (() => {
+  const h = openRealCollectDbReadonly();
+  try { return verifyPreservedRows(h); } finally { h.close(); }
+})();
 
 const c = collector('L1');
 // 变异体/回归可能让某个断言抛异常；此时必须**仍然**产出可解析的 AUTOTEST-RESULT（把已记录的断言
@@ -61,15 +79,24 @@ let meatB;
 {
   const known = new Set(realRows.map((r) => r.goods_id));
   const hasKnown = known.has('601104553326784') && known.has('601104555382200');
+  // 行数不变量（**不是**写死总数）：快照 138 行仍在、12 列逐字节不变、COUNT(*) 只增不减。
+  // 为何总数不能写死：采集库会持续增长（搬运 + 实机采集，已从 312 行走到 24454 行）——
+  //   写死任何一个总数，库一增长就必红（这是本项目同一类 bug 的第三次发作）；故只用不变量。
+  const rowsInvariant = preservedBefore.missing.length === 0
+    && preservedBefore.diffCount === 0
+    && preservedBefore.subsetFingerprint === EXPECTED_FP
+    && preservedBefore.currentRows >= SNAPSHOT_ROWS;
   meatA = await merge.loadCollectedMeat(GID_A);
   meatB = await merge.loadCollectedMeat(GID_B);
   c.check('AT-L1-01',
-    '真实采集行可经 loadCollectedMeat 加载（副本库；含 601104553326784 / 601104555382200 两条实机行）',
-    hasKnown && realRows.length === 2 && totalRows === 312
+    '真实采集行可经 loadCollectedMeat 加载（副本库；含 601104553326784 / 601104555382200 两条实机行）；'
+    + '行数不变量：迁移前快照 138 行仍在且 12 列逐字节不变（缺失=0/字段差=0/子集指纹=DoD 常量）+ COUNT(*) 只增不减',
+    hasKnown && realRows.length === 2 && rowsInvariant
       && meatA.goodsId === GID_A && String(meatA.productName).length > 30
       && meatA.carouselImageUrls.length === 10 && meatA.skuRows.length === 2,
-    `实机行=${realRows.map((r) => r.goods_id + '(' + r.dlen + 'B)').join(',')} 库总行数=${totalRows} 轮播=${meatA.carouselImageUrls.length} skuRows=${meatA.skuRows.length}`,
-    'G4 肉来源 / data/temu.db');
+    `实机行=${realRows.map((r) => r.goods_id + '(' + r.dlen + 'B)').join(',')} 库总行数=${totalRows} 轮播=${meatA.carouselImageUrls.length} skuRows=${meatA.skuRows.length}`
+    + ` ｜ ${summarizePreservedRows(preservedBefore)} ｜ ${WHY_NOT_FIXED_TOTAL}`,
+    'G4 肉来源 / data/temu.db（COUNT(*) 只作证据，不作判据）');
   c.check('AT-L1-02',
     '第二条实机行同源可加载（两行互为对照，排除单点偶然）',
     meatB.goodsId === GID_B && meatB.carouselImageUrls.length === 10 && meatB.skuRows.length === 2
@@ -456,15 +483,21 @@ const tpl = templateForMeat(meatA);
     'G4 硬约束（不得真发布）');
 }
 
-// ── AT-L1-14 真库完整性：原有 312 行逐行指纹不变；写路径全在副本 ─────────────
+// ── AT-L1-14 真库完整性：跑期内真库一行都不许增/改（不变量 = 测前测后相等）────
 {
   const after = realCollectFingerprint();
   const usingCopy = process.env.TEMU_DB_PATH === iso.dbPath && iso.dbPath !== 'data/temu.db';
+  // 真正的不变量是「本套件不得改动真库」：同一进程内测前/测后各取一次指纹，**行数与逐行 sha256 必须相等**。
+  // 为何总数不能写死（旧写法 `after.rows === 312`）：312 只是当时那一刻的实例值，库一增长（实测已 24454 行）
+  //   就必红；写死总数会把「本套件没写真库」这条真受害的判据溶解成一个会失效的常量。
+  const rowsEqual = after.rows === fingerprintBefore.rows;
   c.check('AT-L1-14',
-    '真库隔离与完整性：一切写路径落在备份副本（TEMU_DB_PATH=tmp）；真库 312 行逐行 sha256 与写前一致',
-    after.rows === 312 && after.sha256 === fingerprintBefore.sha256 && usingCopy,
-    `rows ${fingerprintBefore.rows}→${after.rows}；sha256 ${fingerprintBefore.sha256.slice(0, 16)}…→${after.sha256.slice(0, 16)}…；使用副本=${usingCopy}`,
-    '本步硬约束（不得破坏真库 312 行）');
+    '真库隔离与完整性：一切写路径落在备份副本（TEMU_DB_PATH=tmp）；真库行数与逐行 sha256 测前测后相等'
+    + '（行数只增不减、本套件净副作用 0）—— 不与任何固定总数比较',
+    rowsEqual && after.sha256 === fingerprintBefore.sha256 && usingCopy,
+    `rows ${fingerprintBefore.rows}→${after.rows}（测前测后相等=${rowsEqual}）；sha256 ${fingerprintBefore.sha256.slice(0, 16)}…→${after.sha256.slice(0, 16)}…；使用副本=${usingCopy}`
+    + ` ｜ ${WHY_NOT_FIXED_TOTAL}`,
+    '本步硬约束（真库只读；总数不写死）');
 }
 
 c.emit({ suite: 'l1-integration', root: iso.dir, realFingerprintBefore: fingerprintBefore.sha256 });

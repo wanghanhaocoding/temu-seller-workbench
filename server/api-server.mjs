@@ -12,7 +12,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
-import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS } from './db.mjs';
+import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS, listCollectPublishStates, upsertCollectPublishState, deleteCollectPublishState, PUBLISH_RECORD_STATES, PUBLISH_RECORD_SOURCES } from './db.mjs';
 import { EXTRACT_DETAIL, DETAIL_SCHEMA } from './detail-extract.mjs';
 // 写库门禁按命名空间引用：detail-extract.mjs 的写库前自检是 detail_json 的唯一准入点
 import * as detailExtract from './detail-extract.mjs';
@@ -379,6 +379,8 @@ function mapDbError(e) {
   if (e.code === 'GROUP_NAME_TAKEN') return new ApiError(409, e.message);
   if (e.code === 'INVALID_INPUT' || e.code === 'INVALID_FILTER') return new ApiError(400, e.message);
   if (e.code === 'GROUP_NOT_FOUND') return new ApiError(404, e.message);
+  // 采集库里没有该 goodsId（写发布状态时拒绝悬空记录）→ 404
+  if (e.code === 'GOODS_NOT_FOUND') return new ApiError(404, e.message);
   return e;
 }
 
@@ -399,6 +401,8 @@ function withDbErrors(fn) {
  *   · 既有：page / size / q / keyword / minPrice / maxPrice / minSales / sort
  *   · `goodsId` + `goodsIdMode`：ID 与「来源ID」两格**共用**（用户裁定：ID 直接用 goods_id），
  *     mode=both(默认，精确或子串) / exact（走主键索引）/ fuzzy（子串，全表扫）
+ *   · `goodsIds`（逗号分隔，W2 新增）：goods_id 白名单（≤500）——「已发布 / 发布失败」页签
+ *     先由 `GET /api/collect/publish-states` 取 id 集，再用本筛选取这些行的完整数据
  *   · `extcode` + `extcodeMode`：货号（不在任何列里，从 detail_json JSON 提取；代价见 db.mjs）
  *   · `groupId`：本地分组；`infringementStatus`：整数或字符串 `unset`（未检测）
  *   · `firstSeenStart` / `firstSeenEnd`（别名 `start` / `end`）：采集时间范围
@@ -418,6 +422,10 @@ function collectFiltersFromQuery(p) {
     sort: p.get('sort') || 'newest',
     goodsId: str('goodsId'),
     goodsIdMode: str('goodsIdMode') ?? 'both',
+    goodsIds: (() => {
+      const raw = str('goodsIds');
+      return raw == null ? undefined : raw.split(',').map((s) => s.trim()).filter(Boolean);
+    })(),
     extcode: str('extcode'),
     extcodeMode: str('extcodeMode') ?? 'both',
     groupId: groupRaw == null || groupRaw === '' ? undefined : groupRaw,
@@ -431,6 +439,124 @@ function collectFiltersFromQuery(p) {
 function runQueryGoods(opts) {
   return withDbErrors(() => queryGoods(opts));
 }
+
+/* ── 「已发布」人工确认（W2）：状态合并优先级（**本任务的核心语义**）─────────
+ *
+ * 优先级（高 → 低，逐字对应响应里的 `priority` 字段）：
+ *   ① `confirm`    人工确认态（`collect_publish_state` 里 `source='confirm'` 的记录）—— 人会去平台上
+ *                  真发布后回工具确认。**一旦确认，不被 task_log 派生态覆盖**：要回到下层只能由人
+ *                  显式调 `POST …/unconfirm-published` 撤销。
+ *   ② `task_log`   task_log 派生态（`publishStatesFromLog`：dry_run / drafted / skipped / failed）——
+ *                  自动路径的逐条事实（发布任务每次重试都写日志）。
+ *   ③ `imported`   导入种子态（`source='imported'`，W3 从竞品「已发布 / 发布失败」两页签迁移的种子）——
+ *                  **只在 task_log 无该 goodsId 记录时才生效**（历史快照的证据强度弱于新日志）。
+ *   ④ `pending`    三者皆无 ⇒ 待发布。
+ *
+ * 为什么是这个优先级（而不是让日志压过一切）：
+ *   · D3 口径已由用户修订为「自动路径禁写『已发布』」—— 工具只能建草稿，**是否真发布只有人知道**；
+ *     若让 task_log 压过人工确认，一次「重试失败」就会把已真上架的记录打回「发布失败」，人无从表达真相。
+ *   · 反向的静默风险同样要堵：自动路径**永远不会**写 `published`（本文件只有 confirm 路由会写），
+ *     所以「已发布」只可能来自人工确认或 W3 的种子迁移。
+ *
+ * 该优先级只有这一份实现（`collectPublishStatesFor` / `mergePublishStateEntry`）：
+ *   `GET /api/collect` 的逐行 `publishState`、`GET /api/collect/publish-states` 的批量读、
+ *   两条写路由的返回值全部走同一函数，不存在第二份会漂移的合并逻辑。
+ */
+
+/** 合并优先级的字面表达（随响应返回，供前端/文档/测试逐字对齐，避免口径只活在注释里） */
+const PUBLISH_MERGE_PRIORITY = Object.freeze(['confirm', 'task_log', 'imported', 'pending']);
+
+/** 合并后的展示态枚举 = 既有五态 + `published`（`pending` 仍保留：合并出口会显式产出它） */
+const MERGED_PUBLISH_STATES = Object.freeze(['pending', 'published', 'dry_run', 'drafted', 'failed', 'skipped']);
+
+/**
+ * task_log 派生态（只认 `publishFromCollect`；**复用既有纯函数，不改其任何语义**）。
+ * 与既有只读路由 `GET /api/collect/publish-status` 同一取数口径（PERF-001 折叠下推到 SQL）。
+ * @param {number} limit
+ */
+function derivedPublishStates(limit = 2000) {
+  const rows = listTaskLog({ taskType: PUBLISH_TASK_TYPE, limit, latestPerItem: true });
+  return publishStatesFromLog(rows, { taskType: PUBLISH_TASK_TYPE });
+}
+
+/**
+ * 单个 goodsId 的合并（**优先级规则的唯一落点**）。
+ * @param {string} goodsId
+ * @param {object|null} record collect_publish_state 记录（camelCase 形状）
+ * @param {object|null} log publishStatesFromLog 的该 goodsId 条目
+ */
+function mergePublishStateEntry(goodsId, record, log) {
+  const entry = {
+    goodsId,
+    state: 'pending',
+    origin: 'none',
+    at: null,
+    source: record ? record.source : null,
+    confirmed: false,
+    canUnconfirm: false,
+    // task_log 派生态原样带出（即使被人工确认覆盖也保留）：UI 可提示「日志说 X，但人已确认为已发布」
+    logState: log ? log.state : null,
+    logAt: log ? (log.at ?? null) : null,
+    batchId: log ? (log.batchId ?? null) : null,
+    message: log ? (log.message ?? '') : '',
+    dryRun: log ? !!log.dryRun : false,
+    ok: log ? !!log.ok : false,
+    skipped: log ? !!log.skipped : false,
+    // 记录侧附注字段（人工确认时填的 Temu 商品 ID / 店铺 / 备注；无记录即 null）
+    recordAt: record ? record.updatedAt : null,
+    mallId: record ? record.mallId : null,
+    temuProductId: record ? record.temuProductId : null,
+    note: record ? record.note : null,
+  };
+  // ① 人工确认态：最高优先，不被 task_log 覆盖（只能人工显式撤销）
+  if (record && record.source === 'confirm') {
+    return { ...entry, state: record.state, origin: 'confirm', at: record.updatedAt, confirmed: true, canUnconfirm: true };
+  }
+  // ② task_log 派生态：自动路径的事实
+  if (log) return { ...entry, state: log.state, origin: 'task_log', at: log.at ?? null };
+  // ③ 导入种子态（W3 迁移）：只在 task_log 无记录时生效
+  if (record && record.source === 'imported') {
+    return { ...entry, state: record.state, origin: 'imported', at: record.updatedAt };
+  }
+  // ④ 皆无 ⇒ 待发布
+  return entry;
+}
+
+/** 按合并态计数（键集固定为 `counts` 的既有键；只统计出现过的键，缺失即不出现） */
+function countMergedStates(states) {
+  const counts = { published: 0, pending: 0, dry_run: 0, drafted: 0, failed: 0, skipped: 0 };
+  for (const e of Object.values(states)) counts[e.state] = (counts[e.state] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * 为一批 goodsId 组装「合并后的发布状态」（列表路由 / 批量路由 / 写路由返回值共用）。
+ * @param {(string|number)[]|null} goodsIds `null` 或空数组 ⇒ 覆盖「任何有记录或有日志的 goodsId」全集
+ * @param {{limit?:number}} [opts]
+ * @returns {{states:Record<string,object>, counts:Record<string,number>, total:number}}
+ */
+function collectPublishStatesFor(goodsIds, { limit = 2000 } = {}) {
+  const explicit = Array.isArray(goodsIds) && goodsIds.length > 0;
+  const ids = explicit ? [...new Set(goodsIds.map((x) => (x == null ? '' : String(x))).filter(Boolean))] : null;
+  const records = withDbErrors(() => listCollectPublishStates(ids ? { goodsIds: ids } : {}));
+  const log = derivedPublishStates(limit);
+  const keys = ids ?? [...new Set([...records.map((r) => r.goodsId), ...Object.keys(log.states)])];
+  const byId = new Map(records.map((r) => [r.goodsId, r]));
+  const states = {};
+  for (const id of keys) {
+    states[id] = mergePublishStateEntry(id, byId.get(id) ?? null, log.states[id] ?? null);
+  }
+  return { states, counts: countMergedStates(states), total: keys.length };
+}
+
+/** 单行合并状态（写路由回体用；缺失即 null，不抛异常） */
+function mergedPublishStateOf(goodsId) {
+  const id = goodsId == null ? '' : String(goodsId);
+  return id ? (collectPublishStatesFor([id]).states[id] ?? null) : null;
+}
+
+/** 人工确认路由允许的 body 字段（**白名单**：state/source 由服务端固定，不接受外部传入） */
+const CONFIRM_PUBLISHED_FIELDS = Object.freeze(['temuProductId', 'mallId', 'note']);
 
 const routes = {
   /** 登录状态 + 店铺信息 */
@@ -1232,7 +1358,12 @@ const routes = {
    *   groupId / infringementStatus / firstSeenStart|firstSeenEnd；校验失败 → 400 + 具体原因。
    */
   async 'GET /api/collect'(url) {
-    return runQueryGoods(collectFiltersFromQuery(url.searchParams));
+    const page = runQueryGoods(collectFiltersFromQuery(url.searchParams));
+    // W2 加法：每个 item 多带一个**新字段** `publishState`（合并后的发布状态，规则见上方优先级注释）。
+    //   既有字段一个不改、语义一字不动（老调用方不受影响）；`withPublishState=0` 可显式关掉。
+    if (url.searchParams.get('withPublishState') === '0') return page;
+    const { states } = collectPublishStatesFor(page.items.map((it) => it.goodsId));
+    return { ...page, items: page.items.map((it) => ({ ...it, publishState: states[String(it.goodsId)] ?? null })) };
   },
 
   /** 采集库统计 */
@@ -1302,6 +1433,103 @@ const routes = {
     // PERF-001：折叠下推到 SQL（每 item_key 只取最新一行、只选必要列），不再 SELECT * 全量读 2000 行 + JS 折叠。
     const rows = listTaskLog({ taskType, limit, latestPerItem: true });
     return publishStatesFromLog(rows, { taskType });
+  },
+
+  /* ── 「已发布」人工确认（W2）──────────────────────────────────────
+   * 背景：竞品的模型是「工具只建草稿 → 人在平台点发布 → 回工具人工确认（带可选 Temu 商品 ID）」。
+   *   D3 口径修订后：**自动路径禁写「已发布」**（行内成功态仍逐字「已建草稿（draft，待人类授权真发布）」），
+   *   只有本组路由（人工动作）能把一行标成「已发布」。
+   * 共性：① 全部落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内（不新增免鉴权旁路）；
+   *       ② 写只发生在 `collect_publish_state`（**新表**，collected_goods 一个字节都不动）；
+   *       ③ 非法入参显式报错（400/404 + 具体原因），绝不静默；④ 真写前由 db.mjs 打 `[write-manifest]`；
+   *       ⑤ 返回体带**合并后**的 `publishState`，UI 无需二次拉列表。
+   */
+
+  /**
+   * 标记「已发布」（**人工确认**；本工具唯一的「已发布」写入口）。
+   *
+   * body（全部可选，白名单）：`{temuProductId, mallId, note}` —— state 固定 `published`、source 固定 `confirm`，
+   *   不接受外部传入（传了就 400，不静默忽略）；多余字段一律 400 并列出允许的字段名。
+   * 幂等：同一 goodsId 重复确认是**更新同一条**（PRIMARY KEY upsert），不堆行。
+   * 失败路径：goodsId 在采集库不存在 → 404（不写悬空记录）；空 goodsId / 类型或长度非法 → 400 + 具体原因。
+   */
+  async 'POST /api/collect/goods/:goodsId/confirm-published'(_url, params, body) {
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    const extra = Object.keys(payload).filter((k) => !CONFIRM_PUBLISHED_FIELDS.includes(k));
+    if (extra.length) {
+      throw new ApiError(400, '不支持的字段：' + extra.join(',') + '（只接受 ' + CONFIRM_PUBLISHED_FIELDS.join(' / ')
+        + '）；state / source 由服务端固定为 published / confirm，不接受外部传入');
+    }
+    const record = withDbErrors(() => upsertCollectPublishState({
+      goodsId: params.goodsId,
+      state: 'published',
+      source: 'confirm',
+      mallId: payload.mallId ?? null,
+      temuProductId: payload.temuProductId ?? null,
+      note: payload.note ?? null,
+    }));
+    return { ok: true, record, publishState: mergedPublishStateOf(record.goodsId) };
+  },
+
+  /**
+   * 撤销「已发布」（人工确认的反向动作）。
+   *
+   * **只删 `source='confirm'` 的那一条**：W3 从竞品迁移的 `source='imported'` 种子不受影响
+   *   （撤销人工确认后，合并状态自然回落到 task_log 派生态 / 导入种子 / 待发布）。
+   * 无可撤销记录 → 404（不静默返回成功）；空 goodsId → 400。
+   */
+  async 'POST /api/collect/goods/:goodsId/unconfirm-published'(_url, params) {
+    const r = withDbErrors(() => deleteCollectPublishState(params.goodsId, { source: 'confirm' }));
+    if (r.deleted === 0) throw new ApiError(404, '该商品没有人工确认的「已发布」记录（无可撤销）：' + r.goodsId);
+    return { ok: true, ...r, publishState: mergedPublishStateOf(r.goodsId) };
+  },
+
+  /**
+   * 批量读「合并后的发布状态」（W4 前端列 / 「已发布」页签的读出口）。
+   *
+   * query：`goodsIds`（逗号分隔；**省略 ⇒ 任何有记录或有日志的 goodsId 全集**）、
+   *   `taskType`（白名单，仅 `publishFromCollect`）、`state`（按**合并后**的态过滤，非法 → 400）、
+   *   `limit`（≤2000）。
+   * 返回 `{ok, taskType, priority, states:{goodsId:{state,origin,…}}, counts, total}`：
+   *   · `state` ∈ `MERGED_PUBLISH_STATES`（`pending/published/dry_run/drafted/failed/skipped`）
+   *   · `origin` ∈ `priority`（该行状态来自哪一层，便于 UI 解释「为何人工态压住了日志失败态」）
+   * 只读路由：不写库、不碰 Temu，天然落在既有鉴权链内。
+   */
+  async 'GET /api/collect/publish-states'(url) {
+    const p = url.searchParams;
+    const taskType = p.get('taskType') ?? PUBLISH_TASK_TYPE;
+    if (taskType !== PUBLISH_TASK_TYPE) throw new ApiError(400, '未支持的 taskType：' + taskType);
+    const raw = p.get('goodsIds');
+    // 显式给了非空串但解析后为空（如 `goodsIds=,`）⇒ 400：不能静默当成「全集」（那会把一个调用方 bug 变成大响应）
+    let goodsIds = null;
+    if (raw != null && raw.trim() !== '') {
+      goodsIds = raw.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!goodsIds.length) throw new ApiError(400, 'goodsIds 为空（要么不传该参数，要么给至少 1 个 id）：' + JSON.stringify(raw));
+    }
+    const limit = Math.min(2000, Number(p.get('limit') ?? 2000) || 2000);
+    const stateFilter = p.get('state');
+    if (stateFilter != null && stateFilter !== '' && !MERGED_PUBLISH_STATES.includes(stateFilter)) {
+      throw new ApiError(400, '未支持的 state：' + stateFilter + '（需 ' + MERGED_PUBLISH_STATES.join(' / ') + '）');
+    }
+    let merged = collectPublishStatesFor(goodsIds, { limit });
+    // `state` 过滤（W2）：按**合并后**的态筛 id 集 —— 「已发布 / 发布失败」页签就是 `?state=published|failed`。
+    // 过滤后 counts/total 一并重算（不允许出现「states 里没有但 counts 里有」的不一致读数）。
+    if (stateFilter) {
+      const states = {};
+      for (const [id, e] of Object.entries(merged.states)) if (e.state === stateFilter) states[id] = e;
+      merged = { states, counts: countMergedStates(states), total: Object.keys(states).length };
+    }
+    return {
+      ok: true,
+      taskType,
+      priority: PUBLISH_MERGE_PRIORITY,
+      mergedStates: MERGED_PUBLISH_STATES,
+      recordStates: PUBLISH_RECORD_STATES,
+      recordSources: PUBLISH_RECORD_SOURCES,
+      states: merged.states,
+      counts: merged.counts,
+      total: merged.total,
+    };
   },
 
   /** 导入采集结果（从浏览器桥直接推送）

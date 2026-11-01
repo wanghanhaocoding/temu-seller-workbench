@@ -156,6 +156,7 @@
 - 选品分析页：价格/销量分布、关键词统计
 - 详情落地为 `collected_goods.detail_json`（**仅 `fetchStatus==='ok'` 才写入**，`partial`/`parse_error`/`rate_limited` 一律不落库）；列表用 `hasDetail` 零成本标记「详情可用」（不做 JSON 解析）；每次写入前逐条打印 `[write-manifest]`；只读出口与提取脚本下发见第 4 节采集段新增的两条路由。
 - **发布状态列 + 单行/批量发布**（draft-only 口径）：列表新增「发布状态」列，五态 `待发布 / 已演练 / 已建草稿 / 发布失败 / 已跳过`。**「待发布」由前端本地计算** —— 只读路由 `GET /api/collect/publish-status` 只回「有 `publishFromCollect` 任务日志记录的 goodsId」的最新一次结果（由 `server/publish-status.mjs` 的纯函数折叠 `task_log`），缺失即待发布，故无需让 API 去 join `collected_goods` 全表。**「已建草稿」= `product/draft/save` 成功（草稿已建），语义上不等于真发布**；真发布（平台上架端点）仍不实现、需人类单独授权。失败态 hover 展示 `task_log` 里那条 message（含真实原因），不做「失败」空壳。
+- **「已发布」= 人工确认（W2）**：竞品的模型是「工具只建草稿 → 人在平台点发布 → 回工具**人工确认**（带可选 Temu 商品 ID）」—— 本工具此前**没有**能承载「人工确认」的持久记录（发布状态全是从 `task_log` 聚合派生），W2 补上这一层：新表 `collect_publish_state`（`goods_id` 主键 + `state/source/mall_id/temu_product_id/note/updated_at`，`source` 区分 `confirm`（人工确认）/ `imported`（W3 从竞品迁移的种子）），写读函数与迁移都在 `server/db.mjs`（幂等、可回滚、每次真写前打 `[write-manifest]`，非法入参显式报错）。**状态合并优先级（高 → 低）：① 人工确认态（`published`，`source='confirm'`）→ ② `task_log` 派生态 → ③ 导入种子态（`source='imported'`，只在 task_log 无记录时生效）→ ④ 待发布**；即**人工确认过的不被日志覆盖**（要回落到下层只能由人显式「撤销标记」，见 `POST /api/collect/goods/:goodsId/unconfirm-published`）。合并只有**一份实现**（`server/api-server.mjs` 的 `mergePublishStateEntry` / `collectPublishStatesFor`）：列表路由 `GET /api/collect` 的每个 item 多带一个**新字段** `publishState`（既有字段与语义一字未改；`withPublishState=0` 可关掉），批量读出口 `GET /api/collect/publish-states` 与两条写路由的返回值走同一函数，不存在第二份会漂移的合并逻辑。**自动路径禁写「已发布」**：只有人工确认路由写 `published`，行内成功态仍逐字「已建草稿（draft，待人类授权真发布）」；D3 口径的正式修订与全链验收由 W5 收口。
 - 交互：工具栏填**模板商品 SPU**（必填）→ 选「演练 / 真执行」（默认演练）→ 真执行需填确认令牌 `PUBLISH_FROM_COLLECT` 并二次确认；单行「发布」按钮与批量「发布选中」按钮都走既有 `POST /api/tasks/publishFromCollect/start`（`items:[{key:goodsId, payload:{collectGoodsId:goodsId}}]`，`options:{templateProductId}`，`dryRun`）。真执行单次上限 5 项。发起后 5 秒自动刷新一次发布状态。
 
 ### 3.5 核价管理（`/price`）
@@ -273,9 +274,12 @@
 | POST | `/api/sensenova/ref/remove` | 删一张参考图（body `{name}`） |
 | GET | `/api/sensenova/image` | 产物图预览（query `name`；回二进制，不走统一 JSON 分发） |
 | GET | `/api/sensenova/ref` | 参考图预览（query `name`；回二进制）。**同路径的 POST 是上传**：body 就是图片原始二进制、文件名走 query 的 name —— 同样不走统一 JSON 分发，因为全局请求体上限 1MB 装不下实拍图 |
-| GET | `/api/collect` | 采集库列表。筛选（与导出**同一份解析**）：`page/size/q/keyword/minPrice/maxPrice/minSales/sort` + **T2 新增** `goodsId`（ID 与「来源ID」两格共用；`goodsIdMode=both(默认/exact/fuzzy)`）、`extcode`（货号，detail_json 内 JSON 提取、无索引）、`groupId`、`infringementStatus`（整数或 `unset`=未检测）、`firstSeenStart/firstSeenEnd`（别名 `start/end`，采集时间范围，纯日期含当天）；非法筛选值 → 400 + 具体原因（不静默忽略） |
+| GET | `/api/collect` | 采集库列表。筛选（与导出**同一份解析**）：`page/size/q/keyword/minPrice/maxPrice/minSales/sort` + **T2 新增** `goodsId`（ID 与「来源ID」两格共用；`goodsIdMode=both(默认/exact/fuzzy)`）、`extcode`（货号，detail_json 内 JSON 提取、无索引）、`groupId`、`infringementStatus`（整数或 `unset`=未检测）、`firstSeenStart/firstSeenEnd`（别名 `start/end`，采集时间范围，纯日期含当天）；**W2 新增** `goodsIds`（逗号分隔的 goods_id 白名单，≤500，走主键索引 —— 「已发布 / 发布失败」页签先取 id 集再取行）、`withPublishState=0`（不附 `publishState` 字段）；非法筛选值 → 400 + 具体原因（不静默忽略）。**每个 item 多带一个新字段** `publishState`（合并后发布状态，规则同下行；既有字段与语义一字未改） |
 | GET | `/api/collect/stats` | 采集库统计 |
-| GET | `/api/collect/publish-status` | 发布状态（只读聚合 task_log：按 goodsId 回「最新一次发布」的待发布/已演练/已建草稿/发布失败/已跳过；query 支持 taskType 与 limit） |
+| GET | `/api/collect/publish-status` | 发布状态（只读聚合 task_log：按 goodsId 回「最新一次发布」的待发布/已演练/已建草稿/发布失败/已跳过；query 支持 taskType 与 limit）。**只反映自动路径**，「已发布」不在其中（见下行） |
+| GET | `/api/collect/publish-states` | **合并后的**发布状态（批量读出口，W2）。query `goodsIds`（逗号分隔；**省略 ⇒ 任何有记录或有日志的 goodsId 全集**）、`taskType`（白名单，仅 `publishFromCollect`）、`state`（按合并后的态过滤，取值见下，非法 → 400）、`limit`（≤2000）。回 `{ok,taskType,priority,mergedStates,recordStates,recordSources,states,counts,total}`；`states[goodsId].state` ∈ `pending/published/dry_run/drafted/failed/skipped`，`origin` ∈ `confirm/task_log/imported/pending`（状态来自哪一层）。**合并优先级（高→低）：人工确认态 → task_log 派生态 → 导入种子态（`source='imported'`）→ 待发布**；人工确认过的不被日志覆盖（只能人工显式撤销），导入种子只在 task_log 无记录时生效。非法 `taskType` / `state` → 400 |
+| POST | `/api/collect/goods/:goodsId/confirm-published` | **人工确认「已发布」**（本工具唯一的「已发布」写入口，W2）。body（全部可选，白名单）`{temuProductId, mallId, note}`；`state=/source=` 由服务端固定为 `published/confirm`，传了就 400（多余字段一律 400 并列出允许项）。写 `collect_publish_state`（**新表**，`collected_goods` 一个字节不动）、真写前打 `[write-manifest]`、幂等（同一 goodsId 重复确认是**更新同一条**）；goodsId 不在采集库 → 404、默认值/类型/长度非法 → 400（含空白 goodsId、含空格的 Temu 商品 ID、note > 500）；回 `{ok,record,publishState}`（`record` 为库内原始记录，`publishState` 为合并后状态） |
+| POST | `/api/collect/goods/:goodsId/unconfirm-published` | **撤销人工确认**（反向动作，W2）。**只删 `source='confirm'` 那条**：W3 迁移来的 `source='imported'` 种子不受影响；撤销后合并状态自然回落到 task_log 派生态 / 导入种子 / 待发布。无可撤销记录 → 404（不静默报成功）；回 `{ok,deleted,goodsId,remaining,publishState}` |
 | GET | `/api/collect/sources` | 采集源列表 |
 | GET | `/api/collect/sources/:id/extract` | 取采集提取脚本 |
 | GET | `/api/collect/analytics` | 采集库分析 |
@@ -495,17 +499,24 @@ registerTask({
 对应实现：`server/publish-from-collect-task.mjs`（draft-only 执行器，任务 id `publishFromCollect`）
 + `server/publish-template-merge.mjs`（骨架×肉合并）+ `server/temu-material.mjs`（素材化）。
 
-### UI 五态文案（逐字）
+### UI 发布态文案（逐字）
 
-`待发布 / 已演练 / 已建草稿（draft，待人类授权真发布）/ 发布失败 / 已跳过`
+自动路径五态：`待发布 / 已演练 / 已建草稿（draft，待人类授权真发布）/ 发布失败 / 已跳过`；
+**W2 起另有合并态 `已发布`**（来源：人工确认 / 竞品导入种子），列表页签 = `全部 / 待发布 / 已发布 / 已建草稿 / 发布失败`。
 
-（实现：`src/views/collect/index.vue` 的「发布状态」列与 `publishState()`；「待发布」由前端本地计算，
-无任务日志记录即为待发布。失败态 hover 展示 `task_log` 原文。）
+（实现：`src/views/collect/index.vue` 的发布态页签与行内标签 `publishTagText(publishStateKey(record))`；
+「待发布」由前端本地计算，无记录/无日志即为待发布；失败态 hover（`publishStateTip`）展示 `task_log` 原文。）
 
 ### 边界（不静默）
 
-- **不调 `product/add`，不做真发布**：终止于 `draft/add` + `draft/save`；成功态文案是
-  「已建草稿（draft，待人类授权真发布）」，**不写「已发布」**。
+- **自动/草稿路径不调 `product/add`，不做真发布**：自动/草稿路径终止于 `draft/add` + `draft/save`；行内成功态文案逐字是
+  「已建草稿（draft，待人类授权真发布）」，**自动/草稿路径不得写「已发布」**。
+- **「已发布」= 有界白名单（W5 修订口径，取代早先的「UI 绝不出现『已发布』」旧口径）**：**人工确认**
+  （人在平台真发布后回工具标记，`source='confirm'`）与 **竞品导入种子**（W3 迁移，`source='imported'`）
+  **可以**把「已发布」用作**已发布态** —— D3 的本意是「不得**谎报**」，人工确认是**如实**的。
+  判据**不是** `includes` 真值判断，而是 `scripts/autotest/collect-publish/harness.mjs#assessPublishedLiteralD3`
+  的 **7 区白名单 + 逐处枚举**（白名单外 1 处即失败 / 锚点缺失即失败 / 字面 0 次出现也失败）；
+  旧口径「整个 `src/views/collect/index.vue` 不得出现该字面」已**废止**（同一条 `includes` 命令现在返回 `true`）。
 - **一次真实 draft/save 需人类单独授权后手工执行，不属于 `npm test`**（本 Session 明文禁联网调平台接口；
   本次只做行为等价演练，产物 `data/evidence/collect-publish-e2e.json` 中 `productAddCalls=0`）。
 - **工作区既有 `server/publish-clone-task.mjs` 仍含真发布路径**（`client.productAdd(payload)` 调平台 `product/add` 上架端点），

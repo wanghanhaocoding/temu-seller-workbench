@@ -8,6 +8,12 @@
 > **不是** DoD 字面写的「已发布」。真发布（平台 `product/add` 上架端点）属**未授权**、不在本 Session 范围，
 > 详见 §7「口径差登记」与 §8「已知边界」。
 >
+> **W5 修订补充（不改变本 Session 的交付事实）**：「已发布」**不是**被全面禁止的字面 ——
+> **自动/草稿路径**仍禁写（行内草稿成功态必须逐字「已建草稿（draft，待人类授权真发布）」）；
+> **人工确认**（人在平台真发布后回工具标记，`source='confirm'`）与 **竞品导入种子**（W3 迁移，`source='imported'`）
+> **可以**把它用作**已发布态** —— D3 的本意是「不得**谎报**」，人工确认是**如实**的。
+> 判据实现与逐条口径见 §5「UI 三态与文案口径」与 §7「口径差登记」的 D3 行。
+>
 > | 引用编号 | 产物路径 | 产生者 |
 > |---|---|---|
 > | A | `data/evidence/collect-publish-e2e.json` | `scripts/check-collect-publish-e2e.mjs`（TASK-010） |
@@ -116,7 +122,8 @@
 | `verify-all.mjs sha256=48cd8151140f6393bf22589d8a4d91a0434f40c0f9e5af0bf0286457195c7982`（本 Session 未改动） | scripts/verify-all.mjs | `node -e "const c=require('crypto'),f=require('fs');console.log(c.createHash('sha256').update(f.readFileSync('scripts/verify-all.mjs')).digest('hex'))"` |
 | `collect-detail 6/6`（采集轨 6 个断言组） | scripts/check-collect-detail.mjs | `node scripts/check-collect-detail.mjs` → 末行 `OK collect-detail 6/6` |
 | `GET /api/collect/publish-status` 只读路由存在 | server/api-server.mjs | `node -e "console.log(require('fs').readFileSync('server/api-server.mjs','utf8').includes('/api/collect/publish-status'))"` → `true` |
-| `UI 成功态文案「已建草稿（draft，待人类授权真发布）」= 1 处，且无「已发布」` | src/views/collect/index.vue | `node -e "const u=require('fs').readFileSync('src/views/collect/index.vue','utf8');console.log(u.includes('已建草稿（draft，待人类授权真发布）'),u.includes('已发布'))"` → `true false` |
+| `D3 成功态字面「已发布」= **有界**白名单（逐处 26 处全部落进 7 区，白名单外 0 处），且草稿成功态文案逐字 =「已建草稿（draft，待人类授权真发布）」` | src/views/collect/index.vue | `node -e "import('./scripts/autotest/collect-publish/harness.mjs').then(m=>{const fs=require('fs');const a=m.assessPublishedLiteralD3(fs.readFileSync('src/views/collect/index.vue','utf8'));console.log('ok='+a.ok,'逐处='+a.total,'白名单区='+a.whitelist.length,'白名单外='+a.unclassified.length,'草稿态逐字='+(a.tagDraftedText===m.DRAFT_APPROVED_PHRASE))})"` → `ok=true 逐处=26 白名单区=7 白名单外=0 草稿态逐字=true` |
+| （已废止）旧自检 `u.includes('已发布') → false` | src/views/collect/index.vue | **W5 修订后该断言已废止**：同一条命令现在返回 `true`（因为人工确认态 / 竞品导入种子 / `已发布` 页签是**合法**的已发布态）。**新判据不是 `includes` 真值判断**，而是「有界白名单 + 逐处枚举」，见上一行与 §5 |
 
 ---
 
@@ -136,9 +143,28 @@
 | failed | `发布失败` | `fetchStatus!=='ok'` 或执行失败（hover 显示 `task_log` 原文，含 `fetchStatus=`） | `src/views/collect/index.vue` |
 | skipped | `已跳过` | 被显式跳过 | 同上 |
 
-**口径**：「已建草稿」= `product/draft/save` 成功，**不是**平台真发布；UI **绝不出现「已发布」**字样
-（实测 `src/views/collect/index.vue` 的 `已发布` 词频 = 0）。只读路由 `GET /api/collect/publish-status`
-落在既有 `X-API-Token + 127.0.0.1 + CORS 白名单` 链内（A·`stages[status].evidence.routeHasTokenOk=true`），
+**口径（W5 修订，取代本页早先的「UI **绝不出现「已发布」**」旧口径）**：「已建草稿」= `product/draft/save` 成功，
+**不是**平台真发布。**自动/草稿路径仍禁写**「已发布」（行内草稿成功态必须逐字「已建草稿（draft，待人类授权真发布）」）；
+但 **人工确认**（人在平台真发布后回工具标记，`POST /api/collect/goods/:goodsId/confirm-published`，`source='confirm'`）
+与 **竞品导入种子**（W3 迁移，`source='imported'`）**可以**把它用作**已发布态** ——
+理由：D3 的本意是「不得**谎报**」，人工确认是**如实**的。（旧口径的实测依据是「`src/views/collect/index.vue` 的
+`已发布` 词频 = 0」；该项现已**不再**成立，且**不再是**判据。）
+
+**判据实现（唯一）**：`scripts/autotest/collect-publish/harness.mjs` 的 `assessPublishedLiteralD3()` ——
+**7 区白名单 + 逐处枚举**（不是 `includes` 真值判断）：
+
+- **白名单 7 区**（每区由**源码锚点**界定，锚点缺失即失败）：`PUBLISH_TAG.published`（行内已发布标签）、
+  `STATUS_TABS` 的 `published` 页签（label + tip）、行内人工确认入口、人工确认弹窗、人工确认处理函数、
+  合并态来源说明（`PUBLISH_ORIGIN_TEXT`）、行内 tooltip（`publishStateTip`）；另有第 8 类「非渲染注释」。
+- **逐处枚举**：每个出现点都带 `{行, 列, 归类}`；**白名单外出现 1 处即失败**、**字面 0 次出现也失败**
+  （不允许把白名单清空后假装通过）；`PUBLISH_TAG` / `STATUS_TABS` 两区还额外要求「**只有 `published` 条目**可以含该字面」，
+  自动/草稿态条目里出现即判白名单外。
+- 本轮实测：逐处 **26 处**全部落进白名单、白名单外 **0 处**、`PUBLISH_TAG.drafted.text` 逐字相等、
+  `STATUS_TABS.published.label` 逐字 `已发布`。同一实现被 `check-collect-publish-e2e.mjs`（status 段）与
+  `l3-ui-api.mjs`（AT-L3-06）共用，防两处口径漂移。
+
+只读路由 `GET /api/collect/publish-status`（**只反映自动路径**，不含已发布态）落在既有
+`X-API-Token + 127.0.0.1 + CORS 白名单` 链内（A·`stages[status].evidence.routeHasTokenOk=true`），
 无新增免鉴权旁路。
 
 ---
@@ -190,10 +216,13 @@ A·`stages[rollback].evidence.sourceDbUntouched = true`。
 
 | # | DoD / 计划字面 | 本 Session 实际终态 | 处置 |
 |---|---|---|---|
-| D3 | 「已发布」（DoD 字面把采集商品**发布**到平台） | **「已建草稿（draft，待人类授权真发布）」** —— 只调 `product/draft/add`（建草稿壳）+ `product/draft/save`（存草稿），**不调 `product/add`**（平台真上架端点） | 本页与 `docs/FEATURES-OUR-TOOL.md` 均**不写「已发布」作为交付终态**；是否接受「已建草稿」文案由人类确认；若人类坚持 DoD 字面，需先授权真发布（另一个 Session 的事，不在本 Session 范围） |
+| D3 | 「已发布」（DoD 字面把采集商品**发布**到平台） | **自动路径 = 「已建草稿（draft，待人类授权真发布）」** —— 只调 `product/draft/add`（建草稿壳）+ `product/draft/save`（存草稿），**不调 `product/add`**（平台真上架端点） | **W5 修订口径**（取代本行早先的「本页与 `docs/FEATURES-OUR-TOOL.md` 均**不写「已发布」作为交付终态**」）：①「已发布」**仍不得**由**自动/草稿路径**写出（行内草稿成功态逐字「已建草稿（draft，待人类授权真发布）」，且 `PUBLISH_TAG`/`STATUS_TABS` 里只有 `published` 条目可含该字面）；②**人工确认**（人在平台真发布后回工具标记，`source='confirm'`）与 ③ **竞品导入种子**（W3 迁移，`source='imported'`）**可以**把它用作**已发布态** —— D3 的本意是「不得谎报」，人工确认是如实的；④ 判据实现 = `scripts/autotest/collect-publish/harness.mjs#assessPublishedLiteralD3`（7 区白名单 + 逐处枚举，**不是** `includes` 真值）；⑤ 真发布 `product/add` 本身依旧**未授权、未实现**（见 §10 DEF-5，本条不变） |
 
-**结论**：本 Session 的字面目标是「发布」，而**实际交付是 draft-only**。这不是实现未完成，而是**有意收窄**：
-Session 硬约束禁止真发布（`product/add` 未授权），故链路止于草稿。任何把本 Session 读成「已发布完成」的说法都**不成立**。
+**结论**：本 Session 的字面目标是「发布」，而**该 Session 的实际交付是 draft-only**。这不是实现未完成，而是**有意收窄**：
+Session 硬约束禁止真发布（`product/add` 未授权），故**自动链路**止于草稿。
+**W5 修订后的补充**：本工具**另有**一条**如实**的「已发布」承载路径（**人工确认** + **竞品导入种子**，见上行 D3 处置列），
+因此「**自动路径**被读成『已发布完成』」**不成立**，但「人工确认过 / 竞品已发布页签里的商品 = 已发布态」是**如实**的；
+真发布（平台 `product/add`）依旧未授权（见 §10 DEF-5）。
 
 ---
 
@@ -277,4 +306,6 @@ grep -c '^| R-id | severity | 处置 | 证据或复算命令 | 未闭合 |' docs
 for n in 001 002 003 004 005 006 007 008 009 010 011; do grep -q "TASK-$n" docs/contracts/COLLECT-PUBLISH-VERDICT.md || echo MISS TASK-$n; done   # 期望：无输出
 for n in 01 02 03 04 05; do grep -q "OP-$n" docs/contracts/COLLECT-PUBLISH-VERDICT.md || echo MISS OP-$n; done                                    # 期望：无输出
 grep -c '753b125e064c247503631ab9a8c0b6e836f08751c8a53556b42359ba2933ba72' docs/contracts/COLLECT-PUBLISH-VERDICT.md   # 期望 >= 1
+# D3 新口径（有界白名单 + 逐处枚举；不是 includes 真值判断）：期望 ok=true 白名单外=0
+node -e "import('./scripts/autotest/collect-publish/harness.mjs').then(m=>{const fs=require('fs');const a=m.assessPublishedLiteralD3(fs.readFileSync('src/views/collect/index.vue','utf8'));console.log('ok='+a.ok,'逐处='+a.total,'白名单区='+a.whitelist.length,'白名单外='+a.unclassified.length)})"
 ```

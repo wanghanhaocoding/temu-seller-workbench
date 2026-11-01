@@ -141,16 +141,21 @@
         <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
           <a-tab-pane v-for="t in STATUS_TABS" :key="t.key">
             <template #tab>
-              <a-tooltip :title="t.tip">{{ t.label }}</a-tooltip>
+              <a-tooltip :title="t.tip">{{ tabLabel(t) }}</a-tooltip>
             </template>
           </a-tab-pane>
         </a-tabs>
 
+        <!-- 合并态口径（诚实版）：状态**不**在前端重算，只消费后端读出口；页签在本地分类是为了分页 -->
         <div class="hint" v-if="activeTab !== 'all'" style="margin-bottom: 8px">
-          发布状态筛选：后端 <code>/api/collect</code> 无发布状态筛选参数 → 本页拉取当前筛选条件下全部结果、
-          在本地按状态过滤（已拉取 {{ statusLoaded }} 条；服务端匹配 {{ statusServerTotal }} 条）。
-          <span v-if="statusTruncated" class="warn">已超出 {{ STATUS_MAX_PAGES * 100 }} 条上限，仅过滤已拉取部分。</span>
-          <span v-if="statusMissed" class="warn">拉取条数少于服务端匹配数（排序键非唯一），结果可能不完整。</span>
+          发布状态页签取<b>后端合并态</b>（<code>GET /api/collect/publish-states</code>，优先级
+          <code>{{ MERGE_PRIORITY_TEXT }}</code>）：本页先取「当前筛选条件下全部 goodsId」（<code>GET /api/collect/export</code> 首列），
+          再按后端给的合并态分类后分页 —— 前端不自造优先级。
+          <span v-if="statusIndexLoading" class="warn">正在读取合并态…</span>
+          <span v-else-if="statusIndexError" class="warn">合并态读出口失败：{{ statusIndexError }}（本页不展示任何编造数据）</span>
+          <span v-else-if="activeTab === 'pending' && pendingTruncated" class="warn">
+            待发布共 {{ statusIndex?.counts?.pending ?? 0 }} 条，本页只载入前 {{ PENDING_FETCH_MAX }} 条（按采集时间倒序）。
+          </span>
         </div>
 
         <!-- 工具栏：对齐竞品 8 个按钮；安全控制（演练|真执行）与「批量发布」并排 -->
@@ -187,10 +192,14 @@
           :loading="loading"
           :pagination="false"
           :row-selection="rowSelection"
-          :scroll="{ x: 1360 }"
+          :scroll="{ x: 1440 }"
           row-key="goodsId"
           size="middle"
         >
+          <!-- 诚实空态：无数据一律明说（含当前页签的合并态计数），不编造占位数据 -->
+          <template #emptyText>
+            <a-empty :description="emptyText" />
+          </template>
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'goods'">
               <div class="goods-cell">
@@ -208,16 +217,11 @@
                   </div>
                   <div class="goods-extra">
                     价格 {{ fmtPrice(record.price) }} · 关键词 {{ record.keyword || '-' }} · 发布状态
-                    <a-tooltip
-                      v-if="publishState(record).state === 'failed'"
-                      :title="publishState(record).message || '发布失败（无 message）'"
-                      placement="topLeft"
-                    >
-                      <a-tag color="red">发布失败</a-tag>
+                    <a-tooltip :title="publishStateTip(record)" placement="topLeft">
+                      <a-tag :color="publishTagColor(publishStateKey(record))">
+                        {{ publishTagText(publishStateKey(record)) }}
+                      </a-tag>
                     </a-tooltip>
-                    <a-tag v-else :color="publishTagColor(publishState(record).state)">
-                      {{ publishTagText(publishState(record).state) }}
-                    </a-tag>
                   </div>
                 </div>
               </div>
@@ -256,13 +260,29 @@
             </template>
 
             <template v-else-if="column.key === 'action'">
-              <a-space>
-                <a @click="openEditModal(record)">编辑</a>
-                <a-divider type="vertical" />
-                <a class="danger-link" @click="handleDeleteOne(record)">删除</a>
-                <a-divider type="vertical" />
-                <a @click="openPublishModal([record])">发布</a>
-              </a-space>
+              <div class="action-lines">
+                <a-space>
+                  <a @click="openEditModal(record)">编辑</a>
+                  <a-divider type="vertical" />
+                  <a class="danger-link" @click="handleDeleteOne(record)">删除</a>
+                  <a-divider type="vertical" />
+                  <a @click="openPublishModal([record])">发布</a>
+                </a-space>
+                <!-- 人工确认「已发布」（W2 写入口）：未发布的行才给「标记」；已发布的行按 canUnconfirm 决定能否撤销 -->
+                <a-space>
+                  <a v-if="!isPublished(record)" class="ok-link" @click="openMarkPublishedModal(record)">标记已发布</a>
+                  <template v-else>
+                    <a v-if="canUnconfirmRow(record)" @click="openUnconfirmPublished(record)">撤销已发布</a>
+                    <a-tooltip
+                      v-else
+                      placement="topLeft"
+                      title="该行是 W3 从竞品「已发布」页签导入的种子（source=imported），没有人工确认记录可撤销"
+                    >
+                      <span class="muted">撤销已发布（无人工确认记录）</span>
+                    </a-tooltip>
+                  </template>
+                </a-space>
+              </div>
             </template>
           </template>
         </a-table>
@@ -454,6 +474,36 @@
       </div>
     </a-modal>
 
+    <!-- ── 弹窗：人工确认「已发布」（W2 写路由；Temu 商品 ID 与备注均可选）── -->
+    <a-modal
+      v-model:open="markOpen"
+      :title="markTarget ? `标记已发布 ${markTarget.goodsId}` : '标记已发布'"
+      :confirm-loading="saving"
+      ok-text="标记为已发布"
+      cancel-text="取消"
+      @ok="submitMarkPublished"
+    >
+      <a-descriptions v-if="markTarget" size="small" :column="1" bordered style="margin-bottom: 8px">
+        <a-descriptions-item label="商品 goodsId">{{ markTarget.goodsId }}</a-descriptions-item>
+        <a-descriptions-item label="当前合并态">
+          {{ publishTagText(publishStateKey(markTarget)) }}（来源：{{ publishState(markTarget).origin }}）
+        </a-descriptions-item>
+      </a-descriptions>
+      <a-form layout="vertical">
+        <a-form-item label="Temu 商品 ID（可选）">
+          <a-input v-model:value="markForm.temuProductId" placeholder="可留空；若填，不允许含空白与控制字符（≤64 字）" />
+        </a-form-item>
+        <a-form-item label="备注（可选）">
+          <a-textarea v-model:value="markForm.note" :rows="2" placeholder="可留空（≤500 字）；例：实发已上架 / 已核对前台" />
+        </a-form-item>
+      </a-form>
+      <div class="hint">
+        只写本地一条人工确认记录（<code>collect_publish_state</code>：<code>state=published</code>、<code>source=confirm</code>），
+        <b>不会对 Temu 做任何写操作</b>（draft-only 口径：真发布只有人在平台上做）；采集库 <code>collected_goods</code> 一个字节不动。
+        提交前还会再弹一次二次确认。
+      </div>
+    </a-modal>
+
     <!-- ── 弹窗：发布到草稿（保留演练 / 令牌 / 二次确认 / ≤5）── -->
     <a-modal
       v-model:open="publishOpen"
@@ -495,7 +545,6 @@ import {
   fetchCollectedGoods,
   fetchCollectStats,
   deleteCollected,
-  fetchPublishStatus,
   startTask,
   importCollectedRaw,
   fetchSession,
@@ -508,6 +557,10 @@ import {
   bindCollectedRefTemplate,
   setCollectedGroup,
   editCollectedFields,
+  fetchCollectPublishStates,
+  confirmCollectedPublished,
+  unconfirmCollectedPublished,
+  fetchExport,
 } from '@/api/temu';
 
 const loading = ref(false);
@@ -662,38 +715,63 @@ const columns = [
   { title: '预发布店铺', key: 'mall', width: 200 },
   { title: '商品模板', key: 'template', width: 110 },
   { title: '采集时间', dataIndex: 'firstSeen', key: 'firstSeen', width: 150 },
-  { title: '操作', key: 'action', width: 180, fixed: 'right' },
+  { title: '操作', key: 'action', width: 250, fixed: 'right' },
 ];
 
-/* ── 发布状态（draft-only：成功态是「已建草稿」，不是真发布）────────── */
+/* ── 发布状态（**合并态**：唯一优先级实现在后端 W2；本页只消费，绝不重算）──────
+ * 三种取数出口（全部只读、全在既有 X-API-Token + 127.0.0.1 + CORS 白名单 链内）：
+ *   ① `GET /api/collect`             —— 每行多带一个 W2 新增字段 `publishState`（**已合并**的单行态）
+ *   ② `GET /api/collect/publish-states` —— 批量读合并态（states/counts/priority）；页签分类的唯一依据
+ *   ③ `GET /api/collect/export`      —— 只借它拿「当前筛选条件下全部 goodsId」（CSV 首列）
+ * 页签为什么在前端分类：后端 `/api/collect` 无发布状态筛选参数，而页签计数必须是
+ *   精确的；所以本页先取「筛选后的 id 全集」，再用后端给的合并态分类后**本地分页** ——
+ *   分类用的 state 字字来自后端，前端只有一条「id → state」的映射，没有第二套优先级。
+ */
 
 /** 与后端白名单一致：采集商品发布任务 id */
 const PUBLISH_TASK_TYPE = 'publishFromCollect';
 
+/** 合并态映射：goodsId → 后端合并后的条目（state/origin/confirmed/canUnconfirm/…） */
 const publishStates = ref({});
+/** 后端返回的优先级字面量（回显用；证明前端没有自造优先级） */
+const publishPriority = ref([]);
+/** 后端全量合并态计数（**未叠加**当前搜索条件，仅作参照；页签计数用本地索引的精确值） */
+const publishCounts = ref(null);
+
 const publishing = ref(false);
 const publishDryRun = ref(true);
 const publishConfirm = ref('');
 const publishOpen = ref(false);
-/** 待发布目标行（整行：goodsId + 该行 ref_template_id，后者作逐项模板） */
+/** 发布目标行（整行：goodsId + 该行 ref_template_id，后者作逐项模板） */
 const publishTargets = ref([]);
 /** 发布计划：逐项模板取自各行 ref_template_id（不再有全局「模板商品 SPU」输入框） */
 const publishPlan = computed(() => buildPublishPlan(publishTargets.value));
 const publishMissing = computed(() => publishPlan.value.missing);
 const publishSummary = computed(() => publishPlan.value.summary);
 
-/** 五态标签文案（draft-only：drafted＝草稿已建，非真发布；pending 由前端本地补） */
+/** 合并态标签文案（published ＝ 人工确认/导入种子；drafted ＝ 草稿已建，非真发布） */
 const PUBLISH_TAG = {
-  drafted: { color: 'green', text: '已建草稿（draft，待人类授权真发布）' },
+  published: { color: 'green', text: '已发布' },
   failed: { color: 'red', text: '发布失败' },
+  drafted: { color: 'green', text: '已建草稿（draft，待人类授权真发布）' },
   dry_run: { color: 'blue', text: '已演练' },
   skipped: { color: 'orange', text: '已跳过' },
   pending: { color: 'default', text: '待发布' },
 };
 
-/** 取某个 goodsId 的发布状态；无日志记录 → 前端本地判定为「待发布」 */
+/** 合并优先级文案（后端给了就用后端的，没拿到就显示已知顺序，不留空） */
+const MERGE_PRIORITY_TEXT = computed(() =>
+  (publishPriority.value.length ? publishPriority.value : ['confirm', 'task_log', 'imported', 'pending']).join(' → '),
+);
+
+/** 单行合并态：优先后端随 `/api/collect` 返回的 `publishState`（W2），其次批量读出口，最后「待发布」 */
 function publishState(record) {
-  return publishStates.value[String(record.goodsId)] ?? { state: 'pending' };
+  return record?.publishState
+    ?? publishStates.value[String(record?.goodsId)]
+    ?? { state: 'pending', origin: 'none' };
+}
+function publishStateKey(record) {
+  return publishState(record).state ?? 'pending';
 }
 function publishTagColor(state) {
   return (PUBLISH_TAG[state] ?? PUBLISH_TAG.pending).color;
@@ -701,101 +779,240 @@ function publishTagColor(state) {
 function publishTagText(state) {
   return (PUBLISH_TAG[state] ?? PUBLISH_TAG.pending).text;
 }
+function isPublished(record) {
+  return publishStateKey(record) === 'published';
+}
+function canUnconfirmRow(record) {
+  return !!publishState(record).canUnconfirm;
+}
 
-/** 只读拉「最新一次发布」状态（后端只回有日志记录的 goodsId；缺失＝待发布）
- *  · 取代已移除的「刷新发布状态」按钮：页签切换与发布后自动重拉
- *  · 状态变了 ⇒ 「全部结果」缓存的页签归属也变了 → 失效缓存，下次按状态过滤时重拉 */
-async function loadPublishStatus() {
-  try {
-    const r = await fetchPublishStatus({ taskType: PUBLISH_TASK_TYPE, limit: 2000 });
-    const next = r?.states ?? {};
-    if (JSON.stringify(next) !== JSON.stringify(publishStates.value)) allRowsCache.value = null;
-    publishStates.value = next;
-  } catch (e) {
-    message.error('发布状态加载失败: ' + e.message);
+/** 行内状态标签的 tooltip：逐项说明「这个态从哪来」，避免读到合并结果却不知依据 */
+const PUBLISH_ORIGIN_TEXT = {
+  confirm: '人工确认态（source=confirm：人在平台真发布后回工具确认）',
+  task_log: 'task_log 派生态（自动路径的逐条事实）',
+  imported: '导入种子态（W3 从竞品「已发布 / 发布失败」页签迁移，source=imported）',
+  none: '无任何记录 → 待发布',
+};
+function publishStateTip(record) {
+  const e = publishState(record);
+  const lines = [`合并态：${publishTagText(e.state)}（优先级层：${PUBLISH_ORIGIN_TEXT[e.origin] ?? e.origin}）`];
+  if (e.confirmed) lines.push('已人工确认：不会被 task_log 派生态覆盖，只能由人显式「撤销已发布」');
+  if (e.logState && e.origin !== 'task_log') {
+    lines.push(`同 id 的 task_log 派生态：${e.logState}${e.dryRun ? '（演练）' : ''}${e.ok ? '' : '（失败）'}`);
   }
+  if (e.message) lines.push(`日志原文：${e.message}`);
+  if (e.temuProductId) lines.push(`Temu 商品 ID：${e.temuProductId}`);
+  if (e.mallId) lines.push(`店铺：${e.mallId}`);
+  if (e.note) lines.push(`备注：${e.note}`);
+  if (e.at) lines.push(`时间：${fmtTime(e.at)}`);
+  return lines.join('\n');
+}
+
+/** 批量读合并态（写操作后 / 页签切换 / 任务启动后重拉）。
+ *  · 变了 ⇒ 「筛选条件下的 id → 合并态」索引失效，需要重新分类（否则页签归属会漂） */
+async function loadPublishStates() {
+  try {
+    const r = await fetchCollectPublishStates({});
+    const next = r?.states ?? {};
+    const sig = statesSignature(next);
+    if (publishStatesSig && sig !== publishStatesSig) invalidateStatusIndex();
+    publishStates.value = next;
+    publishStatesSig = sig;
+    publishPriority.value = r?.priority ?? [];
+    publishCounts.value = r?.counts ?? null;
+    return r;
+  } catch (e) {
+    message.error('合并态加载失败：' + e.message, 8);
+    return null;
+  }
+}
+/** 状态集签名（只比态字符串与条数，用于「是否需重建索引」；不用于展示） */
+let publishStatesSig = '';
+function statesSignature(map) {
+  const ids = Object.keys(map).sort();
+  return ids.length + '|' + ids.map((id) => map[id]?.state ?? '').join('').length + '|'
+    + ids.filter((id) => map[id]?.state !== 'published').length;
+}
+
+/** 发布任务落地后刷新：合并态变了就重建索引（否则页签归属/计数会停在旧值） */
+async function refreshStatusAfterTask() {
+  await loadPublishStates();
+  invalidateStatusIndex();
+  await loadData();
 }
 
 /* ── 状态页签（竞品形态：全部 / 待发布 / <成功态> / 发布失败）────────────────
- * 口径（诚实版 + D3）：drafted → 页签 label 用「已建草稿」，而**不写**竞品那个成功态字面 ——
- *   本工具硬约束是只到 draft（不得真发布）：写它既与事实不符（该页签永远为空），也违反 D3 的
- *   禁用词，并会让自带验收的 status 段转红（check-collect-publish-e2e 对全文件做子串检查）。
- *   failed → 「发布失败」；pending / dry_run / skipped → 「待发布」（都还没写平台）。
- * 后端 GET /api/collect 无发布状态筛选参数 ⇒ 状态页签在本地过滤，
- *   为保证正确性，先把「当前筛选条件下的全部结果」拉齐（见 loadAllRows），而不是只过滤当前页。
+ * 口径（诚实版 + 修订后的 D3）：
+ *   · 「已发布」＝合并态 `published`：**人工确认**（source=confirm）或 W3 从竞品「已发布」页签迁移的
+ *     导入种子（source=imported）。自动路径（任务引擎 / 采集 / 发布任务）写不出这个态。
+ *   · 「已建草稿」保持 draft-only 原义（draft 已建 ≠ 平台真发布），文案一字不改。
+ *   · 「待发布」＝合并态 pending（三者皆无）。「已演练 / 已跳过」仍归入待发布（都没写平台）。
+ * 页签顺序：全部 / 待发布 / 已发布 / 已建草稿 / 发布失败
+ *   —— 竞品把「待发布 / 已发布 / 发布失败」三态并列，本工具保留既有的「已建草稿」，
+ *   把「已发布」插在「待发布」之后（真发布态与待发布态相邻，便于对比「草稿 ≠ 已发布」）。
  */
 const STATUS_TABS = [
-  { key: 'all', label: '全部', tip: '全部采集商品' },
+  { key: 'all', label: '全部', tip: '全部采集商品（服务端分页，走「排序」项）' },
   {
     key: 'pending',
     label: '待发布',
-    tip: '还没有成功建草稿的采集商品（含「已演练」「已跳过」——它们都没写平台）',
+    tip: '合并态 = pending：无人工确认、无 task_log 记录、无导入种子（含「已演练」「已跳过」——它们都没写平台）',
+  },
+  {
+    key: 'published',
+    label: '已发布',
+    tip: '合并态 = published：人工确认（source=confirm，人在平台真发布后回工具标记）或 W3 从竞品「已发布」页签迁移的导入种子（source=imported）',
   },
   {
     key: 'drafted',
     label: '已建草稿',
     tip: '本工具只到草稿（draft-only）：此页签 = 已建草稿，不等于平台真发布（真发布需人类授权）',
   },
-  { key: 'failed', label: '发布失败', tip: '最近一次发布任务显式失败（含 fetchStatus 等真实原因）' },
+  { key: 'failed', label: '发布失败', tip: '合并态 = failed（task_log 显式失败，或 W3 迁移的失败种子）' },
 ];
-/* 默认页签：用户裁定 = 「待发布」——进页面/刷新直接看待处理的那一批。
- * 首屏仍会正确过滤：onMounted → loadData() 在 activeTab !== 'all' 时走 loadAllRows() + 本地过滤。 */
+/* 默认页签：用户裁定 = 「待发布」——进页面/刷新直接看待处理的那一批。 */
 const activeTab = ref('pending');
 
-function tabState(record) {
-  const s = publishStates.value[String(record.goodsId)]?.state ?? 'pending';
-  if (s === 'drafted') return 'drafted';
-  if (s === 'failed') return 'failed';
-  return 'pending';
+/** 页签标签（带当前筛选条件下的精确合并态计数；未取到时只显示名字，不编数字） */
+function tabLabel(t) {
+  const n = statusIndex.value?.counts?.[t.key];
+  return n == null ? t.label : `${t.label}（${n}）`;
 }
+
+/** 表格空态文案（诚实：区分「全部」与状态页签，带当前页签的合并态计数） */
+const emptyText = computed(() => {
+  if (activeTab.value === 'all') return '没有匹配的采集商品（当前筛选条件下 0 条）';
+  const t = STATUS_TABS.find((x) => x.key === activeTab.value);
+  const n = statusIndex.value?.counts?.[activeTab.value];
+  return `「${t?.label ?? activeTab.value}」当前无数据（合并态计数 ${n == null ? '未取到' : n}）`;
+});
 
 function onTabChange(key) {
   activeTab.value = key;
   pagination.page = 1;
-  // 发布状态来源 = task_log 只读聚合；页签切换时重拉（取代已移除的「刷新发布状态」按钮）
-  loadPublishStatus().finally(loadData);
+  // 合并态先刷新（写操作 / 任务可能已改），再按合并态取数
+  loadPublishStates().finally(loadData);
 }
 
-/* 状态页签的「拉齐全部结果」缓存（按当前筛选条件做键） */
-const STATUS_MAX_PAGES = 20; // × size(100) = 最多 2000 条
-const allRowsCache = ref(null);
-const statusLoaded = ref(0);
-const statusServerTotal = ref(0);
-const statusTruncated = ref(false);
-const statusMissed = ref(false);
+/* ── 发布状态索引（筛选后的 id 全集 × 后端合并态 → 每个页签的 id 列表与精确计数）──
+ * 为什么需要它：后端列表路由没有发布状态筛选参数，而「已发布」页签一上线就有 24131 条
+ *   （W3 导入种子）—— 原来那套「先拉齐当前筛选条件全部结果再本地过滤」的做法有 2000 条上限，
+ *   会把页签显示成近乎空（且计数错误）。这里改为：只取 id 全集（导出首列）+ 后端合并态，
+ *   分类后的 id 列表本地分页、按 id 取行（`goodsIds` 白名单单次 ≤100 行，实测毫秒级）。
+ */
+const statusIndex = ref(null);      // {key, idsByTab, counts, filteredTotal}
+const statusIndexLoading = ref(false);
+const statusIndexError = ref('');
+/** 待发布行的载入上限（待发布是「补集」，必须取行才能按采集时间排序；真实库 312 条） */
+const PENDING_FETCH_MAX = 1000;
+const pendingRows = ref(null);
+const pendingTruncated = computed(() =>
+  (statusIndex.value?.counts?.pending ?? 0) > (pendingRows.value?.length ?? 0) && pendingRows.value != null,
+);
 
-async function loadAllRows() {
+function invalidateStatusIndex() {
+  statusIndex.value = null;
+  pendingRows.value = null;
+  statusIndexError.value = '';
+}
+
+/** 只取导出 CSV 的第 1 列（goodsId）：列序固定且首列为纯数字（公式注入前缀不会命中它） */
+function parseExportIds(csv) {
+  const out = [];
+  const lines = String(csv ?? '').split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const comma = line.indexOf(',');
+    const id = (comma < 0 ? line : line.slice(0, comma)).trim();
+    if (id) out.push(id);
+  }
+  return out;
+}
+
+/** 建索引：① 取筛选后的 id 全集 → ② 按**后端**合并态分类 → ③ 算每个页签的精确计数 */
+async function buildStatusIndex() {
   const key = JSON.stringify(buildParams());
-  if (allRowsCache.value?.key === key) return allRowsCache.value;
-  const size = 100;
+  if (statusIndex.value?.key === key) return statusIndex.value;
+  statusIndexLoading.value = true;
+  statusIndexError.value = '';
+  try {
+    // 导出走的是服务端同一份筛选解析（collectFiltersFromQuery）；sort 固定 sales_desc
+    //   —— 这里只需要 id 集合，排序无关；sales_desc 有 idx_sales 撑，实测 1.4s（newest 要 84s）。
+    const exp = await fetchExport({ ...buildParams(), sort: 'sales_desc' });
+    const filteredIds = parseExportIds(exp?.csv ?? '');
+    const allowed = new Set(filteredIds);
+    const idsByTab = { pending: [], published: [], failed: [], drafted: [], dry_run: [], skipped: [] };
+    // 分类顺序：按合并态时间倒序（新确认的排最前），与后端记录序一致；`??=` 只兜底未知态
+    const ordered = Object.entries(publishStates.value)
+      .filter(([id]) => allowed.has(id))
+      .sort((a, b) => String(b[1]?.at ?? '').localeCompare(String(a[1]?.at ?? ''))
+        || String(b[0]).localeCompare(String(a[0])));
+    const covered = new Set();
+    for (const [id, e] of ordered) {
+      const s = e?.state ?? 'pending';
+      (idsByTab[s] ??= []).push(id);
+      covered.add(id);
+    }
+    // 待发布 = 筛选后 id 全集 ∖ 有任何合并态记录的 id（与后端优先级第 4 层同义）
+    idsByTab.pending = filteredIds.filter((id) => !covered.has(id));
+    const counts = {};
+    for (const k of Object.keys(idsByTab)) counts[k] = idsByTab[k].length;
+    counts.all = filteredIds.length;
+    const idx = { key, idsByTab, counts, filteredTotal: filteredIds.length };
+    statusIndex.value = idx;
+    return idx;
+  } catch (e) {
+    statusIndexError.value = e.message;
+    throw e;
+  } finally {
+    statusIndexLoading.value = false;
+  }
+}
+
+/** 单行合并态变化后就地改索引（免一次全量导出）；分成两半：移除 + 插入 */
+function reindexGoodsId(goodsId) {
+  const idx = statusIndex.value;
+  if (!idx) return;
+  const id = String(goodsId);
+  const next = publishStates.value[id]?.state ?? 'pending';
+  let removed = false;
+  for (const k of Object.keys(idx.idsByTab)) {
+    const i = idx.idsByTab[k].indexOf(id);
+    if (i >= 0) { idx.idsByTab[k].splice(i, 1); removed = true; }
+  }
+  if (!removed) return; // 该行不在当前筛选结果里（不该发生；宁可不改也不编）
+  (idx.idsByTab[next] ??= []).unshift(id);
+  for (const k of Object.keys(idx.idsByTab)) idx.counts[k] = idx.idsByTab[k].length;
+  pendingRows.value = null; // 待发布行集变了，下次按新 id 列表重取
+}
+
+/** 按 id 列表取整行（`goodsIds` 白名单）；行序按传入 id 序对齐（服务端序可能不同） */
+async function fetchRowsByIds(ids) {
+  if (!ids.length) return [];
+  const r = await fetchCollectedGoods({ ...buildParams(), goodsIds: ids.join(','), page: 1, size: 100 });
+  const byId = new Map((r.items ?? []).map((it) => [String(it.goodsId), it]));
+  return ids.map((id) => byId.get(id)).filter(Boolean);
+}
+
+/** 待发布行（补集：无合并态记录 → 拿不到「记录时间」排序键，改按采集时间倒序）；带上限，不静默截断 */
+async function loadPendingRows(idx) {
+  if (pendingRows.value) return pendingRows.value;
+  const ids = (idx.idsByTab.pending ?? []).slice(0, PENDING_FETCH_MAX);
   const rows = [];
-  let serverTotal = 0;
-  let truncated = false;
-  for (let page = 1; page <= STATUS_MAX_PAGES; page++) {
-    const r = await fetchCollectedGoods(buildParams({ page, size }));
-    serverTotal = r.total ?? 0;
-    const batch = r.items ?? [];
-    rows.push(...batch);
-    if (!batch.length || rows.length >= serverTotal) break;
-    if (page === STATUS_MAX_PAGES && rows.length < serverTotal) truncated = true;
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    for (let page = 1; page <= 20; page++) {
+      const r = await fetchCollectedGoods({ ...buildParams(), goodsIds: chunk.join(','), page, size: 100 });
+      const batch = r.items ?? [];
+      rows.push(...batch);
+      if (batch.length < 100) break;
+    }
   }
-  const seen = new Set();
-  const uniq = [];
-  for (const r of rows) {
-    if (seen.has(r.goodsId)) continue;
-    seen.add(r.goodsId);
-    uniq.push(r);
-  }
-  const cache = {
-    key,
-    rows: uniq,
-    serverTotal,
-    truncated,
-    // 排序键（first_seen）非唯一，LIMIT/OFFSET 翻页理论上可能漏行 → 如实检测并提示
-    missed: !truncated && uniq.length < serverTotal,
-  };
-  allRowsCache.value = cache;
-  return cache;
+  rows.sort((a, b) => String(b.firstSeen ?? '').localeCompare(String(a.firstSeen ?? ''))
+    || String(b.goodsId).localeCompare(String(a.goodsId)));
+  pendingRows.value = rows;
+  return rows;
 }
 
 async function loadData() {
@@ -805,24 +1022,23 @@ async function loadData() {
       const r = await fetchCollectedGoods(buildParams({ page: pagination.page, size: pagination.size }));
       items.value = r.items ?? [];
       total.value = r.total ?? 0;
-      statusLoaded.value = 0;
-      statusServerTotal.value = 0;
-      statusTruncated.value = false;
-      statusMissed.value = false;
     } else {
-      const all = await loadAllRows();
-      const filtered = all.rows.filter((r) => tabState(r) === activeTab.value);
+      const idx = await buildStatusIndex();
       const start = (pagination.page - 1) * pagination.size;
-      items.value = filtered.slice(start, start + pagination.size);
-      total.value = filtered.length;
-      statusLoaded.value = all.rows.length;
-      statusServerTotal.value = all.serverTotal;
-      statusTruncated.value = all.truncated;
-      statusMissed.value = all.missed;
+      if (activeTab.value === 'pending') {
+        const rows = await loadPendingRows(idx);
+        items.value = rows.slice(start, start + pagination.size);
+        // 行数 = 实际载入数（上限截断时页签计数仍是合并态真值，见页头上限提示），分页与行集一致
+        total.value = rows.length;
+      } else {
+        const ids = idx.idsByTab[activeTab.value] ?? [];
+        total.value = ids.length;
+        items.value = await fetchRowsByIds(ids.slice(start, start + pagination.size));
+      }
     }
     selectedIds.value = [];
   } catch (e) {
-    message.error('加载失败: ' + e.message);
+    message.error('加载失败: ' + e.message, 8);
     items.value = [];
     total.value = 0;
   } finally {
@@ -835,7 +1051,7 @@ function handleSearch() {
     message.warning('ID 与来源ID 在本库同源（都是 goods_id），两格同时填写时以「ID」为准');
   }
   pagination.page = 1;
-  allRowsCache.value = null;
+  invalidateAllRows();
   loadData();
 }
 
@@ -853,7 +1069,7 @@ function handleReset() {
   filters.minSales = null;
   filters.sort = 'newest';
   pagination.page = 1;
-  allRowsCache.value = null;
+  invalidateAllRows();
   loadData();
 }
 
@@ -878,16 +1094,16 @@ function patchRow(row) {
   if (!row) return;
   const i = items.value.findIndex((x) => x.goodsId === row.goodsId);
   if (i >= 0) items.value[i] = { ...items.value[i], ...row };
-  // 状态页签用的「全部结果」缓存里也同步替换，避免翻页/切页签后看到旧值
-  const c = allRowsCache.value;
-  if (c && Array.isArray(c.rows)) {
-    const j = c.rows.findIndex((x) => x.goodsId === row.goodsId);
-    if (j >= 0) c.rows[j] = { ...c.rows[j], ...row };
+  // 待发布页签的行集是预先取回的，同步替换，避免翻页后看到旧值（它不参与页签分类，故不必重分类）
+  const pr = pendingRows.value;
+  if (Array.isArray(pr)) {
+    const j = pr.findIndex((x) => x.goodsId === row.goodsId);
+    if (j >= 0) pr[j] = { ...pr[j], ...row };
   }
 }
-/** 行集合变了（删除 / 批量改分组）→ 丢掉「全部结果」缓存，下次重拉 */
+/** 行集合变了（删除 / 导入 / 批量改分组）→ 丢掉状态索引与待发布行集，下次重拉 */
 function invalidateAllRows() {
-  allRowsCache.value = null;
+  invalidateStatusIndex();
 }
 /** 逐行调用同一个行级接口，按「成功 n / 失败 m」如实回报（失败附首条原因） */
 async function runPerRow(ids, fn) {
@@ -1214,6 +1430,92 @@ function openTemplateManage() {
   });
 }
 
+/* ── 行内：人工确认「已发布」/ 撤销（W2 写路由；两次确认 + 只写本地记录）──────
+ * 语义（严格对齐 W2）：
+ *   · `POST /api/collect/goods/:goodsId/confirm-published`，body 白名单 `{temuProductId, mallId, note}`（全可选）；
+ *     state/source 由服务端固定为 published/confirm，本页绝不传 —— 传了会被 400 拒绝。
+ *   · `POST /api/collect/goods/:goodsId/unconfirm-published` 只删 source='confirm' 一条，
+ *     W3 导入的种子（source=imported）不受影响；无可撤销记录时后端 404，本页原样透出。
+ *   · 两条路由都不碰 Temu、不碰 collected_goods；返回体带合并后的 publishState，本页直接采用。
+ */
+const markOpen = ref(false);
+const markTarget = ref(null);
+const markForm = reactive({ temuProductId: '', note: '' });
+
+function openMarkPublishedModal(record) {
+  markTarget.value = record;
+  markForm.temuProductId = '';
+  markForm.note = '';
+  markOpen.value = true;
+}
+
+/** 合并态写回：更新批量读出口的映射 + 当前行 + 索引里的页签归属（免一次全量导出） */
+function applyPublishState(goodsId, entry) {
+  const id = String(goodsId);
+  if (!entry) return;
+  publishStates.value = { ...publishStates.value, [id]: entry };
+  patchRow({ goodsId: id, publishState: entry });
+  reindexGoodsId(id);
+}
+
+async function submitMarkPublished() {
+  const rec = markTarget.value;
+  if (!rec) return;
+  const goodsId = String(rec.goodsId);
+  const body = {};
+  const tid = String(markForm.temuProductId ?? '').trim();
+  const note = String(markForm.note ?? '').trim();
+  if (tid) body.temuProductId = tid;
+  if (note) body.note = note;
+  // 二次确认（防误点）：弹窗只是录入，真正提交前再过一道
+  const ok = await new Promise((resolve) => {
+    Modal.confirm({
+      title: `确认把 ${goodsId} 标记为「已发布」？`,
+      content: '只写本地一条人工确认记录（collect_publish_state：state=published / source=confirm）；'
+        + '不会对 Temu 做任何写操作，也不改 collected_goods。',
+      okText: '确认标记',
+      cancelText: '取消',
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+  if (!ok) return;
+  saving.value = true;
+  try {
+    const r = await confirmCollectedPublished(goodsId, body);
+    applyPublishState(goodsId, r?.publishState);
+    message.success(`已标记「已发布」：${goodsId}`);
+    markOpen.value = false;
+    await loadData();
+  } catch (e) {
+    message.error('标记失败：' + e.message, 8);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function openUnconfirmPublished(record) {
+  const goodsId = String(record.goodsId);
+  Modal.confirm({
+    title: `撤销「已发布」：${goodsId}？`,
+    content: '只删除人工确认记录（source=confirm）；W3 从竞品迁移的导入种子（source=imported）不受影响。'
+      + '撤销后该行回落到 task_log 派生态 / 导入种子 / 待发布。',
+    okText: '撤销',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      try {
+        const r = await unconfirmCollectedPublished(goodsId);
+        applyPublishState(goodsId, r?.publishState);
+        message.success(`已撤销人工确认：${goodsId}`);
+        await loadData();
+      } catch (e) {
+        message.error('撤销失败：' + e.message, 8);
+      }
+    },
+  });
+}
+
 /* ── 删除（单行 / 批量；只删本地采集库，不动 Temu）────────────────── */
 function handleDeleteOne(record) {
   Modal.confirm({
@@ -1334,8 +1636,8 @@ async function startPublish(rows) {
         confirm: dryRun ? undefined : publishConfirm.value.trim(),
       });
       message.success(`发布任务已启动（${dryRun ? '演练' : '真执行'}，${res?.total ?? items.length} 项）`);
-      // 任务异步跑；5 秒后刷新一次发布状态
-      setTimeout(loadPublishStatus, 5000);
+      // 任务异步跑；5 秒后刷新一次合并态并重建索引（合并态变了 → 页签归属/计数会变）
+      setTimeout(refreshStatusAfterTask, 5000);
       return true;
     } catch (e) {
       message.error('发布启动失败: ' + e.message);
@@ -1455,8 +1757,9 @@ onMounted(async () => {
   window.addEventListener('message', onCollectMessage);
   await loadKeywords();
   await loadGroups();
+  // 合并态必须先就绪：默认页签是「待发布」，而页签分类靠的就是后端合并态
+  await loadPublishStates();
   await loadData();
-  await loadPublishStatus();
 });
 
 onUnmounted(() => {
@@ -1545,6 +1848,17 @@ onUnmounted(() => {
 
 .danger-link {
   color: #ff4d4f;
+}
+
+.ok-link {
+  color: #389e0d;
+}
+
+.action-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
 }
 
 .muted {
