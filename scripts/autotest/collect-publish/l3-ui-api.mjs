@@ -96,7 +96,7 @@ const api = readText('src/api/temu.js');
     && tabLabels.join(',') === '全部,待发布,已建草稿,发布失败';
   const switchable = /<a-tabs v-model:activeKey="activeTab" @change="onTabChange">/.test(vue)
     && /<a-tab-pane v-for="t in STATUS_TABS" :key="t\.key">/.test(vue)
-    && /const activeTab = ref\('all'\)/.test(vue)
+    && /const activeTab = ref\('pending'\)/.test(vue)   // 用户裁定：默认页签 = 待发布（不是竞品那个默认「全部」）
     && /function onTabChange\(key\) \{[\s\S]{0,240}activeTab\.value = key;[\s\S]{0,240}loadPublishStatus\(\)\.finally\(loadData\)/.test(vue);
 
   // ② 「发布状态」列已随重做取消 —— 显式断言其**不存在**（不再是要求项）

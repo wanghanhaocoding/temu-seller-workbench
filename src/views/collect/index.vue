@@ -738,7 +738,9 @@ const STATUS_TABS = [
   },
   { key: 'failed', label: '发布失败', tip: '最近一次发布任务显式失败（含 fetchStatus 等真实原因）' },
 ];
-const activeTab = ref('all');
+/* 默认页签：用户裁定 = 「待发布」——进页面/刷新直接看待处理的那一批。
+ * 首屏仍会正确过滤：onMounted → loadData() 在 activeTab !== 'all' 时走 loadAllRows() + 本地过滤。 */
+const activeTab = ref('pending');
 
 function tabState(record) {
   const s = publishStates.value[String(record.goodsId)]?.state ?? 'pending';
