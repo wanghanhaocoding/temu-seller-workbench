@@ -341,39 +341,305 @@
       </a-form>
     </a-modal>
 
-    <!-- ── 弹窗：批量编辑（同一套白名单，只提交勾选的字段）──── -->
+    <!-- ── 弹窗：批量编辑（W7 重做）──────────────────────────────
+         结构对齐竞品：① 左侧类目导航 ②「商品标题」= 参数设置 + 逐行 before/after 预览表
+         ③「价格・销量・标签・关键词」= 旧的扁平批量写（降级保留，不丢能力）。
+         未接入项（主货号 / SKU货号 / 轮播图 / 预览图 / 标题英译 / AI生成标题）只给提示、
+         不切换页签、不产生任何数据；预览表无数据时留空态，不用假数据填充。 -->
     <a-modal
       v-model:open="batchEditOpen"
-      title="批量编辑（仅白名单字段）"
+      title="批量编辑"
       :confirm-loading="saving"
-      ok-text="应用到选中行"
-      cancel-text="取消"
-      @ok="submitBatchEdit"
+      width="1100px"
+      @cancel="closeBatchEditModal"
     >
-      <div class="hint" style="margin-bottom: 8px">
-        已选 {{ selectedIds.length }} 行。只提交勾选的字段（逐行调用行级编辑接口，失败会按行列出）。
+      <div class="hint be-selected">
+        已选 <b>{{ selectedIds.length }}</b> 行；底部「确定」= 逐行调用
+        <code>POST /api/collect/goods/:goodsId/edit</code>（行级白名单），失败按行列出、不打断其它行。
       </div>
-      <a-checkbox-group v-model:value="batchEditKeys" :options="batchEditOptions" />
-      <a-form layout="vertical" style="margin-top: 12px">
-        <a-form-item v-if="batchEditKeys.includes('title')" label="标题">
-          <a-input v-model:value="editForm.title" />
-        </a-form-item>
-        <a-form-item v-if="batchEditKeys.includes('en_title')" label="英文标题">
-          <a-input v-model:value="editForm.enTitle" />
-        </a-form-item>
-        <a-form-item v-if="batchEditKeys.includes('price')" label="价格（元）">
-          <a-input-number v-model:value="editForm.priceYuan" :min="0" :step="0.01" style="width: 100%" />
-        </a-form-item>
-        <a-form-item v-if="batchEditKeys.includes('sales')" label="销量">
-          <a-input-number v-model:value="editForm.sales" :min="0" style="width: 100%" />
-        </a-form-item>
-        <a-form-item v-if="batchEditKeys.includes('tags')" label="标签（逗号分隔）">
-          <a-input v-model:value="editForm.tags" />
-        </a-form-item>
-        <a-form-item v-if="batchEditKeys.includes('keyword')" label="关键词">
-          <a-input v-model:value="editForm.keyword" />
-        </a-form-item>
-      </a-form>
+
+      <a-alert
+        v-if="overPreviewLimit"
+        type="error"
+        show-icon
+        style="margin: 8px 0"
+        :message="`已选 ${selectedIds.length} 行，超过预览表上限 ${BATCH_EDIT_PREVIEW_MAX_ROWS} 行`"
+        description="为避免浏览器被大表拖死：本轮单次最多处理 50 行，超限时「预览」「确定」均不可用（绝不静默丢弃某几行）。请关闭弹窗后分批勾选。"
+      />
+
+      <div class="be-body">
+        <!-- ① 左侧类目导航 -->
+        <div class="be-nav">
+          <template v-for="(c, i) in BATCH_EDIT_CATEGORIES" :key="c.key || 'g' + i">
+            <div v-if="c.group" class="be-nav-group">{{ c.group }}</div>
+            <!-- 待接入：可点，但点后只出提示（不切页签、不写任何数据）——不装成可用 -->
+            <div
+              v-else-if="!c.enabled"
+              class="be-nav-item be-nav-pending"
+              :title="c.reason"
+              @click="notifyPending(c)"
+            >
+              <span>{{ c.label }}</span>
+              <a-tag class="be-tag">待接入</a-tag>
+            </div>
+            <div
+              v-else
+              class="be-nav-item"
+              :class="{ 'be-nav-active': batchEditCategory === c.key }"
+              @click="batchEditCategory = c.key"
+            >
+              {{ c.label }}
+            </div>
+          </template>
+        </div>
+
+        <div class="be-main">
+          <!-- ②「商品标题」页签：中文参数 → title；英文参数 → en_title（都是本地文本运算） -->
+          <template v-if="batchEditCategory === 'title'">
+            <div class="be-section-title">
+              参数设置
+              <span class="hint">运算顺序固定：① 删除屏蔽词 → ② 替换 → ③ 加前缀 → ④ 加后缀 → ⑤ 超长截断</span>
+            </div>
+            <a-tabs v-model:activeKey="titleParamTab" size="small">
+              <a-tab-pane key="zh" tab="中文参数（作用 title）" />
+              <a-tab-pane key="en" tab="英文参数（作用 en_title）" />
+            </a-tabs>
+            <a-form layout="vertical" class="be-params">
+              <a-row :gutter="12">
+                <a-col :span="12">
+                  <a-form-item label="① 删除标题中（多个屏蔽词用英文逗号分隔）">
+                    <a-input v-model:value="activeTitleParams.blockedWords" placeholder="例：包邮,现货,一件代发" />
+                  </a-form-item>
+                </a-col>
+                <a-col :span="12">
+                  <a-form-item label="② 将标题中的 X 替换为 Y（全部出现，按字面不做正则）">
+                    <a-space>
+                      <a-input v-model:value="activeTitleParams.findText" placeholder="X" style="width: 140px" />
+                      <span>→</span>
+                      <a-input v-model:value="activeTitleParams.replaceText" placeholder="Y" style="width: 140px" />
+                    </a-space>
+                  </a-form-item>
+                </a-col>
+                <a-col :span="12">
+                  <a-form-item label="③ 增加前缀">
+                    <a-input v-model:value="activeTitleParams.prefix" />
+                  </a-form-item>
+                </a-col>
+                <a-col :span="12">
+                  <a-form-item label="④ 增加后缀">
+                    <a-input v-model:value="activeTitleParams.suffix" />
+                  </a-form-item>
+                </a-col>
+                <a-col :span="24">
+                  <a-form-item label="⑤ 超长截断">
+                    <a-space wrap>
+                      <a-checkbox v-model:checked="activeTitleParams.truncate">
+                        超过最大字符
+                      </a-checkbox>
+                      <a-input-number
+                        v-model:value="activeTitleParams.maxLen"
+                        :min="1"
+                        :max="BATCH_EDIT_MAX_LENGTH"
+                        :step="10"
+                        size="small"
+                        style="width: 100px"
+                        :disabled="!activeTitleParams.truncate"
+                      />
+                      <span class="hint">字限制，自动截断（硬上限 {{ BATCH_EDIT_MAX_LENGTH }} = 后端白名单 max，只可改小）</span>
+                      <a-radio-group
+                        v-model:value="activeTitleParams.keepSide"
+                        size="small"
+                        :disabled="!activeTitleParams.truncate"
+                      >
+                        <a-radio-button value="head">保留最前面的字符</a-radio-button>
+                        <a-radio-button value="tail">保留最后面的字符</a-radio-button>
+                      </a-radio-group>
+                    </a-space>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </a-form>
+
+            <div class="be-actions">
+              <a-space wrap>
+                <a-button
+                  size="small"
+                  title="本地运算：把参与行的 en_title 结果整体置空；点「确定」后才写入。点「预览」会按英文参数重算并覆盖此清空。"
+                  @click="clearEnTitleResult"
+                >清空英文标题</a-button>
+                <a-button size="small" @click="notifyPending({ label: '标题英译', reason: AI_PENDING_REASON })">
+                  标题英译（待接入）
+                </a-button>
+                <a-button size="small" @click="notifyPending({ label: 'AI生成标题', reason: AI_PENDING_REASON })">
+                  AI生成标题（待接入）
+                </a-button>
+                <a-input
+                  v-model:value="titleTplName"
+                  size="small"
+                  placeholder="参数模板名称"
+                  style="width: 150px"
+                  @press-enter="saveTitleTemplate"
+                />
+                <a-button size="small" @click="saveTitleTemplate">保存参数模板</a-button>
+                <a-select
+                  v-model:value="titleTplSelected"
+                  size="small"
+                  style="width: 210px"
+                  allow-clear
+                  :options="titleTplOptions"
+                  placeholder="已存模板（浏览器本地）"
+                  :not-found-content="titleTplList.length ? undefined : '暂无本地模板'"
+                />
+                <a-button size="small" :disabled="!titleTplSelected" @click="applyTitleTemplate">应用</a-button>
+                <a-button size="small" danger :disabled="!titleTplSelected" @click="deleteTitleTemplate">删除</a-button>
+              </a-space>
+            </div>
+            <div class="hint" style="margin-top: 6px">
+              参数模板保存在<b>浏览器本地</b>（localStorage key <code>{{ TITLE_TPL_KEY }}</code>）：只有这台电脑的当前浏览器能看到，
+              不写后端、不随账号同步，换设备 / 清缓存 / 无痕模式会丢失。模板内容 = 中文参数 + 英文参数（一起存、一起应用）。
+            </div>
+
+            <div class="be-section-title" style="margin-top: 12px">
+              逐行预览（字段：{{ titleParamTab === 'zh' ? 'title（中文参数）' : 'en_title（英文参数）' }}）
+              <span class="hint">
+                勾选框 = 该行是否参与本次应用（默认全选）；「编辑后」可手改，手改行不会再被参数覆盖（点「预览」= 按参数重算并覆盖手改，未提交任何写入）。
+              </span>
+            </div>
+            <div v-if="paramsDirty" class="hint warn" style="margin-bottom: 6px">
+              参数已改动但未点「预览」：「确定」会按当前参数重算（手改行除外），预览表里的数字可能尚未反映最新参数。
+            </div>
+            <a-table
+              :columns="previewColumns"
+              :data-source="previewRows"
+              :row-selection="previewRowSelection"
+              :pagination="false"
+              :scroll="{ y: 260 }"
+              row-key="goodsId"
+              size="small"
+            >
+              <template #emptyText>
+                <a-empty description="预览表为空：请在列表里勾选商品后重新打开本弹窗" />
+              </template>
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.key === 'goods'">
+                  <div class="goods-cell">
+                    <img v-if="record.image" :src="record.image" class="goods-img" loading="lazy" />
+                    <div v-else class="goods-img goods-img-empty">无图</div>
+                    <div class="goods-info">
+                      <div class="goods-meta">来源ID {{ record.goodsId }}</div>
+                    </div>
+                  </div>
+                </template>
+                <template v-else-if="column.key === 'before'">
+                  <div class="be-text">{{ record[activeTitleField].before || '（空）' }}</div>
+                </template>
+                <template v-else-if="column.key === 'after'">
+                  <!-- 注意：本单元的子节点结构必须**恒定**（提示用 v-show 而非 v-if）——
+                       否则首字符输入时结构变化会让 antd 重建 input，光标丢失（实测过）。 -->
+                  <div class="be-after-cell">
+                    <a-input
+                      v-model:value="record[activeTitleField].after"
+                      :maxlength="BATCH_EDIT_MAX_LENGTH"
+                      show-count
+                      size="small"
+                      @input="markManual(record, activeTitleField)"
+                    />
+                    <div
+                      v-show="record[activeTitleField].after.length > BATCH_EDIT_MAX_LENGTH"
+                      class="warn be-after-note"
+                    >
+                      超出 {{ BATCH_EDIT_MAX_LENGTH }}：后端会整行拒绝（不静默截断，除非勾选⑤截断）
+                    </div>
+                    <div
+                      v-show="record[activeTitleField].manual && record[activeTitleField].after.length <= BATCH_EDIT_MAX_LENGTH"
+                      class="hint be-after-note"
+                    >
+                      已手改（不再被参数覆盖）
+                    </div>
+                  </div>
+                </template>
+              </template>
+            </a-table>
+
+            <div v-if="applyResults.length" class="be-results">
+              <div class="be-results-title">
+                逐行结果：成功 {{ applySummary.ok }} · 失败 {{ applySummary.fail }} · 跳过（无变化）{{ applySummary.skipped }}
+                · 未勾选 {{ applySummary.excluded }}
+              </div>
+              <div
+                v-for="r in applyResults"
+                :key="r.goodsId"
+                class="be-result-row"
+                :class="r.ok ? (r.skipped ? 'muted-row' : 'ok-row') : 'fail-row'"
+              >
+                <span class="be-result-id">{{ r.goodsId }}</span>
+                <span>{{ r.ok ? (r.skipped ? '跳过：' + r.note : '成功：' + r.note) : '失败：' + r.note }}</span>
+              </div>
+            </div>
+          </template>
+
+          <!-- ③ 降级保留：旧的扁平批量写（价格 / 销量 / 标签 / 关键词 / 标题 / 英文标题） -->
+          <template v-else>
+            <div class="be-section-title">
+              价格・销量・标签・关键词（降级保留）
+              <span class="hint">
+                沿用旧口径：勾选要改的字段 → 输入一个值 → 应用到所有勾选行（逐行调行级编辑接口）。
+                文本运算法则请用左侧「商品标题」。
+              </span>
+            </div>
+            <div class="hint" style="margin-bottom: 8px">
+              已选 {{ selectedIds.length }} 行。只提交勾选的字段（失败会按行列出）。
+            </div>
+            <a-checkbox-group v-model:value="batchEditKeys" :options="batchEditOptions" />
+            <a-form layout="vertical" style="margin-top: 12px">
+              <a-form-item v-if="batchEditKeys.includes('title')" label="标题">
+                <a-input v-model:value="editForm.title" />
+              </a-form-item>
+              <a-form-item v-if="batchEditKeys.includes('en_title')" label="英文标题">
+                <a-input v-model:value="editForm.enTitle" />
+              </a-form-item>
+              <a-form-item v-if="batchEditKeys.includes('price')" label="价格（元）">
+                <a-input-number v-model:value="editForm.priceYuan" :min="0" :step="0.01" style="width: 100%" />
+              </a-form-item>
+              <a-form-item v-if="batchEditKeys.includes('sales')" label="销量">
+                <a-input-number v-model:value="editForm.sales" :min="0" style="width: 100%" />
+              </a-form-item>
+              <a-form-item v-if="batchEditKeys.includes('tags')" label="标签（逗号分隔）">
+                <a-input v-model:value="editForm.tags" />
+              </a-form-item>
+              <a-form-item v-if="batchEditKeys.includes('keyword')" label="关键词">
+                <a-input v-model:value="editForm.keyword" />
+              </a-form-item>
+            </a-form>
+          </template>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="be-footer">
+          <div class="hint be-footer-left">
+            <span v-if="batchEditCategory === 'title'">
+              预览表上限 {{ BATCH_EDIT_PREVIEW_MAX_ROWS }} 行 · 参数模板存浏览器本地（<code>{{ TITLE_TPL_KEY }}</code>）
+            </span>
+            <span v-else>降级保留：批量写同一个值（逐行提交，失败按行列出）</span>
+          </div>
+          <a-space>
+            <a-button @click="closeBatchEditModal">取消</a-button>
+            <a-button
+              v-if="batchEditCategory === 'title'"
+              :disabled="overPreviewLimit"
+              :loading="saving"
+              @click="refreshPreview"
+            >预览</a-button>
+            <a-button
+              type="primary"
+              :loading="saving"
+              :disabled="overPreviewLimit"
+              @click="batchEditCategory === 'title' ? submitTitleBatchEdit() : submitLegacyBatchEdit()"
+            >确定</a-button>
+          </a-space>
+        </div>
+      </template>
     </a-modal>
 
     <!-- ── 弹窗：选择店铺（预发布店铺 = 既有 mall_id 列）────── -->
@@ -538,7 +804,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { h } from 'vue';
 import {
@@ -1133,6 +1399,7 @@ function reportPerRow(label, r, total) {
 /* ── 弹窗：行内编辑 ─────────────────────────────────────── */
 const editOpen = ref(false);
 const batchEditOpen = ref(false);
+const batchEditCategory = ref('title'); // 类目导航当前页签：'title'（商品标题）| 'legacy'（降级保留）
 const editTarget = ref(null);
 const editForm = reactive({ title: '', enTitle: '', priceYuan: null, sales: null, tags: '', keyword: '' });
 const editOrig = ref(null);
@@ -1217,17 +1484,436 @@ async function submitEdit() {
   }
 }
 
-/* ── 弹窗：批量编辑 ─────────────────────────────────────── */
+/* ══ 弹窗：批量编辑（W7 重做）═════════════════════════════════════════════
+ * 用户裁定：对齐竞品「类目导航 + 标题文本运算 + 逐行 before/after 预览」，
+ *   首版**不做 AI**（标题英译 / AI生成标题 → 标「待接入」并给原因），先把「商品标题」做透。
+ *
+ * 运算顺序（固定且唯一实现 = applyTitleParams；顺序一变，删词/替换/前后缀/截断的结果就会变形）：
+ *   ① 删除屏蔽词 → ② 替换 X→Y → ③ 加前缀 → ④ 加后缀 → ⑤ 超长截断
+ *
+ * 截断语义（keepSide，仅在勾选⑤时生效）：
+ *   · head「保留最前面的字符」= out.slice(0, 500)：从左边保留前 500，丢掉尾部（超长时后缀会被丢掉）
+ *   · tail「保留最后面的字符」= out.slice(-500)：从右边保留后 500，丢掉头部（超长时前缀会被丢掉）
+ *   长度单位与后端一致：JS String.length（UTF-16 码元），后端同样用 `raw.length > max`；
+ *   不勾选⑤且结果超长时不偷偷改：预览表红字提示 + 写入会被后端整条拒绝（按行列错，非静默）。
+ *
+ * 写入：逐行 `POST /api/collect/goods/:goodsId/edit`（白名单 title / en_title，max 500），
+ *   只提交**有变化**的行；失败按行列在弹窗内清单里，不打断其它行。不新增后端路由。
+ *
+ * 保存参数模板：存浏览器 localStorage（key = TITLE_TPL_KEY），UI 已写明其限制（不动后端）。
+ * ═══════════════════════════════════════════════════════════════════════ */
+const BATCH_EDIT_MAX_LENGTH = 500; // = 后端 EDITABLE_GOODS_FIELDS.title/en_title 的 max
+const BATCH_EDIT_PREVIEW_MAX_ROWS = 50; // 预览表 / 单次应用的行数上限（防大表拖死浏览器）
+const TITLE_TPL_KEY = 'temu.collect.batchEditTitleTemplates.v1';
+const AI_PENDING_REASON =
+  '待接入 —— 用户裁定首版不做 AI：本弹窗没有接入任何模型通道（server/ai-judge.mjs 存在但未接入此处），'
+  + '不英译、不生成标题，也不伪造结果；本轮只做本地文本运算。';
+
+/** 左侧类目导航。enabled=false 的项**只提示不做**（点后弹提示，不切页签、不产生任何数据）。 */
+const BATCH_EDIT_CATEGORIES = [
+  { group: '基础信息' },
+  { key: 'title', label: '商品标题', enabled: true },
+  {
+    key: 'extcode',
+    label: '主货号',
+    enabled: false,
+    reason: '主货号在采集详情 JSON（detail_json）里，不在行级编辑白名单（title / en_title / price / sales / tags / keyword），'
+      + '本工具也没有「货号列」写入口；本轮不新增后端路由 → 待接入。',
+  },
+  {
+    key: 'sku',
+    label: 'SKU货号',
+    enabled: false,
+    reason: 'SKU 货号同样只在 detail_json（SKU 规格）里，不在行级编辑白名单，且本工具不解析 SKU 行；本轮不新增后端路由 → 待接入。',
+  },
+  { group: '产品图片' },
+  {
+    key: 'carousel',
+    label: '轮播图',
+    enabled: false,
+    reason: '图片列被后端白名单明确拒绝（image: 图片由采集链路写入，不可手改），且本工具没有图片上传/素材化入口 → 待接入。',
+  },
+  {
+    key: 'preview',
+    label: '预览图',
+    enabled: false,
+    reason: '同上：只有采集到的图片 URL（collected_goods.image），无上传/素材化入口，image 也不在可编辑白名单 → 待接入。',
+  },
+  { group: '白名单字段（降级保留）' },
+  { key: 'legacy', label: '价格・销量・标签・关键词', enabled: true },
+];
+
+function notifyPending(item) {
+  message.info(`${item.label}：${item.reason}`, 8);
+}
+
+/** 标题参数（中文参数 → title；英文参数 → en_title，两组结构相同） */
+function emptyTitleParams() {
+  return {
+    blockedWords: '', // ① 删除屏蔽词（英文/中文逗号分隔）
+    findText: '', // ② 替换 X
+    replaceText: '', // ② 替换为 Y
+    prefix: '', // ③ 加前缀
+    suffix: '', // ④ 加后缀
+    truncate: true, // ⑤ 超长截断（默认勾选）
+    maxLen: BATCH_EDIT_MAX_LENGTH, // ⑤ 最大字符数（可改小；硬上限 500 = 后端白名单 max，不允许放大）
+    keepSide: 'head', // ⑤ 保留最前面的字符 | 保留最后面的字符
+  };
+}
+const zhTitleParams = reactive(emptyTitleParams());
+const enTitleParams = reactive(emptyTitleParams());
+const titleParamTab = ref('zh'); // 中文参数 / 英文参数
+const activeTitleParams = computed(() => (titleParamTab.value === 'zh' ? zhTitleParams : enTitleParams));
+const activeTitleField = computed(() => (titleParamTab.value === 'zh' ? 'title' : 'enTitle'));
+
+function splitBlockedWords(raw) {
+  return String(raw ?? '')
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** ⑤ 允许的最大字符数：用户可改小，但**硬上限 500**（= 后端白名单 max，不允许放大导致必然被拒） */
+function effectiveMaxLen(params) {
+  const n = Number(params.maxLen);
+  if (!Number.isFinite(n) || n <= 0) return BATCH_EDIT_MAX_LENGTH;
+  return Math.min(Math.floor(n), BATCH_EDIT_MAX_LENGTH);
+}
+
+/**
+ * 参数设置 → 文本结果（顺序固定，见文件头注释）。
+ * @param {string} source 原始文本（title 或 en_title）
+ * @param {ReturnType<typeof emptyTitleParams>} params
+ * @returns {string}
+ */
+function applyTitleParams(source, params) {
+  let out = String(source ?? '');
+  // ① 删除屏蔽词：每个词的全部出现都删掉
+  for (const w of splitBlockedWords(params.blockedWords)) out = out.split(w).join('');
+  // ② 替换：按字面全部替换（不走正则，X 里的 . * [ 等字符按字面处理）
+  if (params.findText) out = out.split(params.findText).join(params.replaceText ?? '');
+  // ③ 加前缀
+  if (params.prefix) out = params.prefix + out;
+  // ④ 加后缀
+  if (params.suffix) out = out + params.suffix;
+  // ⑤ 超长截断（按 effectiveMaxLen：用户可改小，硬上限 500 = 后端 max）
+  const limit = effectiveMaxLen(params);
+  if (params.truncate && out.length > limit) {
+    out = params.keepSide === 'tail' ? out.slice(-limit) : out.slice(0, limit);
+  }
+  return out;
+}
+
+/* ── 预览表状态 ─────────────────────────────────────────── */
+const previewRows = ref([]); // [{ goodsId, image, title:{before,after,manual}, enTitle:{before,after,manual} }]
+const previewIncluded = ref([]); // 参与本次应用的行（= 预览表勾选框）
+const paramsDirty = ref(false); // 参数改过但没点「预览」
+const applyResults = ref([]); // 逐行结果（成功/失败/跳过），失败时弹窗不关、清单可见
+const overPreviewLimit = computed(() => selectedIds.value.length > BATCH_EDIT_PREVIEW_MAX_ROWS);
+const previewColumns = [
+  { title: '商品信息', key: 'goods', width: 160 },
+  { title: '编辑前（只读）', key: 'before', width: 300 },
+  { title: '编辑后（可手改，0/500）', key: 'after' },
+];
+const previewRowSelection = computed(() => ({
+  selectedRowKeys: previewIncluded.value,
+  onChange: (keys) => {
+    previewIncluded.value = keys;
+  },
+}));
+const applySummary = computed(() => ({
+  ok: applyResults.value.filter((r) => r.ok && !r.skipped).length,
+  fail: applyResults.value.filter((r) => !r.ok).length,
+  skipped: applyResults.value.filter((r) => r.ok && r.skipped).length,
+  excluded: applyResults.value.filter((r) => r.ok && r.excluded).length,
+}));
+
+// 参数一改就标「未预览」（不自动重算：预览表只在「预览 / 确定」时刷新，界面已写明）
+watch([zhTitleParams, enTitleParams], () => {
+  if (batchEditOpen.value) paramsDirty.value = true;
+}, { deep: true });
+
+const titleTplName = ref('');
+const titleTplSelected = ref(undefined);
+const titleTplList = ref([]);
+const titleTplOptions = computed(() =>
+  titleTplList.value.map((t) => ({ label: `${t.name}（${fmtTplTime(t.savedAt)}）`, value: t.id })),
+);
+function fmtTplTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '时间未知';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+/** 读本地模板（损坏就如实提示并当空表，不静默忽略 */
+function readTitleTemplates() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(TITLE_TPL_KEY) ?? '[]');
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((t) => t && typeof t.id === 'string' && typeof t.name === 'string' && t.zh && t.en);
+  } catch (e) {
+    message.warning('浏览器本地参数模板读取失败（数据损坏，已当作空表）：' + e.message, 8);
+    return [];
+  }
+}
+function persistTitleTemplates(list) {
+  try {
+    localStorage.setItem(TITLE_TPL_KEY, JSON.stringify(list));
+    return true;
+  } catch (e) {
+    message.error('参数模板保存失败（浏览器本地存储不可用，如无痕模式 / 已满）：' + e.message, 8);
+    return false;
+  }
+}
+function loadTitleTemplates() {
+  titleTplList.value = readTitleTemplates();
+}
+function saveTitleTemplate() {
+  const name = String(titleTplName.value ?? '').trim();
+  if (!name) {
+    message.warning('请先给参数模板起个名字');
+    return;
+  }
+  if (name.length > 40) {
+    message.warning('模板名太长（≤40 字）');
+    return;
+  }
+  const snapshot = {
+    name,
+    zh: { ...zhTitleParams },
+    en: { ...enTitleParams },
+    savedAt: new Date().toISOString(),
+  };
+  const list = readTitleTemplates();
+  const i = list.findIndex((t) => t.name === name);
+  let id;
+  if (i >= 0) {
+    id = list[i].id;
+    list[i] = { ...list[i], ...snapshot };
+  } else {
+    id = 'tpl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    list.push({ id, ...snapshot });
+  }
+  if (!persistTitleTemplates(list)) return;
+  titleTplList.value = list;
+  titleTplSelected.value = id;
+  message.success(i >= 0 ? `已覆盖同名参数模板「${name}」（浏览器本地）` : `参数模板「${name}」已存到浏览器本地`);
+}
+function applyTitleTemplate() {
+  const t = titleTplList.value.find((x) => x.id === titleTplSelected.value);
+  if (!t) {
+    message.warning('请先选择要应用的参数模板');
+    return;
+  }
+  Object.assign(zhTitleParams, emptyTitleParams(), t.zh);
+  Object.assign(enTitleParams, emptyTitleParams(), t.en);
+  paramsDirty.value = true;
+  message.success(`已应用参数模板「${t.name}」：点「预览」看逐行结果（未提交任何写入）`);
+}
+function deleteTitleTemplate() {
+  const t = titleTplList.value.find((x) => x.id === titleTplSelected.value);
+  if (!t) return;
+  const list = readTitleTemplates().filter((x) => x.id !== t.id);
+  if (!persistTitleTemplates(list)) return;
+  titleTplList.value = list;
+  titleTplSelected.value = undefined;
+  message.success(`已删除浏览器本地参数模板「${t.name}」`);
+}
+
+/** 打开弹窗：按**当前参数**预填逐行结果（after = 参数结果；未点「预览」也能看到初始值） */
 function openBatchEditModal() {
   if (!selectedIds.value.length) return;
   batchEditKeys.value = [];
   loadEditForm({
     title: '', enTitle: '', price: null, sales: null, tags: [], keyword: '',
   });
+  batchEditCategory.value = 'title';
+  titleParamTab.value = 'zh';
+  applyResults.value = [];
+  buildPreviewRows();
+  loadTitleTemplates();
   batchEditOpen.value = true;
+  if (overPreviewLimit.value) {
+    message.warning(`已选 ${selectedIds.value.length} 行，超过预览上限 ${BATCH_EDIT_PREVIEW_MAX_ROWS} 行：请分批处理（不会静默只处理前 50 行）`, 8);
+  }
 }
 
-async function submitBatchEdit() {
+function closeBatchEditModal() {
+  batchEditOpen.value = false;
+  previewRows.value = [];
+  previewIncluded.value = [];
+  applyResults.value = [];
+  batchEditKeys.value = [];
+  paramsDirty.value = false;
+}
+
+/** 用**当前勾选的列表行**快照建预览表（before 取自行数据，之后不再回读列表，避免写入后 before 被改写） */
+function buildPreviewRows() {
+  previewRows.value = [...selectedIds.value]
+    .slice(0, BATCH_EDIT_PREVIEW_MAX_ROWS)
+    .map((id) => {
+      const rec = items.value.find((x) => x.goodsId === id) ?? {};
+      const t = rec.title ?? '';
+      const e = rec.enTitle ?? '';
+      return {
+        goodsId: id,
+        image: rec.image ?? '',
+        title: { before: t, after: applyTitleParams(t, zhTitleParams), manual: false },
+        enTitle: { before: e, after: applyTitleParams(e, enTitleParams), manual: false },
+      };
+    });
+  previewIncluded.value = previewRows.value.map((r) => r.goodsId);
+  paramsDirty.value = false;
+}
+
+/** 「预览」= 只算不提交：按当前参数重算全部行（覆盖手改，界面已写明） */
+function refreshPreview() {
+  if (overPreviewLimit.value) {
+    message.warning(`超过预览上限 ${BATCH_EDIT_PREVIEW_MAX_ROWS} 行，请分批处理`, 8);
+    return;
+  }
+  let zhChanged = 0;
+  let enChanged = 0;
+  for (const r of previewRows.value) {
+    r.title.after = applyTitleParams(r.title.before, zhTitleParams);
+    r.title.manual = false;
+    r.enTitle.after = applyTitleParams(r.enTitle.before, enTitleParams);
+    r.enTitle.manual = false;
+    if (r.title.after !== r.title.before) zhChanged++;
+    if (r.enTitle.after !== r.enTitle.before) enChanged++;
+  }
+  paramsDirty.value = false;
+  message.success(`预览已按固定顺序重算（未提交任何写入）：title 有变化 ${zhChanged} 行，en_title 有变化 ${enChanged} 行`);
+}
+
+/** 「确定」前先把未被手改的行按当前参数重算（手改行优先，不被覆盖） */
+function recomputeUnmanual() {
+  for (const r of previewRows.value) {
+    if (!r.title.manual) r.title.after = applyTitleParams(r.title.before, zhTitleParams);
+    if (!r.enTitle.manual) r.enTitle.after = applyTitleParams(r.enTitle.before, enTitleParams);
+  }
+}
+
+function markManual(row, field) {
+  row[field].manual = true;
+}
+
+/** 清空英文标题：**本地运算** —— 把参与行的 en_title 结果整体置空（不调模型），点「确定」才写入。
+ *  与「手改」同一语义：点「预览」会按英文参数重算并覆盖它（按钮 title 里已写明）。 */
+function clearEnTitleResult() {
+  if (!previewRows.value.length) {
+    message.warning('预览表为空：请先在列表里勾选商品再打开本弹窗');
+    return;
+  }
+  let n = 0;
+  for (const r of previewRows.value) {
+    if (!previewIncluded.value.includes(r.goodsId)) continue;
+    r.enTitle.after = '';
+    r.enTitle.manual = true;
+    n++;
+  }
+  titleParamTab.value = 'en'; // 让用户当场看到“英文标题已置空”的结果
+  message.info(`清空英文标题：已把 ${n} 行的 en_title 结果置空（本地运算，不调模型）；点「确定」后才真正写入。`, 8);
+}
+
+/** 组装每一行要提交的字段（只提交与 before 不同的字段；无变化 ⇒ 不发请求、不白写） */
+function fieldsForRow(r) {
+  const fields = {};
+  if (r.title.after !== r.title.before) fields.title = r.title.after;
+  if (r.enTitle.after !== r.enTitle.before) fields.en_title = r.enTitle.after;
+  return fields;
+}
+
+/** 逐行失败的展示文案：axios 在「跨域错误响应未带 CORS 头」时只能给「Network Error」，
+ *  这里如实说明「没拿到响应体」（后端原文可用 curl 核实，例如 404「采集库没有该商品」），不假装知道原因。 */
+function rowErrorNote(e) {
+  const msg = e?.message ?? String(e);
+  if (msg === 'Network Error') {
+    return 'Network Error（浏览器未拿到响应体：后端错误响应未带 CORS 头时原文会被隐藏；也可能网络/后端不可达）';
+  }
+  return msg;
+}
+
+/** 「确定」：二次确认后逐行写入；失败按行列，不中断其它行 */
+function submitTitleBatchEdit() {
+  if (overPreviewLimit.value) {
+    message.warning(`超过预览上限 ${BATCH_EDIT_PREVIEW_MAX_ROWS} 行，请分批处理`, 8);
+    return;
+  }
+  if (!previewRows.value.length) {
+    message.warning('没有可应用的行：请先在列表里勾选商品');
+    return;
+  }
+  recomputeUnmanual();
+  const planned = [];
+  let excluded = 0;
+  let noChange = 0;
+  for (const r of previewRows.value) {
+    if (!previewIncluded.value.includes(r.goodsId)) {
+      excluded++;
+      continue;
+    }
+    const fields = fieldsForRow(r);
+    if (!Object.keys(fields).length) {
+      noChange++;
+      continue;
+    }
+    planned.push({ goodsId: r.goodsId, fields });
+  }
+  if (!planned.length) {
+    message.info(`没有需要写入的行（未勾选 ${excluded} 行，无变化 ${noChange} 行）`);
+    return;
+  }
+  Modal.confirm({
+    title: `确认写入 ${planned.length} 行？`,
+    content: `逐行调用行级编辑接口，只写有变化的字段（title / en_title，白名单 max 500）。`
+      + `跳过无变化 ${noChange} 行、未勾选 ${excluded} 行。该操作不可撤销。`,
+    okText: '写入',
+    okType: 'danger',
+    onOk: () => runTitleApply(),
+  });
+}
+
+async function runTitleApply() {
+  saving.value = true;
+  const results = [];
+  try {
+    for (const r of previewRows.value) {
+      if (!previewIncluded.value.includes(r.goodsId)) {
+        results.push({ goodsId: r.goodsId, ok: true, skipped: true, excluded: true, note: '未勾选，不参与本次应用' });
+        continue;
+      }
+      const fields = fieldsForRow(r);
+      const keys = Object.keys(fields);
+      if (!keys.length) {
+        results.push({ goodsId: r.goodsId, ok: true, skipped: true, excluded: false, note: '无变化' });
+        continue;
+      }
+      try {
+        const res = await editCollectedFields(r.goodsId, fields);
+        patchRow(res?.row);
+        results.push({ goodsId: r.goodsId, ok: true, skipped: false, excluded: false, note: keys.join(' / ') });
+      } catch (e) {
+        // 单行失败不中断：如实把该行与原因放进清单
+        results.push({ goodsId: r.goodsId, ok: false, skipped: false, excluded: false, note: rowErrorNote(e) });
+      }
+    }
+    applyResults.value = results;
+    const fail = results.filter((x) => !x.ok).length;
+    const ok = results.filter((x) => x.ok && !x.skipped).length;
+    if (fail) {
+      message.warning(`批量编辑：成功 ${ok} / 失败 ${fail}（失败行见弹窗内清单，其它行不受影响）`, 8);
+    } else {
+      message.success(`批量编辑成功 ${ok} 行（跳过 ${results.filter((x) => x.skipped && !x.excluded).length} 行）`);
+      closeBatchEditModal();
+    }
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 降级保留：旧扁平批量写（勾选字段 → 一个值写全部选中行），口径与旧版一致 */
+async function submitLegacyBatchEdit() {
   if (!batchEditKeys.value.length) {
     message.warning('请先勾选要批量修改的字段');
     return;
@@ -1755,6 +2441,8 @@ async function handleRawImport(payloads) {
 
 onMounted(async () => {
   window.addEventListener('message', onCollectMessage);
+  // 参数模板只在浏览器本地（localStorage）：读取失败会显式提示，不静默
+  loadTitleTemplates();
   await loadKeywords();
   await loadGroups();
   // 合并态必须先就绪：默认页签是「待发布」，而页签分类靠的就是后端合并态
@@ -1887,5 +2575,169 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+/* ── 批量编辑弹窗（W7）：左侧类目导航 + 右侧内容 ─────────────── */
+.be-selected {
+  margin-bottom: 4px;
+}
+
+.be-body {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  min-height: 420px;
+}
+
+.be-nav {
+  width: 210px;
+  flex-shrink: 0;
+  border-right: 1px solid #f0f0f0;
+  padding-right: 8px;
+  overflow-y: auto;
+  max-height: 62vh;
+}
+
+.be-nav-group {
+  font-size: 12px;
+  color: #8c8c8c;
+  padding: 8px 8px 4px;
+  font-weight: 600;
+}
+
+.be-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  color: #262626;
+  line-height: 1.5;
+}
+
+.be-nav-item:hover {
+  background: #f5f5f5;
+}
+
+.be-nav-active {
+  background: #e6f4ff;
+  color: #1677ff;
+  font-weight: 600;
+}
+
+.be-nav-pending {
+  color: #8c8c8c;
+  cursor: help;
+}
+
+.be-nav-pending:hover {
+  background: #fafafa;
+}
+
+.be-tag {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  margin: 0;
+}
+
+.be-main {
+  flex: 1;
+  min-width: 0;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.be-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #262626;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.be-params {
+  margin-bottom: 4px;
+}
+
+.be-actions {
+  margin: 4px 0 2px;
+}
+
+.be-text {
+  font-size: 12px;
+  color: #262626;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.be-after-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.be-after-note {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.be-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.be-footer-left {
+  text-align: left;
+}
+
+.be-results {
+  margin-top: 10px;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.be-results-title {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.be-result-row {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+}
+
+.be-result-id {
+  width: 120px;
+  flex-shrink: 0;
+  color: #595959;
+}
+
+.ok-row {
+  color: #389e0d;
+}
+
+.fail-row {
+  color: #cf1322;
+}
+
+.muted-row {
+  color: #8c8c8c;
 }
 </style>
