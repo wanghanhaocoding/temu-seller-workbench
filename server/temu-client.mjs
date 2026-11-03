@@ -18,6 +18,98 @@ dns.setDefaultResultOrder('ipv4first'); // 中国站 IPv6 会超时，强制 IPv
 // host 一律由 server/temu-base-url.mjs 解析（本文件不得再出现 host 字面量）
 import { resolveTemuBase, resolveBaseForAccount } from './temu-base-url.mjs';
 
+// ── 代理（IP 隔离）─────────────────────────────────────────────
+// 为什么用 undici 而不是 socks-proxy-agent：Node 22 内置 undici，其 ProxyAgent 原生支持
+//   socks5 / socks5h / http / https 四种 scheme，零新增依赖（实测 Node v22.22.2 可用）。
+// 为什么 socks5h 是默认：h = hostname 也在远端解析，防 DNS 泄漏 ——
+//   竞品的等价选择见 docs/contracts/api-modules.md#60（SocksProxyAgent("socks5h://...")）。
+// 注意：本模块此前只有 `proxy` 字段但**从不生效**（#req 的 fetch 无 dispatcher）。
+//   这里补齐传输层，使 server/proxy-db.mjs 分配的代理真正作用于出站请求。
+let ProxyAgentCtor = null;
+try {
+  ({ ProxyAgent: ProxyAgentCtor } = await import('undici'));
+} catch {
+  ProxyAgentCtor = null; // 老 Node 无 undici 时不致命：配了代理才报错（见 #dispatcherFor）
+}
+
+/** 判断一个取到的值是不是「有意义的代理配置」（false / null / undefined / '' 都算没有） */
+function isProxyWanted(proxy) {
+  if (!proxy) return false;
+  if (typeof proxy === 'string') return proxy.trim() !== '';
+  if (typeof proxy === 'object') return true;
+  return false;
+}
+
+/**
+ * 把 proxy 归一成 undici ProxyAgent 可用的 URL 字符串。
+ *
+ * 接受三种输入（与竞品 withProxy 的入参形状对齐，见 api-modules.md#160）：
+ *   · URL 字符串     'socks5h://user:pass@1.2.3.4:1080'
+ *   · 无 scheme 字符串 '1.2.3.4:1080'           → 补默认 scheme
+ *   · 对象            {ip, port, user?, pass?}   → 拼成 URL（缺 scheme 时用默认）
+ *
+ * @returns {string|null} null = 不启用代理
+ */
+export function normalizeProxyUrl(proxy, defaultProtocol = 'socks5h') {
+  if (!isProxyWanted(proxy)) return null;
+
+  if (typeof proxy === 'object') {
+    const ip = proxy.ip ?? proxy.host;
+    const port = proxy.port;
+    if (!ip || port == null) {
+      throw new Error('[proxy] 对象形式需同时提供 ip/host 与 port，收到 ' + JSON.stringify(proxy).slice(0, 120));
+    }
+    const user = proxy.user ?? proxy.username;
+    const pass = proxy.pass ?? proxy.password;
+    const auth = user ? `${encodeURIComponent(user)}:${encodeURIComponent(pass ?? '')}@` : '';
+    const scheme = proxy.protocol ?? defaultProtocol;
+    return `${scheme}://${auth}${ip}:${port}`;
+  }
+
+  const s = String(proxy).trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s; // 已带 scheme
+  return `${defaultProtocol}://${s}`;
+}
+
+/**
+ * 把用户配置的代理 URL 适配成 undici ProxyAgent **能接受**的 scheme。
+ *
+ * 实测（undici 7.30.1，Node v22.22.2）：
+ *   ProxyAgent 接受 http:// https:// socks5://
+ *   ProxyAgent **拒绝** socks5h:// socks4://（Invalid URL protocol）
+ *
+ * 为什么 `socks5h` → `socks5` 是安全的（**不是**降级）：
+ *   undici 的 SOCKS5 实现（lib/core/socks5-utils.js#L30-L37）对任何非 IPv4/IPv6 的地址
+ *   一律按 **DOMAIN (0x03)** 发送，由代理服务器自己解析 DNS —— 这正是 socks5h 的语义。
+ *   undici 没有「本地解析」的 socks 模式，所以两者在 undici 下行为等价，隔离强度不变。
+ *   ⚠ 其余行情：curl 里的 socks5:// 是**本地**解析、socks5h:// 才是远端解析；
+ *     千万别以为我们存的 `socks5` 会本地解析 —— 在本项目的传输层里它也会远端解析。
+ *
+ * @returns {{ url: string, scheme: string|null, adapted: boolean }}
+ */
+export function toUndiciProxyUrl(proxy, defaultProtocol = 'socks5h') {
+  const raw = normalizeProxyUrl(proxy, defaultProtocol);
+  if (!raw) return { url: null, scheme: null, adapted: false };
+
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error('[proxy] 代理地址无法解析为 URL：' + raw.slice(0, 120));
+  }
+
+  const scheme = u.protocol.replace(/:$/, '').toLowerCase();
+  if (scheme === 'socks5h') {
+    u.protocol = 'socks5:';
+    return { url: u.toString(), scheme, adapted: true };
+  }
+  if (scheme === 'socks5' || scheme === 'http' || scheme === 'https') {
+    return { url: u.toString(), scheme, adapted: false };
+  }
+  // socks4 等 undici 不支持的 scheme：明确报错，不静默回退直连（静默回退 = 以为隔离了其实没隔离）
+  throw new Error('[proxy] undici 不支持该代理协议：' + scheme + '（支持 socks5h / socks5 / http / https）');
+}
+
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 // ── anniston 富化端点（规格值 / 类目模板属性）────────────────────────────
@@ -59,6 +151,44 @@ export class TemuClient {
     this.globalBase = resolveTemuBase({ site: 'global', isDev, proxy }).baseUrl;
     this.chinaBase = resolveTemuBase({ site: 'china', isDev, proxy }).baseUrl;
     this.adBase = resolveTemuBase({ site: 'ads', isDev, proxy }).baseUrl;
+
+    // 代理 transport（懒创建：没配代理就一个额外对象都不建）
+    this._dispatcher = undefined; // undefined = 未初始化；null = 明确直连
+  }
+
+  /**
+   * 当前出站请求该用的 dispatcher（undici ProxyAgent）—— 直连时 null。
+   *
+   * 懒初发的原因：配了代理但从未发请求时不应该起 agent；同一 client 多次请求复用一个 agent。
+   * 代理失效不静默回退直连 —— 静默回退等于「以为隔离了其实没隔离」，比直接报错危险得多。
+   */
+  get #dispatcher() {
+    if (this._dispatcher !== undefined) return this._dispatcher;
+
+    const { url, scheme, adapted } = toUndiciProxyUrl(this.proxy);
+    if (!url) {
+      this._dispatcher = null;
+      return null;
+    }
+    if (!ProxyAgentCtor) {
+      throw new Error('[proxy] 当前 Node 不支持 undici ProxyAgent（需 Node >= 18），但已配置代理：' + url);
+    }
+    this._dispatcher = new ProxyAgentCtor(url);
+    // 只打印脱敏后的 scheme/host:port，绝不把 user:pass 写进日志（凭证会跟着日志外传）
+    try {
+      const u = new URL(url);
+      console.log('[proxy] 启用出站代理 ' + u.protocol + '//' + u.hostname + ':' + u.port
+        + (adapted ? '（配置为 ' + scheme + '，undici 走 socks5，均为远端解析 DNS）' : ''));
+    } catch { /* URL 解析失败不影响实际使用 */ }
+    return this._dispatcher;
+  }
+
+  /** 关闭代理连接池（进程退出前调用；未配代理时为 no-op） */
+  async closeProxy() {
+    if (this._dispatcher && typeof this._dispatcher.close === 'function') {
+      await this._dispatcher.close().catch(() => {});
+    }
+    this._dispatcher = undefined;
   }
 
   #chinaCookieHeader() {
@@ -71,6 +201,7 @@ export class TemuClient {
     // multipart（FormData）不能手写 Content-Type —— 必须让 fetch 自己带 boundary，
     // 否则服务端解析不出上传字段（素材上传走这条路）。
     const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+    const dispatcher = this.#dispatcher;
     const res = await fetch(url, {
       method,
       headers: {
@@ -81,6 +212,8 @@ export class TemuClient {
       },
       body: method === 'GET' ? undefined : (isForm ? body : JSON.stringify(body ?? {})),
       signal: AbortSignal.timeout(timeoutMs),
+      // dispatcher 为 null 时不传该键，保持与原行为逐字一致（直连）
+      ...(dispatcher ? { dispatcher } : {}),
     });
     const text = await res.text();
     let json = null;

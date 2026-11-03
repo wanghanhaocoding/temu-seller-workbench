@@ -39,7 +39,10 @@
           <a-button size="small" :loading="openingShop" @click="handleOpenShop">
             打开店铺
           </a-button>
-          <div class="tool-item">
+          <!-- 竞品的「代理中心」是**分销返佣**页（邀请码 / 10% 分成 / 提现），
+               本工具是自用单店工具、无支付与分账体系，**不做**该功能，故这里不带跳转。
+               IP 隔离的入口在「店铺管理」页的 IP管理（见 src/views/temu/mall/index.vue）。 -->
+          <div class="tool-item tool-item-muted" title="竞品的代理中心是分销返佣页，本工具不提供">
             <TeamOutlined />
             <span class="tool-label">代理中心</span>
           </div>
@@ -96,6 +99,7 @@
         </a-space>
       </div>
     </div>
+
   </div>
 </template>
 
@@ -353,6 +357,13 @@ onBeforeUnmount(() => { clearTimeout(loginTimer); clearTimeout(loginHideTimer); 
 
 .tool-item:hover {
   color: #1890ff;
+}
+
+/* 不提供跳转的项（如竞品有、本工具明确不做的功能）：不误导用户去点 */
+.tool-item-muted,
+.tool-item-muted:hover {
+  color: #bfbfbf;
+  cursor: default;
 }
 
 .app-main {

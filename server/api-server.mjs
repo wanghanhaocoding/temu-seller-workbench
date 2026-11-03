@@ -21,7 +21,7 @@ import { SOURCES, getSource, buildUrl, EXTRACT_ITEMS, isThrottled } from './sour
 import { parseSales, parsePrice } from './num.mjs';
 import { fullAnalytics } from './analytics-api.mjs';
 import { createSessionClient } from './session-manager.mjs';
-import { startLogin, loginStatus, openShop } from './temu-browser.mjs';
+import { startLogin, loginStatus, openShop, profileDirFor, verifyProxyExit } from './temu-browser.mjs';
 import { queryProducts, categoryStats, productStats, exportProducts, setRemoveStatus, lookupProduct, mapLiveRow, distribution, SALE_STATUS_VALUES, queryViolations, violationStats } from './product-db.mjs';
 import { runSync } from './product-sync-core.mjs';
 import { runViolationSync } from './violation-sync-core.mjs';
@@ -49,10 +49,24 @@ import {
 } from './sensenova-image.mjs';
 import { listPriceComparing, tabCounts, orderDetail, appealReasons } from './price-compare.mjs';
 import { TemuClient } from './temu-client.mjs';
+import { GEO_PROFILES } from './fingerprint.mjs';
+import {
+  PROXY_SOURCES, PROXY_PROTOCOLS, MAX_PER_SUBNET, PENDING_HOST,
+  listProxies, getProxy, createProxy, updateProxy, renewProxies,
+  assignProxies, unassignProxies, deleteProxies, subnetUsage, proxyStats,
+  proxyForMall, proxyUrlOf, createPendingProxies, fulfillProxy, isPending,
+} from './proxy-db.mjs';
+import {
+  POINTS_PER_YUAN, POINTS_PER_IP_MONTH, PLAN_CYCLES, MAX_PURCHASE_QTY,
+  getBalance, topUp, listLedger, quotePurchase, chargePurchase,
+} from './wallet.mjs';
 
 const PORT = Number(process.env.PORT ?? 8787);
-const PROFILE = process.env.TEMU_PROFILE ?? 'C:/Users/wanghanhao/.temu-manager/userData/7009';
 const MALL_ID = process.env.TEMU_MALL_ID ?? '634418231468795';
+// profile 目录不再硬编码：与浏览器层共用同一个 profileDirFor(MALL_ID)，
+// 否则「浏览器把 cookie 写进 userData/<mallId>、后端却去 userData/7009 读」——
+// 三级回退的第 3 级（读 profile cookie）会永远读不到，且多店铺会互相串。
+const PROFILE = profileDirFor(MALL_ID);
 
 // ── 客户端池（复用登录态，避免频繁换票）──────────────
 let clientPromise = null;
@@ -81,7 +95,14 @@ const violationState = {
 
 /** 三级回退：保存的会话 → 续期 → profile cookie */
 async function buildClient() {
-  return createSessionClient({ profileDir: PROFILE, mallId: MALL_ID });
+  // 把「该店铺当前生效的代理」真正交给 TemuClient —— 此前 proxy 恒为 null，
+  // 导致配了代理也不生效（出站请求全走本机直连，多店铺同 IP）。
+  const row = proxyForMall(MALL_ID);
+  return createSessionClient({
+    profileDir: PROFILE,
+    mallId: MALL_ID,
+    ...(row ? { proxy: proxyUrlOf(row) } : {}),
+  });
 }
 
 async function getClient({ force = false } = {}) {
@@ -566,7 +587,8 @@ const routes = {
 
   /** 登录：弹出浏览器走中国站登录，跑完自动换票 */
   async 'POST /api/login'() {
-    return startLogin();
+    // 登录也按店铺走对应 profile 与代理（否则「登录本机 IP + 操作代理 IP」本身就是关联信号）
+    return startLogin({ mallId: MALL_ID });
   },
 
   /** 登录进度（前端轮询） */
@@ -583,7 +605,7 @@ const routes = {
   /** 打开店铺：把当前有效会话注入浏览器并打开卖家后台 */
   async 'POST /api/open-shop'() {
     const client = await getClient();
-    return openShop({ cookie: client.globalCookie });
+    return openShop({ cookie: client.globalCookie, mallId: MALL_ID });
   },
 
   /** 商品列表（本地库，支持完整筛选） */
@@ -1850,6 +1872,198 @@ const routes = {
   async 'GET /api/certificates'() {
     return withAuth((client) => client.globalReq('/mms/arbok/product_cert/query/list', {}));
   },
+
+  // ── 代理 IP 池（IP 隔离）───────────────────────────────
+  // 对应竞品「IP隔离」弹窗。双 tab：source=manual（自带代理）/ source=bit（比特IP）。
+  // 设计说明与数据模型见 docs/research/PROXY-ISOLATION.md。
+
+  /** 枚举与阈值（前端下拉/上限提示的唯一来源，不在前端再写一份） */
+  async 'GET /api/proxy/meta'() {
+    return {
+      sources: PROXY_SOURCES,
+      protocols: PROXY_PROTOCOLS,
+      maxPerSubnet: MAX_PER_SUBNET,
+      statuses: ['normal', 'expired', 'disabled'],
+      // 国家选项由指纹模块提供 —— 时区/语言跟着它派生，前端不重复写一份
+      countries: Object.entries(GEO_PROFILES).map(([code, g]) => ({ value: code, label: g.label })),
+    };
+  },
+
+  /** 列表 + 统计 + 网段占用（一次拿全，避免前端连发三个请求） */
+  async 'GET /api/proxy/list'(url) {
+    const p = url.searchParams;
+    return {
+      ...listProxies({
+        source: p.get('source') || undefined,
+        status: p.get('status') || undefined,
+        keyword: p.get('keyword') || undefined,
+        mallId: p.get('mallId') || undefined,
+        createdBy: p.get('createdBy') || undefined,
+        expireFrom: p.get('expireFrom') || undefined,
+        expireTo: p.get('expireTo') || undefined,
+        createdFrom: p.get('createdFrom') || undefined,
+        createdTo: p.get('createdTo') || undefined,
+        page: Number(p.get('page') ?? 1),
+        size: Number(p.get('size') ?? 20),
+      }),
+      stats: proxyStats(),
+      subnet: subnetUsage(),
+    };
+  },
+
+  /** 单条 */
+  async 'GET /api/proxy/:id'(url, params) {
+    return getProxy(params.id);
+  },
+
+  /** 新增（截图的「添加IP」） */
+  async 'POST /api/proxy/create'(url, params, body) {
+    return createProxy({ ...body, createdBy: body.createdBy ?? 'local' });
+  },
+
+  /** 修改 */
+  async 'POST /api/proxy/:id/update'(url, params, body) {
+    return updateProxy(params.id, body);
+  },
+
+  /** 一键分配（自动解绑该店铺旧代理 + /24 网段防超限） */
+  async 'POST /api/proxy/assign'(url, params, body) {
+    if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
+    if (!body.mallId) throw new ApiError(400, '缺少 mallId');
+    return assignProxies(body.ids, body.mallId, { allowSubnetOverflow: !!body.allowSubnetOverflow });
+  },
+
+  /** 解绑 / 移回池 */
+  async 'POST /api/proxy/unassign'(url, params, body) {
+    if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
+    return unassignProxies(body.ids);
+  },
+
+  /** 一键续费 */
+  async 'POST /api/proxy/renew'(url, params, body) {
+    if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
+    return renewProxies(body.ids, body.days);
+  },
+
+  /** 删除 */
+  async 'POST /api/proxy/delete'(url, params, body) {
+    if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
+    return deleteProxies(body.ids);
+  },
+
+  /**
+   * 实测出口 IP：「配置了代理」≠「真的在走代理」。
+   * 在店铺浏览器（同一个 Chromium 实例）内部真发一次请求，把出口 IP 拿回来与配置比对。
+   * 返回 verdict 而不是布尔值 —— 失败/直连/不一致/无法验证是四种不同的事，前端可分开展示。
+   */
+  async 'POST /api/proxy/verify-exit'(url, params, body) {
+    const mallId = body?.mallId ?? MALL_ID;
+    if (mallId == null || String(mallId).trim() === '') throw new ApiError(400, '缺少 mallId');
+    return verifyProxyExit({ mallId });
+  },
+
+  // ── 积分与购买（对标竞品「购买IP」弹窗）──────────────
+  // 竞品用**积分**而不是直连支付：购买 IP 只是「扣积分」这个内部动作，
+  // 支付只发生在「充值积分」一处，不必为每次购买接支付网关。
+
+  /** 定价 + 周期 + 当前余额（前端弹窗一次拿全） */
+  async 'GET /api/wallet/meta'() {
+    return {
+      balance: getBalance().balance,
+      pointsPerYuan: POINTS_PER_YUAN,
+      pointsPerIpMonth: POINTS_PER_IP_MONTH,
+      cycles: PLAN_CYCLES,
+      maxQty: MAX_PURCHASE_QTY,
+      yuanPerIpMonth: POINTS_PER_IP_MONTH / POINTS_PER_YUAN,
+      // 购买时选国家 → 决定该批 IP 的时区/语言（指纹按国家派生）
+      countries: Object.entries(GEO_PROFILES).map(([code, g]) => ({ value: code, label: g.label })),
+    };
+  },
+
+  /** 报价（对标截图那个 `9000 * 1 = 9000` 的算式） */
+  async 'GET /api/wallet/quote'(url) {
+    const p = url.searchParams;
+    return quotePurchase(Number(p.get('qty') ?? 1), p.get('cycle') || 'month');
+  },
+
+  /** 流水 */
+  async 'GET /api/wallet/ledger'(url) {
+    return { records: listLedger(Number(url.searchParams.get('limit') ?? 50)) };
+  },
+
+  /** 充值（手工录入；本工具无支付网关，也不应有 —— 需商户资质与资金合规） */
+  async 'POST /api/wallet/topup'(url, params, body) {
+    return topUp(body.points, { note: body.note });
+  },
+
+  /**
+   * 购买 IP（两步合一的对外接口）：
+   *   1. 建 N 条待生效占位记录
+   *   2. 扣积分并在**同一事务**里写过期时间
+   * 任一步失败整单回滚 —— 不能出现「钱扣了没 IP」或「有 IP 没扣钱」。
+   *
+   * 本工具没有真实供应商，所以返回的 ids 是待回填状态：
+   * 需用 `POST /api/proxy/:id/fulfill` 填入供应商下发的真实 host/port 后才可用。
+   */
+  async 'POST /api/proxy/purchase'(url, params, body) {
+    const qty = Number(body.qty ?? 1);
+    const cycle = body.cycle || 'month';
+    const country = body.country || null;
+
+    // 先报价（任何参数非法都在建记录之前拒绝，避免留下垃圾占位）
+    const quote = quotePurchase(qty, cycle);
+
+    const created = createPendingProxies({ qty, country, note: body.note });
+    try {
+      const charged = chargePurchase({ ids: created.ids, cycle, note: body.note });
+      return {
+        ok: true,
+        ids: created.ids,
+        qty: created.qty,
+        country: created.country,
+        quote,
+        charged: charged.total,
+        balance: charged.balance,
+        expireAt: charged.expireAt,
+        pending: true,
+        hint: `已扣 ${charged.total} 积分。这些代理还是待生效状态（host=${PENDING_HOST}），`
+          + '拿到供应商下发的 host/port 后用「回填」填入才会启用。',
+      };
+    } catch (e) {
+      // 扣费失败 → 删除刚建的占位，保持「要么都成，要么都不成」
+      try { deleteProxies(created.ids); } catch { /* 尽力而为 */ }
+      throw e;
+    }
+  },
+
+  /** 回填真实代理信息（供应商下发后）；回填成功才 enabled=1 */
+  async 'POST /api/proxy/:id/fulfill'(url, params, body) {
+    return fulfillProxy(params.id, body);
+  },
+
+  /**
+   * 从比特浏览器同步代理。
+   *
+   * 诚实实现：一个没装比特（或没告诉接口地址）的环境里，**没有**可导入的数据。
+   * 这里不编一个空的「同步成功」，而是明确 501 + 怎么做才能打开——
+   * 假成功会让用户以为「比特IP tab 里已经有东西了」，比报错危险得多。
+   * 真正的实现需要在 server/bit-browser.mjs 里对接比特本地 API（默认 54345）。
+   */
+  async 'POST /api/proxy/sync-bit'() {
+    if (!process.env.BIT_API_URL) {
+      throw new ApiError(
+        501,
+        '未配置比特浏览器本地 API。请在比特客户端「系统设置」里取到本地接口地址，'
+        + '设为环境变量 BIT_API_URL（如 http://127.0.0.1:54345）后重启后端。',
+      );
+    }
+    // 配置了却仍没实现：明确说清楚，不留含糊的假成功
+    throw new ApiError(
+      501,
+      '比特同步尚未实现：需按 https://doc.bitbrowser.cn 的 /browser/list 接口拉 “代理” 字段，'
+      + '映射到 proxy 表（source=bit, bitProfileId=窗口 id）。当前可用「添加IP」手工录入。',
+    );
+  },
 };
 
 // ── 简易路由匹配 ──────────────────────────────────────
@@ -1992,9 +2206,12 @@ const server = http.createServer(async (req, res) => {
     const result = await hit.handler(url, hit.params, body);
     json(res, 200, result, cors);
   } catch (e) {
+    // proxy-db.mjs 抛带 code 的业务错误（INVALID_INPUT / NOT_FOUND / SUBNET_OVERFLOW）——
+    // 映射成 4xx 并把原文透出，否则用户只会看到「内部错误」，不知道该改什么。
+    const PROXY_CODES = { INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409, INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400 };
     const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
       ? e.status
-      : 500;
+      : (PROXY_CODES[e?.code] ?? 500);
     console.error(`[unhandled ${req.method} ${req.url}]`, e);
     // 默认不回内部原文（避免泄漏路径/SQL/接口细节）；但「可操作的业务信号」必须透出，
     // 否则前端只剩「内部错误」，用户不知道该去重新登录还是等限流恢复。

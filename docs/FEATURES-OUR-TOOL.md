@@ -310,6 +310,84 @@
 | GET | `/api/categories/:catId` | 类目模板 |
 | POST | `/api/drafts` | 创建商品草稿 |
 | GET | `/api/certificates` | 资质列表 |
+| GET | `/api/proxy/meta` | IP 隔离·枚举与阈值（`sources`/`protocols`/`maxPerSubnet`/`statuses`）。前端下拉与上限提示的唯一来源，不在前端再写一份枚举 |
+| GET | `/api/proxy/list` | IP 隔离·列表 + `stats` + `subnet` 占用（一次拿全，避免前端连发三个请求）。query：`source`（manual/bit）/`status`（normal/expired/disabled）/`keyword`（ID 或 IP）/`mallId`/`createdBy`/`expireFrom`/`expireTo`/`createdFrom`/`createdTo`/`page`/`size` |
+| GET | `/api/proxy/:id` | IP 隔离·单条代理 |
+| POST | `/api/proxy/create` | IP 隔离·添加代理（截图那个「购买IP」在本工具里换成语义等价的「添加IP」）。body `{source,host,port,protocol?,username?,password?,bitProfileId?,expireAt?,note?}`；`source=bit` 必须带 `bitProfileId`；缺 host / port 越界 / 非法 protocol 或 source / 有 user 无 pass / expireAt 不可解析 → **400**。**密码不回传明文**（读出口只给 `hasAuth`） |
+| POST | `/api/proxy/:id/update` | IP 隔离·修改（只改显式传入的字段；`password` 留空 = 不改，避免「打开编辑框一保存就把密码清空」）；无字段可改 → 400 |
+| POST | `/api/proxy/assign` | IP 隔离·一键分配。body `{ids:[…], mallId}`。两条硬规则：① 同一店铺只保留 1 个代理（自动解绑旧的）；② 同一 **/24 网段**活跃代理数 ≤ `maxPerSubnet`（默认 3）——超限返回 **409** 并指出是哪几段；`allowSubnetOverflow:true` 可显式绕过（前端会弹二次确认，不静默） |
+| POST | `/api/proxy/unassign` | IP 隔离·解绑/移回池。body `{ids:[…]}`；回 `{released,ids}` |
+| POST | `/api/proxy/renew` | IP 隔离·一键续费。body `{ids:[…], days}`；以「当前过期时间与今天的**较晚者**」为基准累加（避免「已过期很久 + 续 30 天」比「今天过期 + 续 30 天」更早） |
+| POST | `/api/proxy/delete` | IP 隔离·删除。body `{ids:[…]}`；回 `{deleted,ids}` |
+| POST | `/api/proxy/verify-exit` | IP 隔离·**实测出口 IP**（「配置了」≠「真的在走」）。body `{mallId?}`（缺省用 `MALL_ID`，缺失→400）。在**该店铺的浏览器实例内部**开临时标签页访问 IP 回显服务，把实际出口 IP 拿回来与记录比对；回 `{browser, configured, exit, verdict, ok, reasons}`，`verdict` 为 `match`/`direct`/`ip-mismatch`/`country-mismatch`/`unverifiable`/`error` 之一（不是布尔值：「不一致」与「探测失败」必须能分开）。 |
+| GET | `/api/wallet/meta` | 积分与购买·定价元数据（`balance`/`pointsPerYuan`/`pointsPerIpMonth`/`cycles`/`maxQty`/`countries`）。前端购买弹窗一次拿全，**不重复写死价格** |
+| GET | `/api/wallet/quote` | 积分与购买·报价。query `qty` + `cycle`（month/quarter/halfYear/year）；回 `{ formula: '9000 × 1 = 9000', total, discount, cycle }` —— 复刻竞品「所需积分：9000 * 1 = 9000」那行算式。数量越界或周期非法 → **400** |
+| GET | `/api/wallet/ledger` | 积分与购买·流水（append-only）。query `limit`（≤500）；回 `{records:[{id,delta,balanceAfter,reason,ref,note,createdAt}]}` |
+| POST | `/api/wallet/topup` | 积分与购买·充值。body `{points, note?}`。**本工具无支付通道**：只登记积分，实际付款自行与服务商结算。非正整数/超上限 → 400 |
+| POST | `/api/proxy/purchase` | 积分与购买·购买 IP。body `{qty, cycle, country?, note?}`。**两步同一事务**：建 N 条占位记录（`host=<pending>`, `enabled=0`）+ 扣积分。扣费失败自动删占位，绝不出现「钱扣了没 IP」。积分不足 → **402**（`INSUFFICIENT_POINTS`）。返回待生效记录，需 fulfill 回填 |
+| POST | `/api/proxy/:id/fulfill` | 积分与购买·回填供应商下发的真实 host/port/user/pass。**回填成功才 `enabled=1`**；仅 `source=purchased` 的占位记录可回填，其它 → 400 |
+| POST | `/api/proxy/sync-bit` | IP 隔离·从比特浏览器同步。未设 `BIT_API_URL` → **501** 并给出设置方法；已设但未实现同样 501 并说明需对接 `/browser/list`。**不返回假成功** |
+
+**IP 隔离的生效范围（两处，缺一即漏）**：
+
+| 通道 | 实现 | 说明 |
+|---|---|---|
+| HTTP 接口（批量任务） | `server/temu-client.mjs` 的 `#req` 接 undici `ProxyAgent` | `buildClient` 从 `proxyForMall(MALL_ID)` 取该店铺代理；无代理则直连 |
+| 浏览器（登录 / 打开店铺） | `server/proxy-relay.mjs` 本地中转 → `--proxy-server` | Chromium **不支持**带认证的 SOCKS5，必须中转代填凭据；登录也走代理（否则「登录本机 IP + 操作代理 IP」是关联信号） |
+
+配套：profile 按 `mallId` 分目录（`profileDirFor`），一店一 profile；浏览器加
+`--force-webrtc-ip-handling-policy=disable_non_proxied_udp` 防 WebRTC 绕过代理漏本机 IP。
+实测证据与竞品对照见 [`research/PROXY-ISOLATION.md`](research/PROXY-ISOLATION.md)。
+
+**「配了代理」≠「真的在走代理」——实测出口 IP**（`server/proxy-exit.mjs`）：
+
+店铺卡片那张标签现在只说明**配置**（蓝色「已配置：`socks5h://host:port`」）——
+从前它是绿色的「`IP: host:port`」，而浏览器其实在直连时它也会变绿，等于 UI 在替一个
+从未被验证的事实背书。要看隔离到底生效没有，点**「验证出口」**：
+
+| verdict | 含义 |
+|---|---|
+| `match` | 代理 host（IP 形式）与实测出口一致 |
+| `direct` | 该店铺没配代理 —— 直连本机 IP 是**预期行为**，不算失败 |
+| `ip-mismatch` | 实测出口与记录里的 host 不同。两种读法：① 代理没生效（要立刻查）② 供应商是网关/轮换出口（属正常，按国家比对） |
+| `country-mismatch` | 出口国家与记录里的国家不符 —— 出口地与时区语言不一致是平台的强关联信号 |
+| `unverifiable` | 代理用域名且没标国家，无法比对（补上「国家」即可） |
+| `error` | 探针失败 —— **绝不当作通过**（这是新的静默假绿入口，门禁有断言守） |
+
+为什么必须在浏览器里测、不能在 Node 里测：undici 的 `ProxyAgent` 与浏览器的
+`--proxy-server` 是**两条独立链路**，Node 侧测通推不出浏览器走了代理 —— 那正是
+「盲复用导致实际直连、却报告已隔离」那个缺陷的场景。
+回显地址默认 `https://ipinfo.io/json`，可用 `TEMU_IP_ECHO_URL` 覆盖（国内网络与离线测试用）。
+
+**代理 IP 质量自检**（`scripts/check-proxy-quality.mjs`，`npm run check:proxy`）—— 买之前验供应商、买之后验货：
+
+```bash
+npm run check:proxy -- --proxy socks5h://user:pass@1.2.3.4:1080 --expect-country US
+npm run check:proxy -- --id 3 --webrtc   # 含 WebRTC 泄漏检测
+```
+
+测：连通性、出口 IP、归属地/ASN、**机房 vs 住宅**（ASN 启发式）、国家匹配、DNS 解析位置、
+DNS 泄漏（近似）、**WebRTC 泄漏**（真实 Chromium）、同 `/24` 占用。
+退出码 `0` 通过 / `1` 有 error / `2` 参数错误。
+⚠ 明确无法检测「是否共享池」与「IP 历史信誉」——需向供应商确认。
+
+**指纹隔离**（`server/fingerprint.mjs`）—— IP 隔离只解决网络身份，设备身份需要指纹：
+
+| 层 | 手段 | 覆盖 |
+|---|---|---|
+| 启动参数 | `--lang` `--window-size` `--accept-lang` | 语言、窗口（内核级，最稳） |
+| CDP 注入 | `Page.addScriptToEvaluateOnNewDocument` | 时区、UA、Client Hints、`hardwareConcurrency`、`deviceMemory`、屏幕、WebGL、Canvas 噪声、Audio 噪声 |
+
+三条原则：**确定性**（按 mallId 哈希派生，同店铺永远同一套，指纹漂移比不变更可疑）、
+**互异性**（不同店铺必须不同）、**地理自洽**（时区/语言由代理归属地决定）。
+档位 `TEMU_FINGERPRINT_LEVEL=full|conservative|off`（默认 full）。
+
+> 竞品实测只在用 `puppeteer-extra-plugin-stealth`（反自动化检测）+ 一个**无效的**
+> `--fingerprint` 启动参数（A/B 实测 7 项指纹零变化），**没有**真正的指纹隔离。详见
+> [`research/PROXY-ISOLATION.md`](research/PROXY-ISOLATION.md) 的「浏览器指纹隔离」附节。
+
+> ⚠ **不要混淆**：竞品顶栏的「代理中心」是**分销返佣**页（邀请码 / 10% 分成 / 提现），
+> 与 IP 隔离无关。本工具不做返佣，顶栏该项置灰并注明；IP 隔离入口在**店铺管理页的「IP管理」**。
 
 ---
 

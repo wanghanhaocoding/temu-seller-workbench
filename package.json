@@ -23,7 +23,8 @@
     "login": "node auto-login.mjs",
     "db:import": "node import-collected.mjs",
     "image:sensenova": "node sensenova-image.mjs",
-    "smoke:sensenova": "node scripts/smoke-sensenova-page.mjs"
+    "smoke:sensenova": "node scripts/smoke-sensenova-page.mjs",
+    "check:proxy": "node scripts/check-proxy-quality.mjs"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",

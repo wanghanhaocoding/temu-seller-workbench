@@ -14,7 +14,7 @@
 | [`docs/FEATURES-COMPETITOR.md`](docs/FEATURES-COMPETITOR.md) | **竞品（淘金出海）功能拆解**：15 个任务 tab 的行为/接口/复刻状态/风险、可抄的接口清单、接口解码配方、复刻优先级 |
 | [`docs/THIRD-PARTY-TOOLS.md`](docs/THIRD-PARTY-TOOLS.md) | **第三方工具调研**：市面"直接可用"的 Temu 工具（插件档/ERP 档/开源档）、三个坑、推荐组合（分工而非替换） |
 | [`docs/DEVELOPMENT-NOTES.md`](docs/DEVELOPMENT-NOTES.md) | 开发踩坑记录（反混淆、发布卡点、采集限流、销量单位等） |
-| [`docs/research/`](docs/research/) | 逆向研究原始材料：`temu-seller-api.md`（接口清单）、`login-mechanism.md`（登录机制）、`PUBLISH_VERDICT.md`、`STOCK-PRICE-FINDINGS.md`、`knowledge-base.md` |
+| [`docs/research/`](docs/research/) | 逆向研究原始材料：`temu-seller-api.md`（接口清单）、`login-mechanism.md`（登录机制）、`PUBLISH_VERDICT.md`、`STOCK-PRICE-FINDINGS.md`、`knowledge-base.md`、`PROXY-ISOLATION.md`（IP 隔离/代理池：竞品做法、我方实现、未做项） |
 
 ---
 
@@ -438,3 +438,4 @@ temu管理工具/
 | `docs/research/login-mechanism.md` | 登录机制详解 |
 | `docs/research/PUBLISH_VERDICT.md` | 发布功能最终结论 |
 | `docs/research/app-extract/` | 反混淆源码（29 个文件） |
+| `docs/research/PROXY-ISOLATION.md` | IP 隔离 / 代理池实现说明（含未做项） |

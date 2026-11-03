@@ -18,11 +18,31 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { obtainCode, chinaUserInfo, exchangeToGlobal } from './server/login.mjs';
+import { deriveFingerprint, buildInjectScript, countryFromProxy, DEFAULT_COUNTRY } from './server/fingerprint.mjs';
+import {
+  cdpAlive,
+  clearInstanceLedger,
+  closeBrowserViaCdp,
+  isInstanceCongruent,
+  readInstanceLedger,
+  writeInstanceLedger,
+} from './server/browser-instance.mjs';
 
 const CHROME = process.env.CHROME_PATH
   ?? 'C:/Users/wanghanhao/AppData/Local/Chromium/Application/chrome.exe';
+// profile 由调用方按店铺下传（server/temu-browser.mjs#profileDirFor）；单跑时用默认
 const PROFILE = process.env.TEMU_PROFILE
   ?? 'C:/Users/wanghanhao/.temu-manager/userData/7009';
+// 本地中转地址（server/proxy-relay.mjs 起的 HTTP 代理）。
+// 为什么不能直接给 Chromium socks5://user:pass@… —— Chromium 不支持带认证的 SOCKS5。
+const PROXY_SERVER = process.env.TEMU_PROXY_SERVER || null;
+
+// 指纹（登录是最先接触平台的环节，必须与后续「打开店铺」用同一套，否则同店指纹漂移）
+const FP_LEVEL = ['full', 'conservative', 'off'].includes(String(process.env.TEMU_FINGERPRINT_LEVEL || ''))
+  ? String(process.env.TEMU_FINGERPRINT_LEVEL)
+  : 'full';
+const FP_COUNTRY = process.env.TEMU_PROXY_COUNTRY || DEFAULT_COUNTRY;
+const FP = deriveFingerprint({ mallId: process.env.TEMU_MALL_ID || path.basename(PROFILE), country: FP_COUNTRY, level: FP_LEVEL });
 const PORT = Number(process.env.CDP_PORT ?? 9224);
 const LOGIN_URL = 'https://seller.kuajingmaihuo.com/login';
 
@@ -44,21 +64,56 @@ log(`账号: ${cred.loginName}`);
 
 // ── 启动浏览器 ──────────────────────────────────────
 log('\n[1/6] 启动浏览器');
-// 先关掉同端口的旧实例
-try {
-  const old = await (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(1500) })).json();
-  log('  已有实例在运行，复用');
-} catch {
+
+const launch = () => {
   const args = [
     `--user-data-dir=${PROFILE}`,
     `--remote-debugging-port=${PORT}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
-    '--window-size=1400,1000',
-    LOGIN_URL,
   ];
+  if (FP.level !== 'off') {
+    args.push(`--lang=${FP.launch.lang}`);
+    args.push(`--window-size=${FP.launch.windowSize}`);
+    args.push(`--accept-lang=${FP.launch.acceptLanguage}`);
+    log(`  指纹: ${FP.countryLabel} tz=${FP.inject.timezone} lang=${FP.launch.lang} level=${FP.level}`);
+  } else {
+    args.push('--window-size=1400,1000');
+  }
+  if (PROXY_SERVER) {
+    args.push(`--proxy-server=${PROXY_SERVER}`);
+    // WebRTC 走 UDP 会绕过 HTTP 代理直接暴露本机 IP，必须禁用
+    args.push('--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+    log(`  使用代理中转: ${PROXY_SERVER}`);
+  }
+  args.push(LOGIN_URL);
   spawn(CHROME, args, { detached: true, stdio: 'ignore' }).unref();
+  writeInstanceLedger(PROFILE, { port: PORT, proxyServer: PROXY_SERVER, startedBy: 'auto-login' });
+};
+
+// 端口上的实例必须与本次的 (profile, 代理) **完全一致**才能复用。
+// 登录是最先接触平台的环节，复用错实例的后果最严重：可能在无代理的窗口里登录，
+// 于是平台看到「本机 IP 登录、随后代理 IP 操作」——这正是最敏感的矛盾信号。
+if (await cdpAlive(PORT)) {
+  const ledger = readInstanceLedger(PROFILE, PORT);
+  if (isInstanceCongruent(ledger, PROFILE, PROXY_SERVER)) {
+    log(`  端口 ${PORT} 上的实例与本店铺一致，复用`);
+  } else {
+    log(`  端口 ${PORT} 上的实例与本店铺不一致`
+      + `（要求 profile=${PROFILE} proxy=${PROXY_SERVER ?? 'direct'}`
+      + `；实为 ${ledger ? `profile=${ledger.profileDir} proxy=${ledger.proxyServer ?? 'direct'}` : '无台账 / 非本工具启动'}）→ 关闭后重开`);
+    if (!(await closeBrowserViaCdp(PORT))) {
+      console.error('❌ 旧实例与本店铺不一致且无法关闭：拒绝复用（复用会让实际出口与报告不符）。请手动关闭该 Chromium 窗口后重试。');
+      process.exit(1);
+    }
+    clearInstanceLedger(PROFILE, PORT);
+    // 等 profile 的 SingletonLock 释放，否则新实例会以为自己「已在运行」而直接退出
+    await sleep(300);
+    launch();
+  }
+} else {
+  launch();
 }
 
 // 等端口
@@ -95,6 +150,20 @@ const ev = async (expr) => {
   return r.result?.result?.value;
 };
 const close = () => { try { ws.close(); } catch {} };
+
+// ── 注入指纹（必须在任何导航之前）──────────────────
+// Page.addScriptToEvaluateOnNewDocument 只对「之后创建的文档」生效，
+// 所以必须早于首次 location.href 赋值；否则登录页已带真实指纹上报。
+if (FP.level !== 'off') {
+  const src = buildInjectScript(FP);
+  await send('Page.enable');
+  const r = await send('Page.addScriptToEvaluateOnNewDocument', { source: src });
+  if (r.error) {
+    console.error('❌ 指纹注入失败：' + (r.error.message || JSON.stringify(r.error)));
+    process.exit(1);
+  }
+  log('  ✓ 指纹已注入（导航前）');
+}
 
 // ── 检查是否已登录 ──────────────────────────────────
 log('\n[2/6] 检查登录状态');
