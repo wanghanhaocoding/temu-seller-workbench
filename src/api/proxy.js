@@ -50,6 +50,15 @@ export function verifyProxyExit(mallId) {
   return http.post('/api/proxy/verify-exit', { mallId });
 }
 
+/**
+ * 一键体检：逐条经代理请求出口检测，结果写回池子。
+ * 不传 ids = 测全部（后端会自己排除占位/未启用）。
+ * 不选任何行、也不点按钮，就不会发起任何外网请求 —— 体检从不静默跑。
+ */
+export function healthProxies(ids) {
+  return http.post('/api/proxy/health', ids && ids.length ? { ids } : {});
+}
+
 /** 一键分配：单店铺只留 1 个（自动解绑旧的），同 /24 最多 maxPerSubnet 个 */
 export function assignProxies(ids, mallId, allowSubnetOverflow = false) {
   return http.post('/api/proxy/assign', { ids, mallId, allowSubnetOverflow });

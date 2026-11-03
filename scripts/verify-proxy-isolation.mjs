@@ -221,6 +221,39 @@ async function main() {
   try { parseUpstream('http://1.2.3.4:8080'); upstreamGuard = 'accepted'; } catch { upstreamGuard = 'rejected'; }
   check('relay.upstreamProtocolAllowlist', upstreamGuard === 'rejected', upstreamGuard, 'rejected');
 
+  // ── CONNECT 目标解析：IPv6 字面量不能被冒号切坏 ──
+  // 原先是 req.url.split(':')，`[2001:db8::1]:443` 会被切成 h='['（永远连不上），
+  // 而这种失败只在目标恰好是 IPv6 时出现，很难碰到也就很难被测到 —— 所以单独守。
+  {
+    const { parseConnectTarget } = await load('server/proxy-relay.mjs');
+    const parse = (raw) => {
+      try { return parseConnectTarget(raw); } catch { return null; }
+    };
+    const shape = (v, host, port) => !!(v && v.host === host && v.port === port);
+    // actual 直接给解析结果：失败时能一眼看出是哪一段被切坏了
+    // （曾经的写法返回 'parsed'/'threw'，结果 IPv6 被切成 '[2001:db8::1]' 时
+    //  报的是 "parsed" != "parsed"，完全看不出问题）
+    const label = (v) => (v ? JSON.stringify(v) : 'threw');
+
+    const v4 = parse('example.com:443');
+    check('relay.connectTargetHostPort', shape(v4, 'example.com', 443), label(v4), 'parsed');
+    const v6 = parse('[2001:db8::1]:8443');
+    check('relay.connectTargetIpv6Bracketed', shape(v6, '2001:db8::1', 8443), label(v6), 'parsed');
+    const v6d = parse('[::1]');
+    check('relay.connectTargetIpv6DefaultPort', shape(v6d, '::1', 443), label(v6d), 'parsed');
+    const noPort = parse('example.com');
+    check('relay.connectTargetDefaultPort', shape(noPort, 'example.com', 443), label(noPort), 'parsed');
+    // 非法输入必须明确报错，不能静默默认成 443
+    const p0 = parse('[::1]:0');
+    check('relay.connectTargetRejectsPortZero', p0 === null, label(p0), 'threw');
+    const pBig = parse('example.com:99999');
+    check('relay.connectTargetRejectsPortRange', pBig === null, label(pBig), 'threw');
+    const pEmpty = parse('');
+    check('relay.connectTargetRejectsEmpty', pEmpty === null, label(pEmpty), 'threw');
+    const pColonOnly = parse(':443');
+    check('relay.connectTargetRejectsEmptyHost', pColonOnly === null, label(pColonOnly), 'threw');
+  }
+
   // ════ B) 指纹面 ════
   {
     const m = '634418231468795';

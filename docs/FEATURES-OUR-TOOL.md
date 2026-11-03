@@ -311,14 +311,15 @@
 | POST | `/api/drafts` | 创建商品草稿 |
 | GET | `/api/certificates` | 资质列表 |
 | GET | `/api/proxy/meta` | IP 隔离·枚举与阈值（`sources`/`protocols`/`maxPerSubnet`/`statuses`）。前端下拉与上限提示的唯一来源，不在前端再写一份枚举 |
-| GET | `/api/proxy/list` | IP 隔离·列表 + `stats` + `subnet` 占用（一次拿全，避免前端连发三个请求）。query：`source`（manual/bit）/`status`（normal/expired/disabled）/`keyword`（ID 或 IP）/`mallId`/`createdBy`/`expireFrom`/`expireTo`/`createdFrom`/`createdTo`/`page`/`size` |
+| GET | `/api/proxy/list` | IP 隔离·列表 + `stats` + `subnet` 占用 + `groups` 双维度占用（一次拿全，避免前端连发三个请求）。query：`source`（manual/bit）/`status`（normal/expired/disabled）/`keyword`（ID 或 IP）/`mallId`/`createdBy`/`expireFrom`/`expireTo`/`createdFrom`/`createdTo`/`page`/`size`。记录带体检字段：`asn`/`ipType`/`exitIp`/`latencyMs`/`lastCheckedAt`/`lastCheckOk`/`lastCheckError`；**`lastCheckOk === null` 表示从未体检（不是 false）**。`groups` = `{ maxPerSubnet, subnets[], asns[], asnUnknown }`，未体检的已分配代理计入 `asnUnknown`（不归入任何 ASN 组，也不当「无风险」） |
 | GET | `/api/proxy/:id` | IP 隔离·单条代理 |
 | POST | `/api/proxy/create` | IP 隔离·添加代理（截图那个「购买IP」在本工具里换成语义等价的「添加IP」）。body `{source,host,port,protocol?,username?,password?,bitProfileId?,expireAt?,note?}`；`source=bit` 必须带 `bitProfileId`；缺 host / port 越界 / 非法 protocol 或 source / 有 user 无 pass / expireAt 不可解析 → **400**。**密码不回传明文**（读出口只给 `hasAuth`） |
 | POST | `/api/proxy/:id/update` | IP 隔离·修改（只改显式传入的字段；`password` 留空 = 不改，避免「打开编辑框一保存就把密码清空」）；无字段可改 → 400 |
-| POST | `/api/proxy/assign` | IP 隔离·一键分配。body `{ids:[…], mallId}`。两条硬规则：① 同一店铺只保留 1 个代理（自动解绑旧的）；② 同一 **/24 网段**活跃代理数 ≤ `maxPerSubnet`（默认 3）——超限返回 **409** 并指出是哪几段；`allowSubnetOverflow:true` 可显式绕过（前端会弹二次确认，不静默） |
+| POST | `/api/proxy/assign` | IP 隔离·一键分配。body `{ids:[…], mallId}`。三条规则：① 同一店铺只保留 1 个代理（自动解绑旧的）；② 同一 **/24 网段**活跃代理数 ≤ `maxPerSubnet`（默认 3）——超限返回 **409** 并指出是哪几段（硬阻塞）；③ **ASN 同源只提示不阻塞**（写进响应 `warnings`）——云厂商常成段分配，不同 /24 但同一 ASN 仍可能被归到一起，但 ASN 没有可引用的行业阈值，且「同一供应商给几个不同 /24」是常见采购方式，所以不自创一个数字去拦；`allowSubnetOverflow:true` 可显式绕过②（前端会弹二次确认，不静默）。依赖体检结果：未体检的代理没有 ASN，也就不参与③ |
 | POST | `/api/proxy/unassign` | IP 隔离·解绑/移回池。body `{ids:[…]}`；回 `{released,ids}` |
 | POST | `/api/proxy/renew` | IP 隔离·一键续费。body `{ids:[…], days}`；以「当前过期时间与今天的**较晚者**」为基准累加（避免「已过期很久 + 续 30 天」比「今天过期 + 续 30 天」更早） |
 | POST | `/api/proxy/delete` | IP 隔离·删除。body `{ids:[…]}`；回 `{deleted,ids}` |
+| POST | `/api/proxy/health` | IP 隔离·**健康巡检**。body `{ids?: number[], timeoutMs?}`；不传 `ids` = 测所有「可体检」的（`enabled=1` 且已回填；**占位/未启用一律不测** —— 测了必然失败，徒增噪声）。串行探测（并发打多个代理易被供应商当滥用）；结果写回池子（`exit_ip`/`asn`/`ip_type`/`latency_ms`/`last_checked_at`/`last_check_ok`/`last_check_error`），回 `{checked, ok, failed, results[]}`。**`country` 只在原本为空时用实测值回填 —— 绝不覆盖用户显式选择**（国家决定指纹时区/语言，不能替用户改）。失败也写回（`last_check_ok=0` + 原因），**不会静默当通过**。手动触发，**无后台定时**（发真实外网请求的频率是使用者的决定） |
 | POST | `/api/proxy/verify-exit` | IP 隔离·**实测出口 IP**（「配置了」≠「真的在走」）。body `{mallId?}`（缺省用 `MALL_ID`，缺失→400）。在**该店铺的浏览器实例内部**开临时标签页访问 IP 回显服务，把实际出口 IP 拿回来与记录比对；回 `{browser, configured, exit, verdict, ok, reasons}`，`verdict` 为 `match`/`direct`/`ip-mismatch`/`country-mismatch`/`unverifiable`/`error` 之一（不是布尔值：「不一致」与「探测失败」必须能分开）。 |
 | GET | `/api/wallet/meta` | 积分与购买·定价元数据（`balance`/`pointsPerYuan`/`pointsPerIpMonth`/`cycles`/`maxQty`/`countries`）。前端购买弹窗一次拿全，**不重复写死价格** |
 | GET | `/api/wallet/quote` | 积分与购买·报价。query `qty` + `cycle`（month/quarter/halfYear/year）；回 `{ formula: '9000 × 1 = 9000', total, discount, cycle }` —— 复刻竞品「所需积分：9000 * 1 = 9000」那行算式。数量越界或周期非法 → **400** |
@@ -359,7 +360,8 @@
 「盲复用导致实际直连、却报告已隔离」那个缺陷的场景。
 回显地址默认 `https://ipinfo.io/json`，可用 `TEMU_IP_ECHO_URL` 覆盖（国内网络与离线测试用）。
 
-**代理 IP 质量自检**（`scripts/check-proxy-quality.mjs`，`npm run check:proxy`）—— 买之前验供应商、买之后验货：
+**代理 IP 质量自检**（`scripts/check-proxy-quality.mjs`，`npm run check:proxy`）—— 买之前验供应商、买之后验货；
+分类器（ASN 提取 / 机房 vs 住宅）与后端体检共用 `server/proxy-quality.mjs`（单一真相源，不各写一份正则）：
 
 ```bash
 npm run check:proxy -- --proxy socks5h://user:pass@1.2.3.4:1080 --expect-country US

@@ -151,6 +151,15 @@ export function ensureProxyTable(handle = db) {
  */
 const ADDED_COLUMNS = [
   { name: 'country', ddl: 'country TEXT' },
+  // ── 健康巡检与归属维度所需字段（加法式，旧库自动获得）──
+  // 体检结果写回池子，才能回答「这条代理上次什么时候测过、结果如何、出口在哪个 ASN」
+  { name: 'exit_ip', ddl: 'exit_ip TEXT' },
+  { name: 'asn', ddl: 'asn TEXT' },
+  { name: 'ip_type', ddl: 'ip_type TEXT' },
+  { name: 'latency_ms', ddl: 'latency_ms INTEGER' },
+  { name: 'last_checked_at', ddl: 'last_checked_at TEXT' },
+  { name: 'last_check_ok', ddl: 'last_check_ok INTEGER' },
+  { name: 'last_check_error', ddl: 'last_check_error TEXT' },
 ];
 
 function ensureProxyColumns(handle = db) {
@@ -280,6 +289,17 @@ function mapRow(r) {
     createdBy: r.created_by ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+
+    // ── 体检结果（F4）与归属维度（F5）──
+    // 「从未体检」与「体检失败」必须能分开：lastCheckOk 为 null = 没测过，false = 测了但不通。
+    // 把它们合并成一个 falsy 值，UI 就没法区分「没验过」和「验了不行」。
+    asn: r.asn ?? null,
+    ipType: r.ip_type ?? null,
+    exitIp: r.exit_ip ?? null,
+    latencyMs: r.latency_ms ?? null,
+    lastCheckedAt: r.last_checked_at ?? null,
+    lastCheckOk: r.last_check_ok == null ? null : !!r.last_check_ok,
+    lastCheckError: r.last_check_error ?? null,
   };
 }
 
@@ -394,6 +414,18 @@ export function getProxyRow(id) {
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) throw invalidInput('[proxy] id 非正整数：' + JSON.stringify(id));
   return db.prepare('SELECT * FROM proxy WHERE id = ?').get(n) ?? null;
+}
+
+/**
+ * 可体检的代理行（enabled 且已回填真实地址），按 id 升序。
+ *
+ * 返回**原始行**（不是 mapRow 后的形状）—— `proxyUrlOf()` 需要读 `password`，
+ * 而 mapRow 故意不回传密码。巡检/分配这类要真连代理的调用方必须拿原始行。
+ */
+export function listCheckableProxies() {
+  return db.prepare(
+    'SELECT * FROM proxy WHERE enabled = 1 AND host != ? AND port > 0 ORDER BY id'
+  ).all(PENDING_HOST);
 }
 
 /**
@@ -589,15 +621,17 @@ export function assignProxies(ids, mallId, opts = {}) {
     const previous = db.prepare('SELECT id FROM proxy WHERE assigned_mall_id = ?').all(target);
     const unassigned = previous.map((r) => r.id);
 
+    // 当前活跃（未过期且已分配，且不含本次将要解绑的）——
+    // /24 与 ASN 两个维度都用它，所以提到 if 外面，不在两个分支里各查一遍
+    const active = db.prepare(
+      'SELECT id, host, asn, assigned_mall_id, enabled, expire_at FROM proxy WHERE assigned_mall_id IS NOT NULL AND enabled = 1'
+    ).all().filter((r) => !r.expire_at || Date.parse(r.expire_at) > Date.now())
+      .filter((r) => !unassigned.includes(r.id));
+
     // 规则 2：网段占用检查（把「将分配」的也计入）
     if (!opts.allowSubnetOverflow) {
-      const active = db.prepare(
-        'SELECT id, host, assigned_mall_id, enabled, expire_at FROM proxy WHERE assigned_mall_id IS NOT NULL AND enabled = 1'
-      ).all().filter((r) => !r.expire_at || Date.parse(r.expire_at) > Date.now());
-      // 将要解绑的不算占用
-      const remain = active.filter((r) => !unassigned.includes(r.id));
       const counts = new Map();
-      for (const r of remain) {
+      for (const r of active) {
         const k = subnetKey(r.host);
         counts.set(k, (counts.get(k) ?? 0) + 1);
       }
@@ -624,6 +658,21 @@ export function assignProxies(ids, mallId, opts = {}) {
       }
     }
 
+    // 规则 3（**提示，不阻塞**）：ASN 同源。
+    // 云厂商常成段分配 —— 不同 /24 但同一 ASN 仍可能被平台归到一起，只按 /24 去重会漏掉。
+    // 但不设硬上限：/24 的 3 是从行业惯例取的值，ASN 没有可引用的阈值；
+    // 而且「同一家供应商给几个不同 /24」是常见且合理的采购方式，自己发明一个数字去拦人不合适。
+    // 所以把数量和风险摆出来，判断留给使用者。
+    const activeAsn = new Map();
+    for (const r of active) if (r.asn) activeAsn.set(r.asn, (activeAsn.get(r.asn) ?? 0) + 1);
+    const sameAsn = [];
+    for (const id of list) {
+      const row = getProxyRow(id);
+      if (!row?.asn) continue;
+      const used = activeAsn.get(row.asn) ?? 0;
+      if (used > 0) sameAsn.push(`${row.asn}（已有 ${used} 条活跃，本次再分配 #${row.id}）`);
+    }
+
     if (unassigned.length) {
       console.log('[write-manifest] UPDATE proxy SET assigned_mall_id = NULL WHERE id IN ('
         + unassigned.join(',') + ') @ ' + db.name);
@@ -640,7 +689,7 @@ export function assignProxies(ids, mallId, opts = {}) {
 
     const assigned = db.prepare('SELECT * FROM proxy WHERE id IN (' + list.map(() => '?').join(',') + ')')
       .all(...list).map(mapRow);
-    return { mallId: target, unassigned, assigned };
+    return { mallId: target, unassigned, assigned, sameAsn };
   });
 
   const result = tx();
@@ -649,6 +698,11 @@ export function assignProxies(ids, mallId, opts = {}) {
   }
   const expiredCount = result.assigned.filter((r) => r.expired).length;
   if (expiredCount) warnings.push('其中有 ' + expiredCount + ' 条已过期，不会生效');
+  // ASN 同源只提示：同一家供应商的多个不同 /24 常属同一 ASN，这本身不是错，只是关联风险更高
+  if (result.sameAsn?.length) {
+    warnings.push('ASN 同源：' + result.sameAsn.join('；')
+      + '。不同 /24 但同一 ASN 仍可能被平台归到一起，建议错开供应商或错开 ASN（此项只提示、不阻止分配）');
+  }
   return { ...result, warnings };
 }
 
@@ -673,27 +727,56 @@ export function deleteProxies(ids) {
   return { deleted: info.changes, ids: list };
 }
 
-/** 网段占用概览（前端显示 / 分配前自检） */
-export function subnetUsage() {
+/**
+ * 归属维度占用概览：**双维度**（/24 网段 与 ASN）。
+ *
+ * 为什么加 ASN：知识库已点名「同运营商不同网段仍可能被关联」—— 云厂商常成段分配，
+ * 只按 /24 去重会漏掉「不同 /24 但同一 ASN」这种情况。
+ * 但 
+ * **ASN 不设硬上限**：/24 的 3 是从行业惯例取的值，ASN 没有可引用的阈值，
+ * 而且「同一供应商给多个不同 /24」是常见且合理的（自己发明一个数字去拦人不合适）。
+ * 所以只把数量和风险摆出来，判由人做。
+ */
+export function groupUsage() {
   const nowIso = new Date().toISOString();
   const rows = db.prepare(
-    `SELECT id, host, assigned_mall_id FROM proxy
+    `SELECT id, host, asn, assigned_mall_id FROM proxy
      WHERE assigned_mall_id IS NOT NULL AND enabled = 1 AND (expire_at IS NULL OR expire_at > ?)`
   ).all(nowIso);
 
-  const map = new Map();
-  for (const r of rows) {
-    const k = subnetKey(r.host);
-    if (!map.has(k)) map.set(k, { subnet: k, count: 0, mallIds: [], proxyIds: [] });
-    const e = map.get(k);
+  const subnets = new Map();
+  const asns = new Map();
+  const push = (map, key, keyName, r) => {
+    if (!map.has(key)) map.set(key, { [keyName]: key, count: 0, mallIds: [], proxyIds: [] });
+    const e = map.get(key);
     e.count += 1;
     e.mallIds.push(r.assigned_mall_id);
     e.proxyIds.push(r.id);
+  };
+
+  let asnUnknown = 0;
+  for (const r of rows) {
+    push(subnets, subnetKey(r.host), 'subnet', r);
+    // 没体检过就没有 ASN —— 计入 asnUnknown，不归到任何 ASN 组（更不能当成“无风险”）
+    if (r.asn) push(asns, r.asn, 'asn', r);
+    else asnUnknown += 1;
   }
+
   return {
     maxPerSubnet: MAX_PER_SUBNET,
-    subnets: [...map.values()].sort((a, b) => b.count - a.count),
-    overflow: [...map.values()].filter((e) => e.count > MAX_PER_SUBNET).map((e) => e.subnet),
+    subnets: [...subnets.values()].sort((a, b) => b.count - a.count),
+    asns: [...asns.values()].sort((a, b) => b.count - a.count),
+    asnUnknown,
+  };
+}
+
+/** 网段占用概览（前端显示 / 分配前自检）—— 与 groupUsage 同一份计算，不另写一遍 */
+export function subnetUsage() {
+  const g = groupUsage();
+  return {
+    maxPerSubnet: g.maxPerSubnet,
+    subnets: g.subnets,
+    overflow: g.subnets.filter((e) => e.count > MAX_PER_SUBNET).map((e) => e.subnet),
   };
 }
 
@@ -770,6 +853,46 @@ export function fulfillProxy(id, info = {}) {
   db.prepare(
     'UPDATE proxy SET host = ?, port = ?, protocol = ?, username = ?, password = ?, enabled = 1, updated_at = ? WHERE id = ?'
   ).run(host, port, protocol, username, password, now, Number(id));
+  return getProxy(id);
+}
+
+/**
+ * 写回体检结果（健康巡检 F4）。
+ *
+ * 一条铁律：**`country` 只在原本为空时用实测值回填，绝不覆盖用户显式选择。**
+ * 国家决定指纹的时区/语言（`countryFromProxy` → `deriveFingerprint`），
+ * 悄悄改它等于替用户改了指纹口径 —— 那是不能替用户做的决定。
+ *
+ * @param {number} id
+ * @param {object} result probeProxyQuality() 的返回值
+ */
+export function recordProxyHealth(id, result = {}) {
+  const row = getProxyRow(id);
+  if (!row) throw notFound('代理不存在：' + id);
+
+  const now = new Date().toISOString();
+  const ok = !!result.ok;
+  const sets = [];
+  const args = [];
+  const set = (col, val) => { sets.push(col + ' = ?'); args.push(val); };
+
+  set('last_checked_at', now);
+  set('last_check_ok', ok ? 1 : 0);
+  set('last_check_error', ok ? null : String(result.error ?? '未知原因').slice(0, 300));
+  if (ok) {
+    set('exit_ip', optionalText('exitIp', result.ip, 64));
+    set('asn', optionalText('asn', result.asn, 32));
+    set('ip_type', optionalText('ipType', result.ipType, 16));
+    set('latency_ms', Number.isFinite(result.latencyMs) ? Math.round(result.latencyMs) : null);
+    // 只回填空值；且实测国家非法（非两位码）时宁可不写，不让一次体检写回把整条记录搞坏
+    const cc = result.country == null ? '' : String(result.country).trim().toUpperCase();
+    if (!row.country && /^[A-Z]{2}$/.test(cc)) set('country', cc);
+  }
+  set('updated_at', now);
+
+  console.log('[write-manifest] UPDATE proxy SET ' + sets.map((s) => s.split(' = ')[0]).join(', ')
+    + ' WHERE id = ' + Number(id) + ' @ ' + db.name);
+  db.prepare('UPDATE proxy SET ' + sets.join(', ') + ' WHERE id = ?').run(...args, Number(id));
   return getProxy(id);
 }
 

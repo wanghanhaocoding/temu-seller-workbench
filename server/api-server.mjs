@@ -55,7 +55,9 @@ import {
   listProxies, getProxy, createProxy, updateProxy, renewProxies,
   assignProxies, unassignProxies, deleteProxies, subnetUsage, proxyStats,
   proxyForMall, proxyUrlOf, createPendingProxies, fulfillProxy, isPending,
+  getProxyRow, recordProxyHealth, listCheckableProxies, groupUsage,
 } from './proxy-db.mjs';
+import { probeProxyQuality } from './proxy-quality.mjs';
 import {
   POINTS_PER_YUAN, POINTS_PER_IP_MONTH, PLAN_CYCLES, MAX_PURCHASE_QTY,
   getBalance, topUp, listLedger, quotePurchase, chargePurchase,
@@ -1908,6 +1910,8 @@ const routes = {
       }),
       stats: proxyStats(),
       subnet: subnetUsage(),
+      // 归属维度占用（/24 与 ASN 双维度；未体检的已分配代理计入 asnUnknown）
+      groups: groupUsage(),
     };
   },
 
@@ -1949,6 +1953,55 @@ const routes = {
   async 'POST /api/proxy/delete'(url, params, body) {
     if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
     return deleteProxies(body.ids);
+  },
+
+  /**
+   * 健康巡检：逐条经代理请求出口检测，把结果写回池子（`server/proxy-quality.mjs`）。
+   *
+   * 为什么是**手动触发**而不是后台定时：探测会发起真实外网请求，
+   * 频率是使用者的决定 —— 这里不替他定一个数字，也不在后台悄悄跑（那会变成看不见的网络活动）。
+   *
+   * body：`{ ids?: number[], timeoutMs?: number }`。
+   * 不传 ids = 测所有「可体检」的（enabled 且已回填）；占位/未启用的一律不测 ——
+   * 它们本来就不可用，测了只会得到一个必然的失败，徒增噪声。
+   */
+  async 'POST /api/proxy/health'(url, params, body) {
+    const ids = Array.isArray(body?.ids) ? body.ids : null;
+    const timeoutMs = Number.isFinite(body?.timeoutMs)
+      ? Math.min(Math.max(Number(body.timeoutMs), 2000), 30000)
+      : 15000;
+
+    // proxyUrlOf 需要原始行（含 password），不能用 mapRow 后的形状
+    const targets = (ids && ids.length
+      ? ids.map((id) => getProxyRow(id))
+      : listCheckableProxies()
+    ).filter(Boolean).filter((row) => !isPending(row) && row.enabled);
+
+    const results = [];
+    // 串行：并发打多个代理容易被供应商当成滥用，且失败原因会互相干扰
+    for (const row of targets) {
+      const probe = await probeProxyQuality(proxyUrlOf(row), { timeoutMs });
+      const saved = recordProxyHealth(row.id, probe);
+      results.push({
+        id: row.id,
+        ok: probe.ok,
+        error: probe.error,
+        ip: probe.ip,
+        country: probe.country,
+        asn: probe.asn,
+        ipType: probe.ipType,
+        latencyMs: probe.latencyMs,
+        // 落库后的实际值：country 可能被回填（原本为空时），前端要看真值
+        countryAfter: saved.country,
+      });
+    }
+
+    return {
+      checked: results.length,
+      ok: results.filter((r) => r.ok).length,
+      failed: results.filter((r) => !r.ok).length,
+      results,
+    };
   },
 
   /**

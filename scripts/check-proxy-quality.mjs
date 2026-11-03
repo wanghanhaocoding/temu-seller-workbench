@@ -38,6 +38,8 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { startRelay } from '../server/proxy-relay.mjs';
 import { toUndiciProxyUrl } from '../server/temu-client.mjs';
+// 分类器与后端体检共用同一份实现（单一真相源）：否则「脚本说住宅、池子里记机房」会各说各话
+import { asnFromOrg, classifyIpType } from '../server/proxy-quality.mjs';
 
 const CHROME = process.env.CHROME_PATH
   ?? 'C:/Users/wanghanhao/AppData/Local/Chromium/Application/chrome.exe';
@@ -156,7 +158,11 @@ async function checkEgress(proxyUrl) {
   const country = String(info.country ?? '').toUpperCase();
   const isV6 = net.isIPv6(ip);
 
-  results.proxy = { ip, country, city: info.city ?? null, region: info.region ?? null, org: org || null, timezone: info.timezone ?? null, latencyMs: ms };
+  results.proxy = {
+    ip, country, city: info.city ?? null, region: info.region ?? null, org: org || null,
+    asn: asnFromOrg(org), ipType: classifyIpType(org),
+    timezone: info.timezone ?? null, latencyMs: ms,
+  };
 
   record('出口 IP', 'info', `${ip}${isV6 ? '（IPv6）' : ''}`);
   record('归属地', 'info', `${country} ${info.region ?? ''} ${info.city ?? ''}`.trim());
@@ -169,12 +175,12 @@ async function checkEgress(proxyUrl) {
     record('国家匹配', 'ok', `与期望一致（${country}）`);
   }
 
-  // 机房 vs 住宅：启发式，不绝对
-  const DC_HINTS = /(hosting|datacenter|data center|cloud|server|vps|colo|amazon|aws|google|azure|digitalocean|linode|vultr|ovh|hetzner|alibaba|tencent|oracle)/i;
-  if (DC_HINTS.test(org)) {
+  // 机房 vs 住宅：启发式，不绝对（分类器与后端共用，见 server/proxy-quality.mjs）
+  const ipType = classifyIpType(org);
+  if (ipType === 'datacenter') {
     record('IP 类型', 'error',
       `疑似机房/云厂商 IP（${org}）—— 真实卖家不该从数据中心出口操作后台，这是风险信号`);
-  } else if (/(unicom|telecom|mobile|broadband|communications|telekom|verizon|comcast|at&t|ntt|kddi|china net|isp)/i.test(org)) {
+  } else if (ipType === 'isp') {
     record('IP 类型', 'ok', `疑似运营商/住宅宽带（${org}）`);
   } else {
     record('IP 类型', 'warn', `无法判断（${org || '未知'}）—— 请向供应商确认是否为住宅 IP`);

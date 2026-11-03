@@ -72,6 +72,15 @@
         class="px-subnet-alert"
         :message="`网段超限：${subnet.overflow.join('、')} 超过 ${subnet.maxPerSubnet} 个活跃店铺，建议重新分配`"
       />
+      <!-- ASN 维度只展示、不阻断：/24 的 3 有行业惯例，ASN 没有可引用的阈值，
+           而「同一供应商给几个不同 /24」本就是常见采购方式 -->
+      <a-alert
+        v-if="(groups.asns && groups.asns.length) || groups.asnUnknown"
+        type="info"
+        show-icon
+        class="px-subnet-alert"
+        :message="asnSummary"
+      />
     </div>
 
     <!-- ── 操作条（对标竞品：添加IP / 一键分配 / 一键续费 / 移入到 / 删除）── -->
@@ -83,6 +92,9 @@
         <a-button :disabled="!selected.length" @click="openRenew">一键续费</a-button>
         <a-button :disabled="!selected.length" @click="doUnassign">移入到（解绑）</a-button>
         <a-button danger :disabled="!selected.length" @click="doDelete">删除</a-button>
+        <a-button :loading="checking" :disabled="!rows.length" @click="doHealth">
+          {{ selected.length ? `体检选中（${selected.length}）` : '体检全部' }}
+        </a-button>
         <a-button v-if="tab === 'bit'" :loading="syncing" @click="syncFromBit">从比特同步</a-button>
       </a-space>
       <span class="px-selected">
@@ -99,7 +111,7 @@
       :pagination="pagination"
       row-key="id"
       size="small"
-      :scroll="{ x: 1080 }"
+      :scroll="{ x: 1380 }"
       @change="onTableChange"
     >
       <template #bodyCell="{ column, record }">
@@ -122,6 +134,21 @@
         </template>
         <template v-else-if="column.key === 'country'">
           <span>{{ record.country || '-' }}</span>
+        </template>
+        <template v-else-if="column.key === 'asn'">
+          <span class="px-sub">{{ record.asn || '—' }}</span>
+        </template>
+        <template v-else-if="column.key === 'health'">
+          <!-- 「未体检」与「体检不通」必须能分开：前者是没验过，后者是验了不行 -->
+          <span v-if="record.lastCheckOk === null" class="px-sub">未体检</span>
+          <span v-else-if="record.lastCheckOk">
+            <span class="px-ok">正常{{ record.latencyMs != null ? ` ${record.latencyMs}ms` : '' }}</span>
+            <div class="px-sub">出口 {{ record.exitIp || '—' }}{{ record.ipType ? ` · ${ipTypeLabel(record.ipType)}` : '' }}</div>
+          </span>
+          <span v-else>
+            <span class="px-danger">不通</span>
+            <div class="px-sub">{{ record.lastCheckError || '未知原因' }}</div>
+          </span>
         </template>
         <template v-else-if="column.key === 'subnet'">
           <span class="px-sub">{{ record.subnet }}</span>
@@ -327,7 +354,20 @@ const page = ref(1);
 const size = ref(20);
 const stats = ref({ total: 0, normal: 0, expired: 0, disabled: 0, assigned: 0, bySource: {} });
 const subnet = ref({ maxPerSubnet: 3, subnets: [], overflow: [] });
+const groups = ref({ subnets: [], asns: [], asnUnknown: 0 });
+const checking = ref(false);
 const selected = ref([]);
+
+/** ASN 维度摘要：把“风险更高”和“还没测过”分清楚，后者不是“无风险” */
+const asnSummary = computed(() => {
+  const parts = (groups.value.asns ?? []).map((a) => `${a.asn} × ${a.count}`);
+  const unknown = groups.value.asnUnknown ?? 0;
+  const head = parts.length ? `ASN 维度活跃：${parts.join('、')}` : 'ASN 维度：暂无已体检的活跃代理';
+  const tail = unknown ? `；另有 ${unknown} 条未体检（没有 ASN 记录，不代表无风险）` : '';
+  return `${head}${tail}。不同 /24 但同一 ASN 仍可能被平台归到一起，建议错开供应商或 ASN（只提示，不阻止分配）`;
+});
+
+const ipTypeLabel = (t) => ({ datacenter: '疑似机房', isp: '疑似住宅/运营商', unknown: '类型未知' }[t] ?? t);
 
 const pagination = computed(() => ({
   current: page.value,
@@ -367,6 +407,7 @@ async function reload(toPage) {
     total.value = res.total ?? 0;
     stats.value = res.stats ?? stats.value;
     subnet.value = res.subnet ?? subnet.value;
+    groups.value = res.groups ?? groups.value;
     // 选中项在新结果里已不存在的剔除，避免"看不见却被操作"
     const alive = new Set(rows.value.map((r) => r.id));
     selected.value = selected.value.filter((id) => alive.has(id));
@@ -402,6 +443,8 @@ const columns = [
   { key: 'expireAt', title: '过期时间', width: 190 },
   { key: 'country', title: '国家', width: 80 },
   { key: 'subnet', title: '网段', width: 130 },
+  { key: 'asn', title: 'ASN', width: 110 },
+  { key: 'health', title: '体检', width: 190 },
   { key: 'status', title: '状态', width: 100 },
   { key: 'note', title: '备注', dataIndex: 'note', width: 150, ellipsis: true },
   { key: 'createdBy', title: '创建人', dataIndex: 'createdBy', width: 100 },
@@ -646,6 +689,28 @@ async function doRenew() {
    诚实实现：不做「假装打通」的假同步。比特的本地 API 需要本机装了比特客户端并拿到
    它的接口地址，这里没有该信息时明确拒绝并说明怎么做，而不是返回一个空的成功。 */
 const syncing = ref(false);
+
+/**
+ * 一键体检（打真实外网请求，所以只在用户点按钮时跑，绝不自启动）。
+ * 失败也如实汇报：`不通` 是有效结果，不能被静默吞成「看着还行」。
+ */
+async function doHealth() {
+  checking.value = true;
+  try {
+    const ids = selected.value.length ? [...selected.value] : undefined;
+    const r = await api.healthProxies(ids);
+    const bad = r?.failed ?? 0;
+    if (bad) message.warning(`体检完成：${r.ok}/${r.checked} 可用，${bad} 条不通（详情看「体检」列）`);
+    else message.success(`体检完成：${r.ok}/${r.checked} 全部可用`);
+    await reload();
+    emit('changed');
+  } catch (e) {
+    message.error(e?.message || '体检失败');
+  } finally {
+    checking.value = false;
+  }
+}
+
 async function syncFromBit() {
   syncing.value = true;
   try {
@@ -695,6 +760,7 @@ watch(
 .px-muted { color: #bfbfbf; }
 .px-warn { color: #cf1322; }
 .px-danger { color: #cf1322; }
+.px-ok { color: #389e0d; }
 .px-mb { margin-bottom: 8px; }
 .px-hint { font-size: 12px; color: #8c8c8c; margin-top: 2px; }
 .px-empty { padding: 32px 0; text-align: center; color: #bfbfbf; }

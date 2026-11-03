@@ -212,6 +212,43 @@ function expandIPv6(addr) {
 }
 
 /**
+ * 解析 CONNECT 的目标地址。
+ *
+ * 为什么单独一个函数并导出：原先是 `req.url.split(':')` —— 碰到 IPv6 字面量
+ * （`[2001:db8::1]:443`）会被切成 `h='['`，得到一个永远连不上的目标。
+ * 而且这种失败只在「目标恰好是 IPv6 字面量」时才出现，很难碰到也就很难被测到，
+ * 所以把解析拆出来单独守。
+ *
+ * 规则：IPv6 字面量按 RFC 3986 必须带方括号，先处理这一种；
+ * 其余按**最后一个**冒号切 host/port（域名与 IPv4 都不会含裸冒号）。
+ *
+ * @param {string} raw 如 `example.com:443` / `[2001:db8::1]:8443` / `example.com`
+ * @returns {{host:string, port:number}}
+ */
+export function parseConnectTarget(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) throw new Error('CONNECT 目标为空');
+
+  const bad = (p) => {
+    const n = Number(p);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('CONNECT 端口非法：' + p);
+    return n;
+  };
+
+  const brackets = /^\[([^\]]+)\](?::(.+))?$/.exec(s);
+  if (brackets) {
+    if (!brackets[1]) throw new Error('CONNECT IPv6 字面量为空');
+    return { host: brackets[1], port: brackets[2] == null ? 443 : bad(brackets[2]) };
+  }
+
+  const i = s.lastIndexOf(':');
+  if (i === -1) return { host: s, port: 443 };          // 只有主机名，默认 443
+  const host = s.slice(0, i);
+  if (!host) throw new Error('CONNECT 主机名为空：' + s);
+  return { host, port: bad(s.slice(i + 1)) };
+}
+
+/**
  * 启动本地中转，返回 `{ port, url, close }`。
  *
  * 监听 127.0.0.1 的随机空闲端口（让系统分配，避免固定端口冲突）。
@@ -273,16 +310,16 @@ export function startRelay(upstreamUrl) {
 
   // CONNECT 隧道：https:// 全走这里
   server.on('connect', (req, clientSock, head) => {
-    let host; let port;
+    let target;
     try {
-      const [h, p] = req.url.split(':');
-      host = h;
-      port = Number(p || 443);
-    } catch {
+      target = parseConnectTarget(req.url);
+    } catch (e) {
+      // 明确了 400（而不是默默断掉）：否则客户端只能看到一个“什么都没发生”
+      try { clientSock.write('HTTP/1.1 400 Bad Request\r\n\r\n' + e.message); } catch { /* 已断 */ }
       clientSock.destroy();
       return;
     }
-    connectViaSocks5(upstream, host, port).then((sock) => {
+    connectViaSocks5(upstream, target.host, target.port).then((sock) => {
       tunnels.add(sock);
       sock.on('close', () => tunnels.delete(sock));
       clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
