@@ -183,9 +183,15 @@ async function checkEgress(proxyUrl) {
   const ipType = classifyIpType(org);
   if (ipType === 'datacenter') {
     record('IP 类型', 'error',
-      `疑似机房/云厂商 IP（${org}）—— 真实卖家不该从数据中心出口操作后台，这是风险信号`);
+      `org 命中机房/云厂商关键词（${org}）—— 真实卖家不该从数据中心出口操作后台，这是风险信号`);
   } else if (ipType === 'isp') {
-    record('IP 类型', 'ok', `疑似运营商/住宅宽带（${org}）`);
+    // 只降到 info：本项实际只知道「org 字符串里含 telecom/unicom 这类词」——
+    // 区分不了运营商的住宅线与机房段（两者同属一个 ASN、同一个名字）。
+    // 实测反例：两条 China Telecom 的 IP，百度「应用场景」都是 IDC，这里却会判 isp 并给绿勾。
+    // 权威判定只能靠第三方 IP 库，所以这里只陈实情并给出自查动作。
+    record('IP 类型', 'info',
+      `org 含运营商关键词（${org}）—— 无法区分住宅还是机房（运营商的机房段也叫 China Telecom）。`
+      + '请自行核实：百度搜「ip查询」输入该 IP，看「应用场景」，写「家庭宽带」才是住宅');
   } else {
     record('IP 类型', 'warn', `无法判断（${org || '未知'}）—— 请向供应商确认是否为住宅 IP`);
   }

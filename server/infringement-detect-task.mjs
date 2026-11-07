@@ -3,7 +3,7 @@
  *
  * 竞品里这两个任务的判定文本来自**它自家服务端**的 AI 文本生成接口
  * （`temu/task_ai/generate_text`，L2'：客户端无模型无算力），因此本地实现走
- * server/ai-judge.mjs 的本地判定通道（provider: doubao-web / ark / fixture）。
+ * server/ai-judge.mjs 的本地判定通道（provider: vlm / doubao-web / ark / fixture）。
  * **这是 plan.deviations D1（AI 提供方替换）**：只替换提供方，prompt 形状、返回 JSON 形状
  * （`infringement_index`）、分档边界、统计字段、队列语义全部与契约一致；提供方本身不等价。
  * 判定通道的可用性口径与「绝不伪造 index」的硬约束见 server/ai-judge.mjs 头部注释。

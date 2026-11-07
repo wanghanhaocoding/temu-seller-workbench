@@ -12,7 +12,8 @@
  *     队列语义 —— 全部与契约一致；
  *   · **不声称提供方等价**：契约里是竞品服务端算力，这里是工作区本地通道 / 离线夹具。
  *
- * 三值 provider（D1，JUDGE_PROVIDERS）：
+ * 四值 provider（D1，JUDGE_PROVIDERS）：
+ *   · vlm        —— 外部 VLM 通道（openai / anthropic 协议），**唯一能真跑出判定的通道**
  *   · doubao-web —— 复用 server/doubao-web.mjs 的 CDP 连接与登录态探测原语
  *   · ark        —— 复用 server/pod-image/config.mjs 的 resolveArkKey（火山方舟 Key）
  *   · fixture    —— 离线确定性夹具：sha1(key) 前 4 字节 % 101，不联网、**可复现**
@@ -21,9 +22,10 @@
  * **任何情况下都不得返回编造的 index**，也绝不在任务里写「判定失败就当作正常」。
  * 现状说明（不粉饰）：doubao-web / ark 目前只做到「能力探测 + 显式报错」——工作区既有的
  * 两条本地 AI 通道都是**出图**通道（豆包网页版出图、方舟 images/generations），没有
- * 「图片 → 侵权判定文本」的适配器；硬凑一个不存在的适配器就等于伪造判定分，所以宁可
- * 报错并让使用者改用 provider=fixture 离线演练。fixture 的判定分只用于演练/自检，
- * 任务日志里会显式标注来源（见 server/infringement-detect-task.mjs）。
+ * 「图片 → 侵权判定文本」的适配器；硬凑一个不存在的适配器就等于伪造判定分，所以这两条
+ * 保留为显式报错。要真判定用 provider=vlm（需配 key，见 resolveVlmConfig）；
+ * fixture 的判定分只用于演练/自检，任务日志里会显式标注来源
+ * （见 server/infringement-detect-task.mjs）。
  *
  * 分档边界（D2：两套边界**分开实现、不得归一化**）：
  *   §2.8 classifyDirIndex    —— 0..50 正常 / 60<i<=70 疑似 / 0<i<=100 侵权（51–60 落侵权档）
@@ -39,25 +41,181 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { doubaoStatus } from './doubao-web.mjs';
-import { resolveArkKey } from './pod-image/config.mjs';
+import { resolveArkKey, readConfigFile } from './pod-image/config.mjs';
 
-// ── provider 抽象（D1：doubao-web / ark / fixture 三值）──────────────
+// ── provider 抽象（D1：doubao-web / ark / vlm / fixture）────────────
 
 export const PROVIDER_DOUBAO_WEB = 'doubao-web';
 export const PROVIDER_ARK = 'ark';
 export const PROVIDER_FIXTURE = 'fixture';
+/** 外部 VLM 通道：两种协议，图片 → 侵权判定文本。见 resolveVlmConfig */
+export const PROVIDER_VLM = 'vlm';
 
-/** 三值提供方（顺序即前端 select 的展示顺序）；label 只用于展示 */
+/** 可选提供方（顺序即前端 select 的展示顺序）；label 只用于展示 */
 export const JUDGE_PROVIDERS = [
+  { value: PROVIDER_VLM, label: '外部 VLM（OpenAI / Anthropic 协议；需配 VLM_API_KEY 等）' },
   { value: PROVIDER_DOUBAO_WEB, label: '豆包网页版（本地通道；需先登录一次豆包）' },
   { value: PROVIDER_ARK, label: '火山方舟 API（本地通道；需 Ark Key，按量付费）' },
   { value: PROVIDER_FIXTURE, label: '离线夹具（确定性哈希，不联网、不调模型；仅演练/自检）' },
 ];
 
-/** 默认提供方：与 POD 出图一致，优先走免费且已有登录态的豆包网页版 */
-export const DEFAULT_JUDGE_PROVIDER = PROVIDER_DOUBAO_WEB;
+/**
+ * 默认提供方 = vlm。
+ *
+ * 为什么不再默认豆包网页版：它和 ark 都**只实现了「出图」**，没有
+ * 「图片 → 判定文本」适配器，选它们只会拿到明确的报错（那是正确的，但无用）。
+ * vlm 是唯一能真跑出判定的通道；未配置时也会给可操作的错，而不是「通道已损坏」。
+ */
+export const DEFAULT_JUDGE_PROVIDER = PROVIDER_VLM;
+
+// ── 外部 VLM 通道：配置 ──────────────────────────────────
+//
+// 为什么需要它：契约 §2.8 / §2.9 的判定文本本来来自**竞品服务端**（L2'，客户端不含
+// 模型也不含算力）。本模块只替换**提供方** —— prompt（buildJudgePrompt）、
+// 返回 JSON 形状（infringement_index）、分档边界、统计字段全部与契约一致。
+//
+// 两种协议（与 collectbox-guard 技能的多通道一致，便于复用同一把 key）：
+//   openai    → POST {base}/chat/completions，Authorization: Bearer <key>
+//   anthropic → POST {base}/v1/messages，x-api-key: <key> + anthropic-version
+// 图片两种传法：url（直接给链接，最快）/ base64（本地读文件转 data URL）
+//
+// 为什么不读 Pi 的 models.json：那是**别的工具的凭证库**。本工具走自己的
+// `data/ai-config.json`（与 Ark Key 同一处，0o600），边界清晰、可单独撤销。
+
+/** 预置通道；自定义网关用 VLM_BASE_URL + VLM_PROTOCOL + VLM_MODEL 覆盖 */
+export const VLM_PRESETS = Object.freeze({
+  stepfun: { protocol: 'openai', baseUrl: 'https://api.stepfun.com/step_plan/v1', model: 'step-5-preview' },
+  openai: { protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+});
+
+const VLM_PROTOCOLS = ['openai', 'anthropic'];
+const VLM_IMG_MODES = ['url', 'base64'];
+
+/**
+ * 解析外部 VLM 配置。优先级：环境变量 > data/ai-config.json > 预置。
+ *
+ * @returns {{presetName,protocol,baseUrl,model,apiKey,imgMode,timeoutMs,missing,configured}}
+ *   `missing` 列出还缺哪些项（供报错文案直接用），`configured` 为 missing 为空。
+ */
+export function resolveVlmConfig() {
+  const cfg = readConfigFile();
+  const envOf = (k) => String(process.env[k] ?? '').trim();
+  const fileOf = (k) => String(cfg?.[k] ?? '').trim();
+  const pick = (ek, fk) => envOf(ek) || fileOf(fk);
+
+  const presetName = (pick('VLM_PRESET', 'vlmPreset') || 'stepfun').toLowerCase();
+  const preset = VLM_PRESETS[presetName] ?? null;
+  const protocol = (pick('VLM_PROTOCOL', 'vlmProtocol') || preset?.protocol || 'openai').toLowerCase();
+  const baseUrl = (pick('VLM_BASE_URL', 'vlmBaseUrl') || preset?.baseUrl || '').replace(/\/+$/, '');
+  const model = pick('VLM_MODEL', 'vlmModel') || preset?.model || '';
+  const apiKey = pick('VLM_API_KEY', 'vlmApiKey');
+  const imgMode = (pick('VLM_IMG_MODE', 'vlmImgMode') || 'url').toLowerCase();
+  const timeoutMs = Number(pick('VLM_TIMEOUT_MS', 'vlmTimeoutMs') || 60000) || 60000;
+
+  const missing = [];
+  if (!apiKey) missing.push('VLM_API_KEY');
+  if (!baseUrl) missing.push('VLM_BASE_URL');
+  if (!model) missing.push('VLM_MODEL');
+  if (!VLM_PROTOCOLS.includes(protocol)) missing.push('VLM_PROTOCOL（需 ' + VLM_PROTOCOLS.join(' / ') + '）');
+  if (!VLM_IMG_MODES.includes(imgMode)) missing.push('VLM_IMG_MODE（需 ' + VLM_IMG_MODES.join(' / ') + '）');
+
+  return { presetName, protocol, baseUrl, model, apiKey, imgMode, timeoutMs, missing, configured: missing.length === 0 };
+}
+
+/** 未配置时给的可操作文案（外部不能编造 key，只能告诉去哪儿配） */
+export function vlmBlockerText(cfg = resolveVlmConfig()) {
+  const where = process.env.AI_CONFIG_PATH
+    ? process.env.AI_CONFIG_PATH
+    : path.resolve('data', 'ai-config.json');
+  return '外部 VLM 通道未配置完整（缺 ' + cfg.missing.join(' / ') + '）。'
+    + '两种配法：① 设环境变量（VLM_API_KEY / VLM_BASE_URL / VLM_MODEL，图片传输用 VLM_IMG_MODE=url|base64）；'
+    + '② 写进 ' + where + '（0o600）：vlmApiKey / vlmBaseUrl / vlmModel。'
+    + '预置通道可用 VLM_PRESET 选：' + Object.keys(VLM_PRESETS).join(' / ')
+    + '；自定义网关用 VLM_BASE_URL + VLM_PROTOCOL（' + VLM_PROTOCOLS.join(' / ') + '）+ VLM_MODEL';
+}
+
+/** 给接口用的状态：只说配没配、缺什么，绝不说 key 是什么 */
+export function vlmStatus() {
+  const cfg = resolveVlmConfig();
+  return {
+    configured: cfg.configured,
+    protocol: cfg.protocol,
+    baseUrl: cfg.baseUrl || null,
+    model: cfg.model || null,
+    imgMode: cfg.imgMode,
+    missing: cfg.missing,
+    hint: cfg.configured ? null : vlmBlockerText(cfg),
+  };
+}
+
+/** 图片 → 各协议要求的内容片段 */
+function imagePartFor(cfg, { url, filePath }) {
+  let src = url ?? null;
+  if (cfg.imgMode === 'base64') {
+    if (!filePath) {
+      throw new Error('VLM_IMG_MODE=base64 但调用方只给了 URL（' + (url ?? '无')
+        + '）：请改传 imagePaths，或把 VLM_IMG_MODE 设为 url');
+    }
+    const ext = path.extname(filePath).toLowerCase().replace('.', '') || 'jpeg';
+    const mime = 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
+    src = 'data:' + mime + ';base64,' + fs.readFileSync(filePath).toString('base64');
+  }
+  if (!src) throw new Error('没有可判定的图片（imagePaths / imageUrls 都为空）');
+
+  if (cfg.protocol === 'anthropic') {
+    if (src.startsWith('data:')) {
+      const semi = src.indexOf(';');
+      const comma = src.indexOf(',');
+      return { type: 'image', source: { type: 'base64', media_type: src.slice(5, semi), data: src.slice(comma + 1) } };
+    }
+    return { type: 'image', source: { type: 'url', url: src } };
+  }
+  return { type: 'image_url', image_url: { url: src } };
+}
+
+/**
+ * 发出判定请求，返回模型给的**原始文本**（解析交给 parseJudgementText）。
+ * 任何异常都抛出，绝不回退成某个默认分。
+ */
+export async function callVlm(cfg, prompt, image) {
+  const isAnthropic = cfg.protocol === 'anthropic';
+  const endpoint = isAnthropic ? cfg.baseUrl + '/v1/messages' : cfg.baseUrl + '/chat/completions';
+  const headers = { 'Content-Type': 'application/json' };
+  if (isAnthropic) {
+    headers['x-api-key'] = cfg.apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else {
+    headers.Authorization = 'Bearer ' + cfg.apiKey;
+  }
+
+  const part = imagePartFor(cfg, image);
+  const body = isAnthropic
+    // Anthropic：图片在前、指令在后
+    ? { model: cfg.model, max_tokens: 512, messages: [{ role: 'user', content: [part, { type: 'text', text: prompt }] }] }
+    // OpenAI：指令在前、图片在后（与技能里的顺序一致）
+    : { model: cfg.model, temperature: 0.1, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, part] }] };
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(cfg.timeoutMs),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('VLM 通道返回 HTTP ' + res.status + '：' + text.replace(/\s+/g, ' ').slice(0, 200));
+
+  let j;
+  try { j = JSON.parse(text); } catch { throw new Error('VLM 通道返回的不是 JSON：' + text.replace(/\s+/g, ' ').slice(0, 200)); }
+  const out = isAnthropic
+    ? (Array.isArray(j.content) ? j.content.map((c) => c?.text ?? '').join('') : '')
+    : (j.choices?.[0]?.message?.content ?? '');
+  if (!String(out).trim()) throw new Error('VLM 通道返回空文本（不得伪造判定分）');
+  return String(out);
+}
 
 /** 归一化 provider 取值；未知取值直接抛错（不静默回落到某个通道） */
 export function resolveJudgeProvider({ provider } = {}) {
@@ -183,6 +341,12 @@ export async function judgeProviderBlocker({ provider } = {}) {
   const p = resolveJudgeProvider({ provider });
   if (p === PROVIDER_FIXTURE) return null;
 
+  if (p === PROVIDER_VLM) {
+    // 只查配置，不联网、不试探（错误文案里包含「去哪儿配」，供 UI 直接展示）
+    const cfg = resolveVlmConfig();
+    return cfg.configured ? null : vlmBlockerText(cfg);
+  }
+
   if (p === PROVIDER_DOUBAO_WEB) {
     // 只做只读探测：窗口开没开、登录态在不在（doubaoStatus 不开窗口、不导航）
     const st = await doubaoStatus();
@@ -208,6 +372,25 @@ export async function judgeProviderBlocker({ provider } = {}) {
  */
 export async function judgeImages({ provider, imagePaths = [], imageUrls = [], subTaskId = null } = {}) {
   const p = resolveJudgeProvider({ provider });
+
+  if (p === PROVIDER_VLM) {
+    const cfg = resolveVlmConfig();
+    if (!cfg.configured) throw new Error('AI 判定通道不可用：' + vlmBlockerText(cfg));
+
+    const source = String(imagePaths?.[0] ?? imageUrls?.[0] ?? '');
+    if (!source) throw new Error('识别图片失败: 没有可判定的图片（imagePaths / imageUrls 都为空）');
+
+    const raw = await callVlm(cfg, buildJudgePrompt({ count: 1 }), {
+      filePath: imagePaths?.[0] ?? null,
+      url: imageUrls?.[0] ?? null,
+    });
+    // 解析走契约同一套；取不到分就明确失败，**绝不**回退成某个默认分
+    const picked = pickInfringementIndex(parseJudgementText(raw));
+    if (picked === null) {
+      throw new Error('识别图片失败: 返回里没有有效的 infringement_index：' + raw.replace(/\s+/g, ' ').slice(0, 200));
+    }
+    return { provider: PROVIDER_VLM, index: picked, raw, source, subTaskId };
+  }
 
   if (p !== PROVIDER_FIXTURE) {
     const reason = await judgeProviderBlocker({ provider: p });

@@ -295,6 +295,42 @@ async function main() {
     // 同一类静默错值：指纹本身也不接受未知国家
     const outFp = outcome(() => deriveFingerprint({ country: 'ZZ', mallId: m }));
     check('fingerprint.rejectsUnknownCountry', outFp.startsWith('threw='), outFp, 'threw=...');
+
+    // 硬件池必须落在真实浏览器可能报出的集合里，且组合空间要够大。
+    // 实测依据（.pi-tmp/probe-hw.mjs，真实 Chromium 142 / HTTPS 安全上下文）：
+    //   real deviceMemory = 8；Device Memory 规范把该值取 2 的幂并夹在 [0.25, 8]
+    //   —— 旧池子里的 16 越界，报出去就是自曝被改。
+    const LEGAL_MEM = new Set([0.25, 0.5, 1, 2, 4, 8]);
+    const samples = [];
+    for (let i = 0; i < 400; i++) samples.push(deriveFingerprint({ country: 'CN', mallId: 'pool-' + i, level: 'full' }).inject);
+
+    const badMem = samples.map((s) => s.deviceMemory).filter((v) => !LEGAL_MEM.has(v));
+    check('fingerprint.deviceMemoryWithinSpec', badMem.length === 0, badMem.slice(0, 3).join(',') || 'none', 'none');
+
+    const badScreen = samples.filter((s) => s.screen.availWidth > s.screen.width || s.screen.availHeight > s.screen.height);
+    check('fingerprint.screenGeometrySelfConsistent', badScreen.length === 0, badScreen.length ? JSON.stringify(badScreen[0].screen) : 'none', 'none');
+
+    const badGpu = samples.filter((s) => {
+      const brand = s.gpu.renderer.match(/ANGLE \((\w+)/)?.[1];
+      return brand && !s.gpu.vendor.includes(brand);
+    });
+    check('fingerprint.gpuVendorMatchesRenderer', badGpu.length === 0, badGpu.length ? JSON.stringify(badGpu[0].gpu) : 'none', 'none');
+
+    const uniq = (arr) => new Set(arr).size;
+    const cpus = uniq(samples.map((s) => s.hardwareConcurrency));
+    const mems = uniq(samples.map((s) => s.deviceMemory));
+    const scrs = uniq(samples.map((s) => s.screen.width + 'x' + s.screen.height));
+    const gpus = uniq(samples.map((s) => s.gpu.renderer));
+    const cvs = uniq(samples.map((s) => s.userAgent.match(/Chrome\/[\d.]+/)[0]));
+    const space = cpus * mems * scrs * gpus * cvs;
+    // 旧池子是 4×3×4×4×3 = 576：5 个店时全指纹碰撞概率约 1.7%
+    check('fingerprint.comboSpaceAdequate', space >= 10000, String(space), '>= 10000');
+
+    // UA 版本不得远离实际引擎（引擎只有一份，UA 却按店不同 —— 拉开差距就是矛盾）
+    const versions = [...new Set(samples.map((s) => Number(s.userAgent.match(/Chrome\/(\d+)/)[1])))].sort((a, b) => a - b);
+    const spread = versions[versions.length - 1] - versions[0];
+    check('fingerprint.chromeVersionSpreadBounded', spread <= 6, String(spread), '<= 6');
+    check('fingerprint.chromePoolNotStale', versions[0] >= 138, String(versions[0]), '>= 138（引擎升级后需同步前移）');
   }
 
   // ════ C) 约束面（临时库）════
@@ -538,6 +574,22 @@ async function main() {
     const cliSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'check-proxy-quality.mjs'), 'utf8');
     const envUndefined = /TEMU_PROXY_DB_PATH\s*=\s*process\.env\.TEMU_PROXY_DB_PATH\s*\|\|\s*undefined/.test(cliSrc);
     check('cli.proxyDbPathNotAssignedUndefined', !envUndefined, envUndefined ? 'present' : 'absent', 'absent');
+
+    // 措辞守卫：ipType 只是对 org 跑关键词正则，同一个 ASN 下住宅线与机房段都叫
+    // 「China Telecom」—— 写成「住宅」就是伪阳性。实测反例：两条 China Telecom 的 IP
+    // 百度「应用场景」都是 IDC。把旧措辞或绿勾改回来，本段两项必红。
+    check('quality.ispLabelDoesNotClaimResidential',
+      !cliSrc.includes('疑似运营商/住宅宽带'),
+      cliSrc.includes('疑似运营商/住宅宽带') ? 'present' : 'absent', 'absent');
+    check('quality.ispVerdictIsNotGreenOk',
+      cliSrc.includes("record('IP 类型', 'info'") && !cliSrc.includes("record('IP 类型', 'ok'"),
+      cliSrc.includes("record('IP 类型', 'ok'") ? 'green-ok' : 'info', 'info');
+    const modalSrc = fs.readFileSync(MODAL_FILE, 'utf8');
+    // 只看 ipTypeLabel 那行的 isp 取值（注释里提到旧措辞不算）
+    const labelLine = modalSrc.split('\n').find((l) => l.includes('const ipTypeLabel')) ?? '';
+    const ispLabel = /isp:\s*'([^']*)'/.exec(labelLine)?.[1] ?? null;
+    check('ui.ipTypeLabelDoesNotClaimResidential',
+      ispLabel != null && !/疑似住宅|住宅宽带/.test(ispLabel), String(ispLabel), '不含「疑似住宅 / 住宅宽带」');
   }
 
   // ════ 产物 + 末行 ════

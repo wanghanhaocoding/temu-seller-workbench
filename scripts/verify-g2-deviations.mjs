@@ -361,11 +361,13 @@ async function providerPart(judgeSrc, detectSrc) {
   check('provider.noCompetitorEndpoint.judge', residue.competitorPathInJudge, 0);
   check('provider.noCompetitorEndpoint.detectTask', residue.competitorPathInDetectTask, 0);
 
-  // 三值 provider：恰 doubao-web / ark / fixture
+  // 四值 provider：恰 vlm / doubao-web / ark / fixture
+  // vlm 是唯一实现了「图片 → 判定文本」的通道（另两条只实现出图）；默认值随之改为 vlm
+  // —— 否则默认选中的是一条只会报错的通道。
   const options = JUDGE_PROVIDERS.map((p) => p.value);
-  checkJson('provider.options', options, ['doubao-web', 'ark', 'fixture']);
-  check('provider.default', DEFAULT_JUDGE_PROVIDER, 'doubao-web');
-  check('provider.resolveKnown', ['doubao-web', 'ark', 'fixture'].map((v) => resolveJudgeProvider({ provider: v })).join(','), 'doubao-web,ark,fixture');
+  checkJson('provider.options', options, ['vlm', 'doubao-web', 'ark', 'fixture']);
+  check('provider.default', DEFAULT_JUDGE_PROVIDER, 'vlm');
+  check('provider.resolveKnown', ['vlm', 'doubao-web', 'ark', 'fixture'].map((v) => resolveJudgeProvider({ provider: v })).join(','), 'vlm,doubao-web,ark,fixture');
   const unknownErr = await catchErr(async () => resolveJudgeProvider({ provider: 'no-such-provider' }));
   const unknownProviderThrows = !!unknownErr;
   check('provider.unknownThrows', unknownProviderThrows, true);
@@ -380,9 +382,17 @@ async function providerPart(judgeSrc, detectSrc) {
   check('provider.fixtureRawSelfConsistent', pickInfringementIndex(parseJudgementText(f1.raw)), f1.index);
   check('provider.fixtureProviderEcho', f1.provider, 'fixture');
 
-  // 非 fixture（doubao-web / ark）：**只**断言「不可用时显式报错」，绝不真跑、绝不伪造 index
+  // 非 fixture（vlm / doubao-web / ark）：**只**断言「不可用时显式报错」，绝不真跑、绝不伪造 index。
+  // vlm 的「不可用」= 未配置，先把配置面隔离掉（清环境变量 + 指向不存在的 config）：
+  // 否则用户一旦在本机配了 key，这条断言会变成真跑外部模型 —— 门禁必须与环境无关。
+  const cfgKeys = ['VLM_API_KEY', 'VLM_BASE_URL', 'VLM_MODEL', 'VLM_PROTOCOL', 'VLM_IMG_MODE', 'VLM_PRESET'];
+  const savedConfigPath = process.env.AI_CONFIG_PATH;
+  const savedVlm = {};
+  for (const k of cfgKeys) { savedVlm[k] = process.env[k]; delete process.env[k]; }
+  process.env.AI_CONFIG_PATH = path.join(os.tmpdir(), 'g2-no-such-ai-config-' + process.pid + '.json');
+
   const explicitError = {};
-  for (const p of ['doubao-web', 'ark']) {
+  for (const p of ['vlm', 'doubao-web', 'ark']) {
     const err = await catchErr(() => judgeImages({ provider: p, imagePaths: [FIXTURE_KEY] }));
     const msg = String(err?.message ?? '');
     const ok = !!err && msg.startsWith('AI 判定通道不可用：');
@@ -391,7 +401,11 @@ async function providerPart(judgeSrc, detectSrc) {
     // 报告阻塞原因（不落产物：原因里含实时状态，会破坏产物确定性）
     if (ok) console.log(`    ${p} 阻塞原因：${msg.slice('AI 判定通道不可用：'.length, 40)}…`);
   }
-  check('provider.neverFabricatesIndex', explicitError['doubao-web'] && explicitError.ark, true);
+  check('provider.neverFabricatesIndex', explicitError.vlm && explicitError['doubao-web'] && explicitError.ark, true);
+
+  // 还原配置面，不影响后续断言
+  for (const k of cfgKeys) { if (savedVlm[k] === undefined) delete process.env[k]; else process.env[k] = savedVlm[k]; }
+  if (savedConfigPath === undefined) delete process.env.AI_CONFIG_PATH; else process.env.AI_CONFIG_PATH = savedConfigPath;
 
   return { default: DEFAULT_JUDGE_PROVIDER, explicitError, options, residue, unknownProviderThrows };
 }
@@ -456,7 +470,7 @@ async function main() {
   if (!realDbAfter.exists) check('db.realDbAbsent', realDbBefore.exists, false);
 
   const dbStat = safeStat(TMP_DB);
-  const nonFixtureExplicitError = provider.explicitError['doubao-web'] && provider.explicitError.ark;
+  const nonFixtureExplicitError = provider.explicitError.vlm && provider.explicitError['doubao-web'] && provider.explicitError.ark;
 
   // ── 产物（键排序、无时间戳、零凭证）───────────────
   const artifact = {
@@ -471,11 +485,11 @@ async function main() {
     },
     deviations: [
       {
-        evidence: `竞品 host 命中 ${provider.residue.competitorHostInJudge + provider.residue.competitorHostInDetectTask} 次、竞品端点命中 ${provider.residue.competitorPathInJudge + provider.residue.competitorPathInDetectTask} 次；provider 三值 ${provider.options.join('/')}；fixture 双跑逐字节一致`,
+        evidence: `竞品 host 命中 ${provider.residue.competitorHostInJudge + provider.residue.competitorHostInDetectTask} 次、竞品端点命中 ${provider.residue.competitorPathInJudge + provider.residue.competitorPathInDetectTask} 次；provider 四值 ${provider.options.join('/')}；fixture 双跑逐字节一致`,
         id: 'G2-D1',
-        kept: provider.options.join(',') === 'doubao-web,ark,fixture' && Object.values(provider.residue).every((n) => n === 0),
-        scope: 'AI 提供方替换：竞品服务端 /temu/task_ai/generate_text → 工作区本地通道（doubao-web / ark / fixture）',
-        note: '只替换提供方；prompt 形状、返回 JSON 形状 infringement_index、分档边界、statistics 字段、队列语义均与契约一致。非 fixture 通道不可用时显式报错，绝不伪造 index。',
+        kept: provider.options.join(',') === 'vlm,doubao-web,ark,fixture' && Object.values(provider.residue).every((n) => n === 0),
+        scope: 'AI 提供方替换：竞品服务端 /temu/task_ai/generate_text → 工作区本地通道（vlm / doubao-web / ark / fixture）',
+        note: '只替换提供方；prompt 形状、返回 JSON 形状 infringement_index、分档边界、statistics 字段、队列语义均与契约一致。vlm 走 openai / anthropic 两种协议（配置见 resolveVlmConfig，未配置时显式报错）；doubao-web / ark 只实现出图，同样显式报错。任何通道都绝不伪造 index。',
       },
       {
         evidence: `不一致集合=${boundaries.disagreementSet}；差异注释命中 ${boundaries.commentHits} 次；两实现源码不同`,

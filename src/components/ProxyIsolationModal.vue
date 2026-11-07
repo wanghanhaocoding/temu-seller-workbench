@@ -367,7 +367,10 @@ const asnSummary = computed(() => {
   return `${head}${tail}。不同 /24 但同一 ASN 仍可能被平台归到一起，建议错开供应商或 ASN（只提示，不阻止分配）`;
 });
 
-const ipTypeLabel = (t) => ({ datacenter: '疑似机房', isp: '疑似住宅/运营商', unknown: '类型未知' }[t] ?? t);
+// 措辞不能过度声明：ipType 只是对 org 字符串跑关键词正则，
+// 同一个 ASN 下住宅线与机房段都叫「China Telecom」—— 写「疑似住宅」会让用户
+// 以为已经验过，实际上一分未验。如实说「运营商段·住宅/机房未判定」。
+const ipTypeLabel = (t) => ({ datacenter: '疑似机房', isp: '运营商段·未判住宅/机房', unknown: '类型未知' }[t] ?? t);
 
 const pagination = computed(() => ({
   current: page.value,

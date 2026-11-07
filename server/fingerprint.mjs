@@ -118,36 +118,57 @@ export const GEO_PROFILES = Object.freeze({
  */
 export const DEFAULT_COUNTRY = process.env.TEMU_LOCAL_COUNTRY || 'CN';
 
-/** 各硬件的可选值池（都是真实常见配置，不造无中生有的数字） */
-const CPU_POOL = [4, 8, 12, 16];
-const MEM_POOL = [4, 8, 16];
+/**
+ * 各硬件的可选值池。
+ *
+ * 两条硬要求：
+ *   ① 每个值必须落在**真实浏览器可能报出的集合**里（造无中生有的值 = 自曝被改）；
+ *   ② 池子要够大。`pickIndex` 是 `hash % poolSize`，池子小则多店必撞 ——
+ *      而完全相同的两项硬件组合是「同一台设备」的弱证据。
+ */
+const CPU_POOL = [4, 6, 8, 10, 12, 16, 20, 24];
+/**
+ * deviceMemory 的**合法集合只有 2 的幂且夹在 [0.25, 8]**（Device Memory 规范），
+ * 实测真实 Chromium 报 8（16GB/32GB 机器都被夹到 8）。
+ * 之前池子里的 16 越界 —— 浏览器永远不会报 16，报了就自曝被改。
+ * 熵天生就低（很多真实机器都报 8），这是 API 本身的性质，不是缺陷。
+ */
+const MEM_POOL = [2, 4, 8];
 const SCREEN_POOL = [
   { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24 },
+  { width: 1366, height: 768, availWidth: 1366, availHeight: 728, colorDepth: 24 },
   { width: 1536, height: 864, availWidth: 1536, availHeight: 824, colorDepth: 24 },
   { width: 1600, height: 900, availWidth: 1600, availHeight: 860, colorDepth: 24 },
+  { width: 1680, height: 1050, availWidth: 1680, availHeight: 1010, colorDepth: 24 },
+  { width: 1440, height: 900, availWidth: 1440, availHeight: 860, colorDepth: 24 },
+  { width: 1280, height: 1024, availWidth: 1280, availHeight: 984, colorDepth: 24 },
   { width: 2560, height: 1440, availWidth: 2560, availHeight: 1400, colorDepth: 24 },
+  { width: 2560, height: 1600, availWidth: 2560, availHeight: 1560, colorDepth: 24 },
+  { width: 3840, height: 2160, availWidth: 3840, availHeight: 2120, colorDepth: 24 },
 ];
 /** WebGL vendor/renderer 组合：必须成对自洽（AMD 的 renderer 不能配 Intel 的 vendor） */
 const GPU_POOL = [
-  {
-    vendor: 'Google Inc. (NVIDIA)',
-    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)',
-  },
-  {
-    vendor: 'Google Inc. (AMD)',
-    renderer: 'ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)',
-  },
-  {
-    vendor: 'Google Inc. (Intel)',
-    renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)',
-  },
-  {
-    vendor: 'Google Inc. (NVIDIA)',
-    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)',
-  },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (NVIDIA)', renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon RX 580 Series Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (AMD)', renderer: 'ANGLE (AMD, AMD Radeon Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (Intel)', renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (Intel)', renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)' },
+  { vendor: 'Google Inc. (Intel)', renderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)' },
 ];
-/** UA 对应的 Chromium 主版本（与真实浏览器版本区间一致即可，不可写未来版本） */
-const CHROME_VERSIONS = ['131.0.0.0', '136.0.0.0', '139.0.0.0'];
+/**
+ * UA 对应的 Chromium 主版本。
+ *
+ * 池子必须贴近**实际安装的引擎版本**：引擎只有一份，UA 却按店铺不同 ——
+ * 声明一个远低于引擎的版本，会让「UA 说 131、特性却支持 142」成为可检测的矛盾
+ * （与本仓其他自洽问题同一族；本机实测引擎为 142）。
+ * ⚠ **升级 Chromium 后这里要同步前移**，否则又会拉开差距。
+ */
+const CHROME_VERSIONS = ['138.0.0.0', '139.0.0.0', '140.0.0.0', '141.0.0.0', '142.0.0.0'];
 
 /** 稳定哈希 → 32 位无符号整数 */
 function hash32(input) {

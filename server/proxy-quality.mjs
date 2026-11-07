@@ -41,6 +41,11 @@ export function asnFromOrg(org) {
  *
  * 判不出来返回 `'unknown'`，**不**默认成 `'isp'` —— 把未知说成住宅会让人误以为买对了。
  *
+ * ⚠ 它**区分不了「运营商的住宅线」与「运营商的机房段」** —— 两者同属一个 ASN、
+ *    同一个名字（都叫 China Telecom）。实测两条 China Telecom 的 IP，百度「应用场景」
+ *    都是 IDC。所以 `'isp'` 只意味着「org 里有运营商关键词」，**不意味着住宅**；
+ *    展示时不得写成「住宅」（见 scripts/check-proxy-quality.mjs 与弹窗的措辞）。
+ *
  * @param {string|null|undefined} org
  * @returns {'datacenter'|'isp'|'unknown'}
  */
