@@ -260,13 +260,15 @@ if (!cookies.length) { console.error('  ❌ 未获取到 cookie'); process.exit(
 const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
 log(`  中国站 cookie ${cookies.length} 个`);
 
-const info = await chinaUserInfo(cookieHeader);
+// 下面三个换票请求也必须走代理（PROXY_SERVER 是本机中转地址）。
+// 否则「浏览器登录走代理、换票走本机 IP」= 同账号短时间内跨地区，是平台最敏感的矛盾信号。
+const info = await chinaUserInfo(cookieHeader, { proxy: PROXY_SERVER });
 const mall = info.companyList?.[0]?.malInfoList?.[0];
 if (!mall) { console.error('  ❌ 账号下没有店铺'); process.exit(1); }
 log(`  账号 ${info.userId} | 店铺 ${mall.mallName}`);
 
-const code = await obtainCode(cookieHeader);
-const gl = await exchangeToGlobal(code, mall.uniqueId);
+const code = await obtainCode(cookieHeader, { proxy: PROXY_SERVER });
+const gl = await exchangeToGlobal(code, mall.uniqueId, { proxy: PROXY_SERVER });
 
 fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
 fs.writeFileSync(SESSION_FILE, JSON.stringify({

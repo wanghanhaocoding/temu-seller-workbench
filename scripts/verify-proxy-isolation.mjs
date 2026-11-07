@@ -470,6 +470,76 @@ async function main() {
     check('exit.missingIpNeverPasses', eNoIp.ok === false, String(eNoIp.ok), 'false');
   }
 
+  // ════ E) 语义修复面：三处「不报错但错」的回归闸门 ════
+  // C 段已 close 过临时库句柄，这里用独立模块实例重开同一个库文件。
+  {
+    const fresh = (rel, tag) => import(pathToFileURL(path.join(ROOT, rel)).href + '?v=' + tag);
+    const pdb = await fresh('server/proxy-db.mjs', 'semantics');
+    const mk = (host, expireAt) => pdb.createProxy({
+      source: 'manual', protocol: 'socks5', host, port: 1080, expireAt, note: 'verify',
+    });
+
+    // ① 纯日期按「当地当天结束」解析 — 不能落入 UTC 零点。
+    //    ES 规范把「只有日期」的表单当 UTC 零点，于是供应商给的「到期时间 2026-11-07」
+    //    录进来就已是过期（两条真实代理上都复现过）。改回 Date.parse 本项必红。
+    const wantEnd = new Date(2099, 5, 15, 23, 59, 59, 999).toISOString();
+    const dayOnly = mk('198.51.100.21', '2099-06-15');
+    check('expire.dateOnlyIsEndOfLocalDay', dayOnly.expireAt === wantEnd, dayOnly.expireAt, wantEnd);
+    const withZ = mk('198.51.100.22', '2099-06-15T00:00:00Z');
+    check('expire.explicitOffsetRespected', withZ.expireAt === '2099-06-15T00:00:00.000Z', withZ.expireAt, '2099-06-15T00:00:00.000Z');
+    const pastDay = mk('198.51.100.24', '2020-01-01');
+    check('expire.pastDateStillExpired', pastDay.expired === true, String(pastDay.expired), 'true');
+
+    // ② 已分配但失效 → unavailable，不得退化成静默直连。
+    //    区分「从未分配（直连正确）」与「分配过但失效（必须报错）」——
+    //    后者退成 null 就是静默泄漏：界面显示已配置，请求却从本机 IP 出去。
+    const expired = mk('198.51.100.23', '2020-01-01');
+    pdb.assignProxies([expired.id], 'MALL_EXPIRED');
+    check('assignment.expiredIsUnavailable', pdb.proxyAssignment('MALL_EXPIRED').state === 'unavailable', pdb.proxyAssignment('MALL_EXPIRED').state, 'unavailable');
+    check('assignment.expiredReasonIsActionable', /过期/.test(String(pdb.proxyAssignment('MALL_EXPIRED').reason)), String(pdb.proxyAssignment('MALL_EXPIRED').reason).slice(0, 24), '含「过期」');
+    check('assignment.neverAssignedIsNone', pdb.proxyAssignment('MALL_NEVER').state === 'none', pdb.proxyAssignment('MALL_NEVER').state, 'none');
+
+    const usable = mk('192.0.2.10', '2099-06-15');
+    pdb.assignProxies([usable.id], 'MALL_OK');
+    check('assignment.usableIsOk', pdb.proxyAssignment('MALL_OK').state === 'ok', pdb.proxyAssignment('MALL_OK').state, 'ok');
+    // 旧读口语义必须不变：其他读口仍依赖它「只返回可用行」
+    check('assignment.proxyForMallKeepsNullSemantics', pdb.proxyForMall('MALL_EXPIRED') === null, String(pdb.proxyForMall('MALL_EXPIRED')), 'null');
+
+    // ③ 续期/登录也必须走代理 — 静态接线 + 传输层行为
+    const tc = await fresh('server/temu-client.mjs', 'semantics');
+    check('proxy.dispatcherNullWhenNoProxy', tc.proxyDispatcher(null) === null, String(tc.proxyDispatcher(null)), 'null');
+    const disp = tc.proxyDispatcher('socks5h://u:p@1.2.3.4:1080');
+    check('proxy.dispatcherBuiltForSocks5h', !!disp && disp.constructor.name === 'ProxyAgent', disp?.constructor?.name ?? 'null', 'ProxyAgent');
+    const socks4 = (() => { try { tc.proxyDispatcher('socks4://1.2.3.4:1080'); return 'no-throw'; } catch { return 'threw'; } })();
+    check('proxy.dispatcherRejectsSocks4', socks4 === 'threw', socks4, 'threw');
+
+    const loginSrc = fs.readFileSync(path.join(ROOT, 'server', 'login.mjs'), 'utf8');
+    const sessionSrc = fs.readFileSync(path.join(ROOT, 'server', 'session-manager.mjs'), 'utf8');
+    const autoSrc = fs.readFileSync(LOGIN_FILE, 'utf8');
+    const browserSrc = fs.readFileSync(BROWSER_FILE, 'utf8');
+    const apiSrc = fs.readFileSync(API_FILE, 'utf8');
+    const wired = (src, needle) => src.includes(needle);
+    check('login.postAcceptsProxy', /async function post\(url, body, \{[^}]*proxy/.test(loginSrc), /async function post\(url, body, \{[^}]*proxy/.test(loginSrc) ? 'present' : 'missing', 'present');
+    check('login.postPassesDispatcher', wired(loginSrc, '...(dispatcher ? { dispatcher } : {})'), wired(loginSrc, '...(dispatcher ? { dispatcher } : {})') ? 'present' : 'missing', 'present');
+    check('login.chinaUserInfoAcceptsProxy', wired(loginSrc, 'chinaUserInfo(chinaCookie, { proxy = null } = {})'), wired(loginSrc, 'chinaUserInfo(chinaCookie, { proxy = null } = {})') ? 'present' : 'missing', 'present');
+    check('login.exchangeToGlobalAcceptsProxy', wired(loginSrc, 'exchangeToGlobal(code, targetUniqueId, { proxy = null } = {})'), wired(loginSrc, 'exchangeToGlobal(code, targetUniqueId, { proxy = null } = {})') ? 'present' : 'missing', 'present');
+    check('session.refreshThreadsProxy', wired(sessionSrc, 'refreshByChinaCookie(session.chinaCookie, proxy)'), wired(sessionSrc, 'refreshByChinaCookie(session.chinaCookie, proxy)') ? 'present' : 'missing', 'present');
+    check('autoLogin.threadsProxyServer', wired(autoSrc, '{ proxy: PROXY_SERVER }'), wired(autoSrc, '{ proxy: PROXY_SERVER }') ? 'present' : 'missing', 'present');
+    // 三个入口共用的拦截核心（变量名各自不同，只断言共同子串）
+    const guard = "'unavailable') throw new Error('[proxy] '";
+    check('browser.rejectsUnavailableInsteadOfDirect', wired(browserSrc, guard), wired(browserSrc, guard) ? 'present' : 'missing', 'present');
+    check('api.rejectsUnavailableInsteadOfDirect', wired(apiSrc, guard), wired(apiSrc, guard) ? 'present' : 'missing', 'present');
+    check('session.rejectsUnavailableInsteadOfDirect', wired(sessionSrc, guard), wired(sessionSrc, guard) ? 'present' : 'missing', 'present');
+
+    // `--id` 模式必须读真实池子。
+    // 守它：`process.env.X = undefined` 会被强制转成字符串 "undefined"，
+    // 代理池路径就变成 ./undefined（空库），--id 永远取不到行，
+    // 还在仓库根目录留下一个 stray 文件。
+    const cliSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'check-proxy-quality.mjs'), 'utf8');
+    const envUndefined = /TEMU_PROXY_DB_PATH\s*=\s*process\.env\.TEMU_PROXY_DB_PATH\s*\|\|\s*undefined/.test(cliSrc);
+    check('cli.proxyDbPathNotAssignedUndefined', !envUndefined, envUndefined ? 'present' : 'absent', 'absent');
+  }
+
   // ════ 产物 + 末行 ════
   checks.sort((a, b) => a.name.localeCompare(b.name));
   const failed = checks.filter((c) => !c.ok);

@@ -54,7 +54,7 @@ import {
   PROXY_SOURCES, PROXY_PROTOCOLS, MAX_PER_SUBNET, PENDING_HOST,
   listProxies, getProxy, createProxy, updateProxy, renewProxies,
   assignProxies, unassignProxies, deleteProxies, subnetUsage, proxyStats,
-  proxyForMall, proxyUrlOf, createPendingProxies, fulfillProxy, isPending,
+  proxyForMall, proxyAssignment, proxyUrlOf, createPendingProxies, fulfillProxy, isPending,
   getProxyRow, recordProxyHealth, listCheckableProxies, groupUsage,
 } from './proxy-db.mjs';
 import { probeProxyQuality } from './proxy-quality.mjs';
@@ -99,7 +99,11 @@ const violationState = {
 async function buildClient() {
   // 把「该店铺当前生效的代理」真正交给 TemuClient —— 此前 proxy 恒为 null，
   // 导致配了代理也不生效（出站请求全走本机直连，多店铺同 IP）。
-  const row = proxyForMall(MALL_ID);
+  // 三态：未分配 = 直连是预期；分配过但失效（过期/停用/占位）= 必须报错，
+  // 不得静默直连 —— 那会让界面显示「已配置代理」而请求从本机 IP 出去。
+  const a = proxyAssignment(MALL_ID);
+  if (a.state === 'unavailable') throw new Error('[proxy] ' + a.reason);
+  const row = a.row;
   return createSessionClient({
     profileDir: PROFILE,
     mallId: MALL_ID,

@@ -110,6 +110,25 @@ export function toUndiciProxyUrl(proxy, defaultProtocol = 'socks5h') {
   throw new Error('[proxy] undici 不支持该代理协议：' + scheme + '（支持 socks5h / socks5 / http / https）');
 }
 
+/**
+ * 代理 → undici ProxyAgent（未配代理返回 null，调用方据此不传 dispatcher 键）。
+ *
+ * 为什么导出：非 TemuClient 的原生 fetch 调用方（如 server/login.mjs 的 post()、
+ * auto-login.mjs 的换票流程）也要走同一套 scheme 适配。
+ * 各自复制一份的逻辑迟早会漂移，而漂移的后果是「登录走本机 IP、操作走代理」
+ * ——同账号短时间内跨地区登录，是平台最敏感的矛盾信号。
+ *
+ * 注意：配了代理但环境不支持 undici 时**报错**，不静默返回 null 直连。
+ */
+export function proxyDispatcher(proxy) {
+  const { url } = toUndiciProxyUrl(proxy);
+  if (!url) return null;
+  if (!ProxyAgentCtor) {
+    throw new Error('[proxy] 当前 Node 不支持 undici ProxyAgent（需 Node >= 18），但已配置代理：' + url);
+  }
+  return new ProxyAgentCtor(url);
+}
+
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36';
 
 // ── anniston 富化端点（规格值 / 类目模板属性）────────────────────────────

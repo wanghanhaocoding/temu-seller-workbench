@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveTemuBase } from './temu-base-url.mjs';
 import { startRelay } from './proxy-relay.mjs';
-import { proxyForMall, proxyUrlOf } from './proxy-db.mjs';
+import { proxyForMall, proxyAssignment, proxyUrlOf } from './proxy-db.mjs';
 import { deriveFingerprint, buildInjectScript, countryFromProxy, DEFAULT_COUNTRY } from './fingerprint.mjs';
 import {
   cdpAlive,
@@ -110,7 +110,12 @@ let relayFor = null; // 该中转对应的上游 URL
  * 表示直连（**不是**静默降级：只有「本来就没配」才直连；配了但不可用会在别处报错）。
  */
 async function ensureRelay(mallId) {
-  const row = mallId ? proxyForMall(mallId) : null;
+  // 三态：未分配 = 直连是预期；有可用代理 = 用它；
+  // 分配过但失效（过期/停用/占位）= **必须报错**，不得静默直连。
+  // 不能拿 proxyForMall 的 null 直接当「没配」——那会把「绑了但过期」也变成静默直连。
+  const a = mallId ? proxyAssignment(mallId) : { state: 'none', row: null, reason: null };
+  if (a.state === 'unavailable') throw new Error('[proxy] ' + a.reason);
+  const row = a.row;
   const upstream = row ? proxyUrlOf(row) : null;
 
   if (!upstream) {

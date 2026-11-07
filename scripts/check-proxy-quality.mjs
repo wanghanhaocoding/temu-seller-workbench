@@ -103,7 +103,11 @@ const ICON = { ok: '✅', warn: '⚠️ ', error: '❌', info: '  ' };
 async function resolveProxy() {
   if (args.proxy) return args.proxy;
   // 从代理池取（不 import 整个模块以免触发迁移日志；直接读库）
-  process.env.TEMU_PROXY_DB_PATH = process.env.TEMU_PROXY_DB_PATH || undefined;
+  // ⚠ 不要写 `process.env.TEMU_PROXY_DB_PATH = process.env.X || undefined`：
+  //   给 process.env 赋 undefined 会被强制转成字符串 "undefined"，
+  //   于是代理池路径变成 ./undefined（空库），--id 永远读不到真实池子，
+  //   还会在仓库根目录留下一个 stray 文件。未设置时就保持未设置，
+  //   由 proxy-db 自己回落到默认路径；已设置时本来就已经继承给子进程了。
   const { getProxyRow, proxyUrlOf } = await import('../server/proxy-db.mjs');
   const row = getProxyRow(args.id);
   if (!row) throw new Error('代理池里没有 id=' + args.id);

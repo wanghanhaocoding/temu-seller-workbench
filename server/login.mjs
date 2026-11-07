@@ -22,12 +22,13 @@ dns.setDefaultResultOrder('ipv4first');
 
 import crypto from 'node:crypto';
 import { withChinaSiteBaseUrl, withGlobalBaseUrl } from './temu-base-url.mjs';
+import { proxyDispatcher } from './temu-client.mjs';
 
 const CN = withChinaSiteBaseUrl().baseUrl;
 const GL = withGlobalBaseUrl().baseUrl;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 
-async function post(url, body, { cookie, referer, origin } = {}) {
+async function post(url, body, { cookie, referer, origin, proxy = null } = {}) {
   const headers = {
     'User-Agent': UA,
     'Content-Type': 'application/json',
@@ -37,11 +38,17 @@ async function post(url, body, { cookie, referer, origin } = {}) {
   if (referer) headers.Referer = referer;
   if (cookie) headers.Cookie = cookie;
 
+  // 代理可选。为什么这几个请求也要走代理：登录/续期若从本机 IP 出去，
+  // 而日常操作走店铺代理，就制造了「同账号短时间内跨地区」这个平台最敏感的信号。
+  // 不传 proxy 时逐字保持原行为（不传 dispatcher 键，直连）。
+  const dispatcher = proxy ? proxyDispatcher(proxy) : null;
+
   const res = await fetch(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(body ?? {}),
     signal: AbortSignal.timeout(30000),
+    ...(dispatcher ? { dispatcher } : {}),
   });
 
   const text = await res.text();
@@ -67,16 +74,16 @@ export function encryptPassword(password, pem) {
 }
 
 /** 第 1 步：拿公钥 */
-export async function getPublicKey() {
-  const r = await post(`${CN}/bg/quiet/api/mms/key/login`, {}, { origin: CN });
+export async function getPublicKey({ proxy = null } = {}) {
+  const r = await post(`${CN}/bg/quiet/api/mms/key/login`, {}, { origin: CN, proxy });
   const key = r.json?.result?.publicKey;
   if (!key) throw new Error(`获取公钥失败: ${r.json?.errorMsg ?? r.text.slice(0, 100)}`);
   return { publicKey: key, version: r.json.result.version };
 }
 
 /** 第 2-3 步：中国站账号密码登录 */
-export async function loginChinaSite(loginName, password) {
-  const { publicKey, version } = await getPublicKey();
+export async function loginChinaSite(loginName, password, { proxy = null } = {}) {
+  const { publicKey, version } = await getPublicKey({ proxy });
   const pem = toPem(publicKey);
   const encryptPassword_ = encryptPassword(password, pem);
 
@@ -86,6 +93,7 @@ export async function loginChinaSite(loginName, password) {
     {
       origin: CN,
       referer: `${CN}/login?redirectUrl=${encodeURIComponent(CN + '/settle/site-main')}`,
+      proxy,
     },
   );
 
@@ -105,11 +113,11 @@ export async function loginChinaSite(loginName, password) {
 }
 
 /** 第 4 步：拿授权码 */
-export async function obtainCode(chinaCookie) {
+export async function obtainCode(chinaCookie, { proxy = null } = {}) {
   const r = await post(
     `${CN}/bg/quiet/api/auth/obtainCode`,
     { redirectUrl: `${GL}/main/authentication` },
-    { cookie: chinaCookie, origin: CN, referer: `${CN}/` },
+    { cookie: chinaCookie, origin: CN, referer: `${CN}/`, proxy },
   );
   const code = r.json?.result?.code;
   if (!code) throw new Error(`获取授权码失败: ${r.json?.errorMsg ?? r.text.slice(0, 100)}`);
@@ -117,18 +125,18 @@ export async function obtainCode(chinaCookie) {
 }
 
 /** 中国站账号信息（含店铺 uniqueId） */
-export async function chinaUserInfo(chinaCookie) {
-  const r = await post(`${CN}/bg/quiet/api/mms/userInfo`, {}, { cookie: chinaCookie, origin: CN });
+export async function chinaUserInfo(chinaCookie, { proxy = null } = {}) {
+  const r = await post(`${CN}/bg/quiet/api/mms/userInfo`, {}, { cookie: chinaCookie, origin: CN, proxy });
   if (!r.json?.success) throw new Error(`userInfo 失败: ${r.json?.errorMsg ?? r.text.slice(0, 100)}`);
   return r.json.result;
 }
 
 /** 第 5 步：换成国际站 cookie */
-export async function exchangeToGlobal(code, targetUniqueId) {
+export async function exchangeToGlobal(code, targetUniqueId, { proxy = null } = {}) {
   const r = await post(
     `${GL}/api/seller/auth/loginByCode`,
     { code, confirm: false, targetUniqueId },
-    { origin: GL, referer: `${GL}/` },
+    { origin: GL, referer: `${GL}/`, proxy },
   );
   if (!r.json?.success) throw new Error(`换票失败: ${r.json?.errorMsg ?? r.text.slice(0, 100)}`);
 
@@ -141,23 +149,23 @@ export async function exchangeToGlobal(code, targetUniqueId) {
 /**
  * 完整登录：账号密码 → 国际站 cookie
  */
-export async function fullLogin(loginName, password, { mallIndex = 0 } = {}) {
+export async function fullLogin(loginName, password, { mallIndex = 0, proxy = null } = {}) {
   const steps = [];
 
   steps.push('中国站登录');
-  const cn = await loginChinaSite(loginName, password);
+  const cn = await loginChinaSite(loginName, password, { proxy });
 
   steps.push('读取账号信息');
-  const info = await chinaUserInfo(cn.cookieHeader);
+  const info = await chinaUserInfo(cn.cookieHeader, { proxy });
 
   const mall = info.companyList?.[mallIndex]?.malInfoList?.[0];
   if (!mall) throw new Error('账号下没有店铺');
 
   steps.push('获取授权码');
-  const code = await obtainCode(cn.cookieHeader);
+  const code = await obtainCode(cn.cookieHeader, { proxy });
 
   steps.push('换取国际站凭据');
-  const gl = await exchangeToGlobal(code, mall.uniqueId);
+  const gl = await exchangeToGlobal(code, mall.uniqueId, { proxy });
 
   return {
     steps,

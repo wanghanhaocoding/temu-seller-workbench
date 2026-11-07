@@ -239,6 +239,21 @@ function optionalExpireAt(raw) {
   if (raw == null) return null;
   const s = String(raw).trim();
   if (!s) return null;
+
+  // 纯日期（YYYY-MM-DD）按「当地当天结束」算，不能交给 Date.parse。
+  // ES 规范把「只有日期」的表单按 UTC 零点解析，于是「到期时间 2026-11-07」
+  // 在 11-07 当天一早就已过期 —— 而供应商给的正是这种纯日期格式，
+  // 于是录入即失效（同一缺口在两条真实代理上复现过两次）。
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (dateOnly) {
+    const [, y, mo, d] = dateOnly;
+    const t = new Date(Number(y), Number(mo) - 1, Number(d), 23, 59, 59, 999).getTime();
+    if (Number.isNaN(t)) {
+      throw invalidInput('[proxy] expireAt 无法解析为日期：' + JSON.stringify(s));
+    }
+    return new Date(t).toISOString();
+  }
+
   const t = Date.parse(s.includes('T') ? s : s.replace(' ', 'T'));
   if (Number.isNaN(t)) {
     throw invalidInput('[proxy] expireAt 无法解析为时间：' + JSON.stringify(s));
@@ -430,7 +445,10 @@ export function listCheckableProxies() {
 
 /**
  * 取某店铺当前应使用的代理行（供 TemuClient / 浏览器层调用）。
- * 只返回「可用」的：enabled=1 且未过期。不可用一律 null（调用方据此决定直连或报错）。
+ * 只返回「可用」的：enabled=1 且未过期。不可用一律 null。
+ *
+ * ⚠ 需要区分「从未分配」与「分配过但失效」时，用 `proxyAssignment()` ——
+ *   本函数的 null 把这两种情况混在一起，直接拿来决定「直连」会漏掉后者。
  */
 export function proxyForMall(mallId) {
   if (mallId == null || String(mallId).trim() === '') return null;
@@ -444,6 +462,50 @@ export function proxyForMall(mallId) {
      ORDER BY id DESC LIMIT 1`
   ).get(String(mallId).trim(), PENDING_HOST, nowIso);
   return r ?? null;
+}
+
+/**
+ * 该店铺的代理分配状态 —— 三态，调用方据此区分「直连是预期」还是「必须报错」。
+ *
+ * 为什么不能只看 `proxyForMall` 的 null：
+ *   它把「从未分配」和「分配过但当前不可用（过期 / 停用 / 待回填占位）」合并成同一个 null。
+ *   前者直连是对的；后者直连是**静默泄漏** —— 界面显示已配置代理，请求却从本机 IP 出去。
+ *   本项目已数次栽在「不报错但错」，所以这里把两态拆开，由调用方决定。
+ *
+ * @param {string|number|null} mallId
+ * @returns {{state:'none'|'ok'|'unavailable', row:object|null, reason:string|null}}
+ *   - `none`        从未分配 → 直连是正确行为
+ *   - `ok`          有可用代理 → 用它
+ *   - `unavailable` 分配过但当前不可用 → **必须报错**；reason 是可直接展示的可操作文案
+ */
+export function proxyAssignment(mallId) {
+  const id = mallId == null ? '' : String(mallId).trim();
+  if (!id) return { state: 'none', row: null, reason: null };
+
+  const usable = proxyForMall(id);
+  if (usable) return { state: 'ok', row: usable, reason: null };
+
+  // 没有可用行：查是否「分配过」—— 有指派才算 unavailable，否则是干净的 none
+  const assigned = db.prepare(
+    'SELECT * FROM proxy WHERE assigned_mall_id = ? ORDER BY id DESC LIMIT 1'
+  ).get(id);
+  if (!assigned) return { state: 'none', row: null, reason: null };
+
+  const m = mapRow(assigned);
+  let why;
+  // 占位先判：占位记录也是 enabled=0，先判 enabled 会把「没回填」误报成「被停用」
+  if (isPending(assigned)) why = '该店铺绑定的代理还是「待回填」占位记录，没有真实 host/port';
+  else if (!m.enabled) why = '该店铺绑定的代理已被停用';
+  else if (m.expired) why = '该店铺绑定的代理已于 ' + m.expireAt + ' 过期';
+  else why = '该店铺绑定的代理当前不可用';
+
+  return {
+    state: 'unavailable',
+    row: assigned,
+    reason: why + '（id=' + m.id + '，' + m.host + ':' + m.port + '）。'
+      + '已绑定的代理失效时不会自动退回直连 —— 那会让请求从本机 IP 出去。'
+      + '请续费、改绑可用代理，或显式解绑该店铺的代理。',
+  };
 }
 
 // ── 写入 ────────────────────────────────────────────────

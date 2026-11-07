@@ -11,6 +11,7 @@ import path from 'node:path';
 import { TemuClient } from './temu-client.mjs';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
 import { obtainCode, chinaUserInfo, exchangeToGlobal } from './login.mjs';
+import { proxyAssignment } from './proxy-db.mjs';
 import { COOKIE_HOSTS } from './temu-base-url.mjs';
 
 const SESSION_FILE = path.resolve('data', 'session.json');
@@ -42,14 +43,14 @@ function writeSession(patch) {
   }
 }
 
-/** 用中国站 cookie 重新换票 */
-async function refreshByChinaCookie(chinaCookie) {
-  const info = await chinaUserInfo(chinaCookie);
+/** 用中国站 cookie 重新换票（proxy 与日常请求同一条件：续期也必须走店铺代理） */
+async function refreshByChinaCookie(chinaCookie, proxy = null) {
+  const info = await chinaUserInfo(chinaCookie, { proxy });
   const mall = info.companyList?.[0]?.malInfoList?.[0];
   if (!mall) throw new Error('账号下没有店铺');
 
-  const code = await obtainCode(chinaCookie);
-  const gl = await exchangeToGlobal(code, mall.uniqueId);
+  const code = await obtainCode(chinaCookie, { proxy });
+  const gl = await exchangeToGlobal(code, mall.uniqueId, { proxy });
 
   const profile = { userId: info.userId, mallId: mall.mallId, mallName: mall.mallName };
   const globalCookie = [...gl.cookies, `mallid=${mall.mallId}`].join('; ');
@@ -66,6 +67,13 @@ export async function createSessionClient({
   isDev = false,
   proxy = null,
 } = {}) {
+  // 已绑定但失效的代理必须报错，不能静默直连（只有「从未分配」才允许直连）。
+  // 放在这里而不是各个调用方：这是所有 HTTP client 的唯一入口，
+  // 漏掉任何一个调用方（含 product-sync / violation-sync / publish-clone 等独立脚本）
+  // 就会漏本机 IP。
+  const assignment = proxyAssignment(mallId);
+  if (assignment.state === 'unavailable') throw new Error('[proxy] ' + assignment.reason);
+
   const session = readSession();
   // 账号描述（mallType/site）由调用方传入，不写死站点
   const account = { mallType, site, isDev, proxy };
@@ -83,7 +91,7 @@ export async function createSessionClient({
   // 2. 续期
   if (session?.chinaCookie) {
     try {
-      const { globalCookie, profile } = await refreshByChinaCookie(session.chinaCookie);
+      const { globalCookie, profile } = await refreshByChinaCookie(session.chinaCookie, proxy);
       const client = new TemuClient({ chinaCookies: {}, mallId: profile.mallId, ...account });
       client.globalCookie = globalCookie;
       client.profile = profile;
