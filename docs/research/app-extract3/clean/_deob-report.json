@@ -1,0 +1,644 @@
+[
+  {
+    "rel": "addon\\tray.js",
+    "status": "ok",
+    "before": 8465,
+    "after": 6325
+  },
+  {
+    "rel": "api\\server\\account.js",
+    "status": "ok",
+    "before": 5603,
+    "after": 4250
+  },
+  {
+    "rel": "api\\server\\auth.js",
+    "status": "ok",
+    "before": 5322,
+    "after": 3931
+  },
+  {
+    "rel": "api\\server\\file.js",
+    "status": "ok",
+    "before": 9652,
+    "after": 7032
+  },
+  {
+    "rel": "api\\server\\mall.js",
+    "status": "ok",
+    "before": 5473,
+    "after": 4143
+  },
+  {
+    "rel": "api\\server\\request.js",
+    "status": "ok",
+    "before": 8036,
+    "after": 6057
+  },
+  {
+    "rel": "api\\server\\task.js",
+    "status": "ok",
+    "before": 8090,
+    "after": 6159
+  },
+  {
+    "rel": "api\\server\\taskAi.js",
+    "status": "ok",
+    "before": 6470,
+    "after": 4781
+  },
+  {
+    "rel": "api\\temu\\account.js",
+    "status": "ok",
+    "before": 8567,
+    "after": 6537
+  },
+  {
+    "rel": "api\\temu\\accountChinaSite.js",
+    "status": "ok",
+    "before": 12220,
+    "after": 9362
+  },
+  {
+    "rel": "api\\temu\\activity.js",
+    "status": "ok",
+    "before": 10323,
+    "after": 7900
+  },
+  {
+    "rel": "api\\temu\\ads.js",
+    "status": "ok",
+    "before": 20404,
+    "after": 14751
+  },
+  {
+    "rel": "api\\temu\\appeal.js",
+    "status": "ok",
+    "before": 8462,
+    "after": 6516
+  },
+  {
+    "rel": "api\\temu\\error\\accountExpireError.js",
+    "status": "ok",
+    "before": 4960,
+    "after": 3704
+  },
+  {
+    "rel": "api\\temu\\error\\temRequestFrequentError.js",
+    "status": "ok",
+    "before": 5236,
+    "after": 3842
+  },
+  {
+    "rel": "api\\temu\\flowAnalysis.js",
+    "status": "ok",
+    "before": 6787,
+    "after": 4972
+  },
+  {
+    "rel": "api\\temu\\index.js",
+    "status": "ok",
+    "before": 7511,
+    "after": 5955
+  },
+  {
+    "rel": "api\\temu\\lib\\account.js",
+    "status": "ok",
+    "before": 6881,
+    "after": 5079
+  },
+  {
+    "rel": "api\\temu\\material.js",
+    "status": "ok",
+    "before": 15334,
+    "after": 11664
+  },
+  {
+    "rel": "api\\temu\\product.js",
+    "status": "ok",
+    "before": 17994,
+    "after": 13719
+  },
+  {
+    "rel": "api\\temu\\productCompliance.js",
+    "status": "ok",
+    "before": 16261,
+    "after": 12177
+  },
+  {
+    "rel": "api\\temu\\productLivePhoto.js",
+    "status": "ok",
+    "before": 9269,
+    "after": 6756
+  },
+  {
+    "rel": "api\\temu\\productNuclearPrice.js",
+    "status": "ok",
+    "before": 14843,
+    "after": 11385
+  },
+  {
+    "rel": "api\\temu\\productPriceAdjust.js",
+    "status": "ok",
+    "before": 8646,
+    "after": 6771
+  },
+  {
+    "rel": "api\\temu\\productQualification.js",
+    "status": "ok",
+    "before": 10998,
+    "after": 8488
+  },
+  {
+    "rel": "api\\temu\\propertyTodo.js",
+    "status": "ok",
+    "before": 7664,
+    "after": 5731
+  },
+  {
+    "rel": "api\\temu\\request.js",
+    "status": "ok",
+    "before": 26326,
+    "after": 19676
+  },
+  {
+    "rel": "api\\temu\\sale.js",
+    "status": "ok",
+    "before": 8353,
+    "after": 6252
+  },
+  {
+    "rel": "api\\temu\\suitProperty.js",
+    "status": "ok",
+    "before": 14217,
+    "after": 10784
+  },
+  {
+    "rel": "config\\config.default.js",
+    "status": "ok",
+    "before": 8099,
+    "after": 6144
+  },
+  {
+    "rel": "config\\config.local.js",
+    "status": "ok",
+    "before": 4570,
+    "after": 3369
+  },
+  {
+    "rel": "config\\config.prod.js",
+    "status": "ok",
+    "before": 5787,
+    "after": 4259
+  },
+  {
+    "rel": "controller\\autoUpdater.js",
+    "status": "ok",
+    "before": 6063,
+    "after": 4560
+  },
+  {
+    "rel": "controller\\example.js",
+    "status": "ok",
+    "before": 5535,
+    "after": 4102
+  },
+  {
+    "rel": "controller\\file.js",
+    "status": "ok",
+    "before": 10991,
+    "after": 8398
+  },
+  {
+    "rel": "controller\\server.js",
+    "status": "ok",
+    "before": 5838,
+    "after": 4350
+  },
+  {
+    "rel": "exception\\taskManualStopError.js",
+    "status": "ok",
+    "before": 5093,
+    "after": 3753
+  },
+  {
+    "rel": "exception\\taskStopError.js",
+    "status": "ok",
+    "before": 5128,
+    "after": 3791
+  },
+  {
+    "rel": "exception\\unRetryError.js",
+    "status": "ok",
+    "before": 5034,
+    "after": 3669
+  },
+  {
+    "rel": "main.js",
+    "status": "ok",
+    "before": 6105,
+    "after": 4481
+  },
+  {
+    "rel": "preload\\bridge.js",
+    "status": "ok",
+    "before": 5128,
+    "after": 3803
+  },
+  {
+    "rel": "preload\\index.js",
+    "status": "ok",
+    "before": 5046,
+    "after": 3748
+  },
+  {
+    "rel": "preload\\lifecycle.js",
+    "status": "ok",
+    "before": 14160,
+    "after": 10716
+  },
+  {
+    "rel": "server\\websocket\\handle.js",
+    "status": "ok",
+    "before": 15049,
+    "after": 12397
+  },
+  {
+    "rel": "server\\websocket\\index.js",
+    "status": "ok",
+    "before": 13872,
+    "after": 10438
+  },
+  {
+    "rel": "server\\websocket\\reconnectingWebSocket.js",
+    "status": "ok",
+    "before": 23832,
+    "after": 18231
+  },
+  {
+    "rel": "server\\websocket\\websocket.js",
+    "status": "ok",
+    "before": 15912,
+    "after": 11676
+  },
+  {
+    "rel": "server\\websocket\\websocket3.js",
+    "status": "ok",
+    "before": 12445,
+    "after": 9047
+  },
+  {
+    "rel": "service\\auth.js",
+    "status": "ok",
+    "before": 7053,
+    "after": 5289
+  },
+  {
+    "rel": "service\\auto_updater.js",
+    "status": "ok",
+    "before": 14511,
+    "after": 10574
+  },
+  {
+    "rel": "service\\example.js",
+    "status": "ok",
+    "before": 5580,
+    "after": 4124
+  },
+  {
+    "rel": "service\\lib\\photoshop.js",
+    "status": "ok",
+    "before": 16082,
+    "after": 12578
+  },
+  {
+    "rel": "service\\lib\\puppeteer-bite.js",
+    "status": "ok",
+    "before": 25685,
+    "after": 19089
+  },
+  {
+    "rel": "service\\lib\\puppeteer-taojin.js",
+    "status": "ok",
+    "before": 16149,
+    "after": 13134
+  },
+  {
+    "rel": "service\\lib\\puppeteer.js",
+    "status": "ok",
+    "before": 5726,
+    "after": 4337
+  },
+  {
+    "rel": "service\\lib\\temuPuppeteer.js",
+    "status": "ok",
+    "before": 14764,
+    "after": 11183
+  },
+  {
+    "rel": "service\\runSelfAutoFeatureMalls.js",
+    "status": "ok",
+    "before": 6961,
+    "after": 5170
+  },
+  {
+    "rel": "service\\taotu.js",
+    "status": "ok",
+    "before": 7153,
+    "after": 5202
+  },
+  {
+    "rel": "service\\task.js",
+    "status": "ok",
+    "before": 15558,
+    "after": 13179
+  },
+  {
+    "rel": "service\\taskStatus.js",
+    "status": "ok",
+    "before": 5663,
+    "after": 4106
+  },
+  {
+    "rel": "service\\temu\\removeProduct.js",
+    "status": "ok",
+    "before": 11301,
+    "after": 8464
+  },
+  {
+    "rel": "service\\temu\\task\\activityEnroll.js",
+    "status": "ok",
+    "before": 24157,
+    "after": 18003
+  },
+  {
+    "rel": "service\\temu\\task\\activityLogout.js",
+    "status": "ok",
+    "before": 10901,
+    "after": 8198
+  },
+  {
+    "rel": "service\\temu\\task\\adsCreate.js",
+    "status": "ok",
+    "before": 17495,
+    "after": 12940
+  },
+  {
+    "rel": "service\\temu\\task\\adsFastStart.js",
+    "status": "ok",
+    "before": 17207,
+    "after": 12794
+  },
+  {
+    "rel": "service\\temu\\task\\adsUpdate.js",
+    "status": "ok",
+    "before": 19010,
+    "after": 13920
+  },
+  {
+    "rel": "service\\temu\\task\\aiDraw.js",
+    "status": "ok",
+    "before": 24843,
+    "after": 18586
+  },
+  {
+    "rel": "service\\temu\\task\\aiDrawText.js",
+    "status": "ok",
+    "before": 15033,
+    "after": 11346
+  },
+  {
+    "rel": "service\\temu\\task\\aiGenerateTaotuTitle.js",
+    "status": "ok",
+    "before": 18200,
+    "after": 13574
+  },
+  {
+    "rel": "service\\temu\\task\\aiInfringementDetection.js",
+    "status": "ok",
+    "before": 19826,
+    "after": 14784
+  },
+  {
+    "rel": "service\\temu\\task\\appealProductRemoved.js",
+    "status": "ok",
+    "before": 10019,
+    "after": 7677
+  },
+  {
+    "rel": "service\\temu\\task\\closeJit.js",
+    "status": "ok",
+    "before": 27167,
+    "after": 20477
+  },
+  {
+    "rel": "service\\temu\\task\\collectProductInfringementDetection.js",
+    "status": "ok",
+    "before": 14629,
+    "after": 10813
+  },
+  {
+    "rel": "service\\temu\\task\\collectProductPublish.js",
+    "status": "ok",
+    "before": 61466,
+    "after": 46037
+  },
+  {
+    "rel": "service\\temu\\task\\compliance.js",
+    "status": "ok",
+    "before": 44747,
+    "after": 33728
+  },
+  {
+    "rel": "service\\temu\\task\\editExpectDelivery.js",
+    "status": "ok",
+    "before": 11001,
+    "after": 8280
+  },
+  {
+    "rel": "service\\temu\\task\\nuclearPrice.js",
+    "status": "ok",
+    "before": 37638,
+    "after": 27387
+  },
+  {
+    "rel": "service\\temu\\task\\openJit.js",
+    "status": "ok",
+    "before": 24801,
+    "after": 18068
+  },
+  {
+    "rel": "service\\temu\\task\\orderCompliance.js",
+    "status": "ok",
+    "before": 21174,
+    "after": 16263
+  },
+  {
+    "rel": "service\\temu\\task\\orderCutout.js",
+    "status": "ok",
+    "before": 15816,
+    "after": 11798
+  },
+  {
+    "rel": "service\\temu\\task\\productConfirm.js",
+    "status": "ok",
+    "before": 12051,
+    "after": 9009
+  },
+  {
+    "rel": "service\\temu\\task\\productPriceAdjust.js",
+    "status": "ok",
+    "before": 12089,
+    "after": 9051
+  },
+  {
+    "rel": "service\\temu\\task\\propertyConfirm.js",
+    "status": "ok",
+    "before": 18886,
+    "after": 14700
+  },
+  {
+    "rel": "service\\temu\\task\\propertyTodo.js",
+    "status": "ok",
+    "before": 15681,
+    "after": 11831
+  },
+  {
+    "rel": "service\\temu\\task\\publish.js",
+    "status": "ok",
+    "before": 74257,
+    "after": 56945
+  },
+  {
+    "rel": "service\\temu\\task\\publish.test.js",
+    "status": "ok",
+    "before": 29604,
+    "after": 26246
+  },
+  {
+    "rel": "service\\temu\\task\\removedNoSales.js",
+    "status": "ok",
+    "before": 37782,
+    "after": 30354
+  },
+  {
+    "rel": "service\\temu\\task\\suitProperty.js",
+    "status": "ok",
+    "before": 29843,
+    "after": 22855
+  },
+  {
+    "rel": "service\\temu\\task\\taotu.js",
+    "status": "ok",
+    "before": 67780,
+    "after": 49479
+  },
+  {
+    "rel": "utils\\browser-process.js",
+    "status": "ok",
+    "before": 15236,
+    "after": 11940
+  },
+  {
+    "rel": "utils\\cls.js",
+    "status": "ok",
+    "before": 5900,
+    "after": 4329
+  },
+  {
+    "rel": "utils\\cookie.js",
+    "status": "ok",
+    "before": 5537,
+    "after": 4091
+  },
+  {
+    "rel": "utils\\fetchRetry.js",
+    "status": "ok",
+    "before": 8990,
+    "after": 6573
+  },
+  {
+    "rel": "utils\\file.js",
+    "status": "ok",
+    "before": 9829,
+    "after": 7192
+  },
+  {
+    "rel": "utils\\logger.js",
+    "status": "ok",
+    "before": 5642,
+    "after": 4160
+  },
+  {
+    "rel": "utils\\login-progress.js",
+    "status": "ok",
+    "before": 11963,
+    "after": 10194
+  },
+  {
+    "rel": "utils\\network.js",
+    "status": "ok",
+    "before": 6344,
+    "after": 4610
+  },
+  {
+    "rel": "utils\\notify.js",
+    "status": "ok",
+    "before": 5573,
+    "after": 4061
+  },
+  {
+    "rel": "utils\\photoshop.js",
+    "status": "ok",
+    "before": 5959,
+    "after": 4408
+  },
+  {
+    "rel": "utils\\productPublishTemplate.js",
+    "status": "ok",
+    "before": 51062,
+    "after": 38586
+  },
+  {
+    "rel": "utils\\puppeteer-launch.js",
+    "status": "ok",
+    "before": 11785,
+    "after": 8985
+  },
+  {
+    "rel": "utils\\response.js",
+    "status": "ok",
+    "before": 6021,
+    "after": 4471
+  },
+  {
+    "rel": "utils\\retry.js",
+    "status": "ok",
+    "before": 5704,
+    "after": 4299
+  },
+  {
+    "rel": "utils\\roasRule.js",
+    "status": "ok",
+    "before": 8432,
+    "after": 6314
+  },
+  {
+    "rel": "utils\\taskAi.js",
+    "status": "ok",
+    "before": 6521,
+    "after": 5049
+  },
+  {
+    "rel": "utils\\temuAnticontent\\dom.js",
+    "status": "fail",
+    "stage": "deob2",
+    "error": "DETECT FAIL"
+  },
+  {
+    "rel": "utils\\temuAnticontent\\temuAntiContent.js",
+    "status": "fail",
+    "stage": "deob2",
+    "error": "DETECT FAIL"
+  }
+]

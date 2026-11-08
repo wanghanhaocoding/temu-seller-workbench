@@ -1,0 +1,545 @@
+{
+  "prefix": "public/electron/",
+  "count": 107,
+  "bytes": 1527841,
+  "skipped": [
+    "public/electron/utils/temuAnticontent/temuLib.js"
+  ],
+  "files": [
+    {
+      "path": "addon/tray.js",
+      "size": 8465,
+      "sha256": "f112c3870364c070"
+    },
+    {
+      "path": "api/server/account.js",
+      "size": 5603,
+      "sha256": "540b798c3e78f5ff"
+    },
+    {
+      "path": "api/server/auth.js",
+      "size": 5322,
+      "sha256": "ac47096f3ca6ffc9"
+    },
+    {
+      "path": "api/server/file.js",
+      "size": 9652,
+      "sha256": "84a0a8ec3bdd50fc"
+    },
+    {
+      "path": "api/server/mall.js",
+      "size": 5473,
+      "sha256": "2fcac2a21725e289"
+    },
+    {
+      "path": "api/server/request.js",
+      "size": 8036,
+      "sha256": "409841ef55566540"
+    },
+    {
+      "path": "api/server/task.js",
+      "size": 8090,
+      "sha256": "59733d5f9ce8cad5"
+    },
+    {
+      "path": "api/server/taskAi.js",
+      "size": 6470,
+      "sha256": "0d542cc937199f1e"
+    },
+    {
+      "path": "api/temu/account.js",
+      "size": 8567,
+      "sha256": "9426c98e02bcdaba"
+    },
+    {
+      "path": "api/temu/accountChinaSite.js",
+      "size": 12220,
+      "sha256": "b3219e8497fdf13b"
+    },
+    {
+      "path": "api/temu/activity.js",
+      "size": 10323,
+      "sha256": "6004e42adfabebae"
+    },
+    {
+      "path": "api/temu/ads.js",
+      "size": 20404,
+      "sha256": "830c044f8f45a64b"
+    },
+    {
+      "path": "api/temu/appeal.js",
+      "size": 8462,
+      "sha256": "cc9d04a0e5116853"
+    },
+    {
+      "path": "api/temu/error/accountExpireError.js",
+      "size": 4960,
+      "sha256": "bbc608d9b81a454e"
+    },
+    {
+      "path": "api/temu/error/temRequestFrequentError.js",
+      "size": 5236,
+      "sha256": "5aee6e886e7d3ea6"
+    },
+    {
+      "path": "api/temu/flowAnalysis.js",
+      "size": 6787,
+      "sha256": "b3e1c6fd719f8eea"
+    },
+    {
+      "path": "api/temu/index.js",
+      "size": 7511,
+      "sha256": "283b1f6b381d9f30"
+    },
+    {
+      "path": "api/temu/lib/account.js",
+      "size": 6881,
+      "sha256": "c10d2a6f48a57835"
+    },
+    {
+      "path": "api/temu/material.js",
+      "size": 15334,
+      "sha256": "0f2708acfe10c9af"
+    },
+    {
+      "path": "api/temu/product.js",
+      "size": 17994,
+      "sha256": "f99ae3b33b38c455"
+    },
+    {
+      "path": "api/temu/productCompliance.js",
+      "size": 16261,
+      "sha256": "1995a94c54e823d4"
+    },
+    {
+      "path": "api/temu/productLivePhoto.js",
+      "size": 9269,
+      "sha256": "e693ffc9090852e6"
+    },
+    {
+      "path": "api/temu/productNuclearPrice.js",
+      "size": 14843,
+      "sha256": "c180aebcf79f2b17"
+    },
+    {
+      "path": "api/temu/productPriceAdjust.js",
+      "size": 8646,
+      "sha256": "43899d76b21ac57f"
+    },
+    {
+      "path": "api/temu/productQualification.js",
+      "size": 10998,
+      "sha256": "ee37b473c33d0166"
+    },
+    {
+      "path": "api/temu/propertyTodo.js",
+      "size": 7664,
+      "sha256": "e1dd719a735900bd"
+    },
+    {
+      "path": "api/temu/request.js",
+      "size": 26326,
+      "sha256": "a89d4106df206ecc"
+    },
+    {
+      "path": "api/temu/sale.js",
+      "size": 8353,
+      "sha256": "6485d6e05d0573c5"
+    },
+    {
+      "path": "api/temu/suitProperty.js",
+      "size": 14217,
+      "sha256": "2d2147a508de5f1e"
+    },
+    {
+      "path": "config/config.default.js",
+      "size": 8099,
+      "sha256": "0aa8e459a805f37e"
+    },
+    {
+      "path": "config/config.local.js",
+      "size": 4570,
+      "sha256": "07dc94de4169d223"
+    },
+    {
+      "path": "config/config.prod.js",
+      "size": 5787,
+      "sha256": "eb81d0748829be5e"
+    },
+    {
+      "path": "controller/autoUpdater.js",
+      "size": 6063,
+      "sha256": "57fc953acd4186ae"
+    },
+    {
+      "path": "controller/example.js",
+      "size": 5535,
+      "sha256": "2c8a5a424a68eb7e"
+    },
+    {
+      "path": "controller/file.js",
+      "size": 10991,
+      "sha256": "75e25efe49781dd6"
+    },
+    {
+      "path": "controller/server.js",
+      "size": 5838,
+      "sha256": "842c3ec1addf3cc0"
+    },
+    {
+      "path": "exception/taskManualStopError.js",
+      "size": 5093,
+      "sha256": "06551d81f89336d7"
+    },
+    {
+      "path": "exception/taskStopError.js",
+      "size": 5128,
+      "sha256": "d03d889c8d79f6ba"
+    },
+    {
+      "path": "exception/unRetryError.js",
+      "size": 5034,
+      "sha256": "c4abcef503da483c"
+    },
+    {
+      "path": "main.js",
+      "size": 6105,
+      "sha256": "640a3621541214a2"
+    },
+    {
+      "path": "preload/bridge.js",
+      "size": 5128,
+      "sha256": "7b4e6571c5285696"
+    },
+    {
+      "path": "preload/index.js",
+      "size": 5046,
+      "sha256": "8beba0e28bf6ad96"
+    },
+    {
+      "path": "preload/lifecycle.js",
+      "size": 14160,
+      "sha256": "145a7c65db850ffe"
+    },
+    {
+      "path": "server/websocket/handle.js",
+      "size": 15049,
+      "sha256": "b11bf3ff56a7ade3"
+    },
+    {
+      "path": "server/websocket/index.js",
+      "size": 13872,
+      "sha256": "c68ae2854743c4ed"
+    },
+    {
+      "path": "server/websocket/reconnectingWebSocket.js",
+      "size": 23832,
+      "sha256": "c416fb2cae3d354a"
+    },
+    {
+      "path": "server/websocket/websocket.js",
+      "size": 15912,
+      "sha256": "b73c98447da1b0e9"
+    },
+    {
+      "path": "server/websocket/websocket3.js",
+      "size": 12445,
+      "sha256": "b7802aed2827bd52"
+    },
+    {
+      "path": "service/auth.js",
+      "size": 7053,
+      "sha256": "8b2d9606dd10c9e9"
+    },
+    {
+      "path": "service/auto_updater.js",
+      "size": 14511,
+      "sha256": "3960582a9ada00e7"
+    },
+    {
+      "path": "service/example.js",
+      "size": 5580,
+      "sha256": "4c1d32298a9a1283"
+    },
+    {
+      "path": "service/lib/photoshop.js",
+      "size": 16082,
+      "sha256": "c797879e10e7563a"
+    },
+    {
+      "path": "service/lib/puppeteer-bite.js",
+      "size": 25685,
+      "sha256": "e86e2e3379cad773"
+    },
+    {
+      "path": "service/lib/puppeteer-taojin.js",
+      "size": 16149,
+      "sha256": "04b64aef10787ca6"
+    },
+    {
+      "path": "service/lib/puppeteer.js",
+      "size": 5726,
+      "sha256": "f6cab7403ab92438"
+    },
+    {
+      "path": "service/lib/temuPuppeteer.js",
+      "size": 14764,
+      "sha256": "6bfead60fdc93c78"
+    },
+    {
+      "path": "service/runSelfAutoFeatureMalls.js",
+      "size": 6961,
+      "sha256": "aed613191d331690"
+    },
+    {
+      "path": "service/taotu.js",
+      "size": 7153,
+      "sha256": "f88312465fe476cc"
+    },
+    {
+      "path": "service/task.js",
+      "size": 15558,
+      "sha256": "4863e3cc709080b4"
+    },
+    {
+      "path": "service/taskStatus.js",
+      "size": 5663,
+      "sha256": "898d395ad0a2b1dd"
+    },
+    {
+      "path": "service/temu/removeProduct.js",
+      "size": 11301,
+      "sha256": "1013f44d7b0728f3"
+    },
+    {
+      "path": "service/temu/task/activityEnroll.js",
+      "size": 24157,
+      "sha256": "d985c3fba682b1e4"
+    },
+    {
+      "path": "service/temu/task/activityLogout.js",
+      "size": 10901,
+      "sha256": "73a25bd416d321c3"
+    },
+    {
+      "path": "service/temu/task/adsCreate.js",
+      "size": 17495,
+      "sha256": "0adb1fca12fce29c"
+    },
+    {
+      "path": "service/temu/task/adsFastStart.js",
+      "size": 17207,
+      "sha256": "57231f5fd53c3fa4"
+    },
+    {
+      "path": "service/temu/task/adsUpdate.js",
+      "size": 19010,
+      "sha256": "766cca9e4820961c"
+    },
+    {
+      "path": "service/temu/task/aiDraw.js",
+      "size": 24843,
+      "sha256": "da6a73d805ec2c4e"
+    },
+    {
+      "path": "service/temu/task/aiDrawText.js",
+      "size": 15033,
+      "sha256": "3297d4c02d072f6a"
+    },
+    {
+      "path": "service/temu/task/aiGenerateTaotuTitle.js",
+      "size": 18200,
+      "sha256": "c9696d101967b0a1"
+    },
+    {
+      "path": "service/temu/task/aiInfringementDetection.js",
+      "size": 19826,
+      "sha256": "5383f9e2b2fc26d0"
+    },
+    {
+      "path": "service/temu/task/appealProductRemoved.js",
+      "size": 10019,
+      "sha256": "a43054a4f1d364c0"
+    },
+    {
+      "path": "service/temu/task/closeJit.js",
+      "size": 27167,
+      "sha256": "b0f2a6df0ea625d4"
+    },
+    {
+      "path": "service/temu/task/collectProductInfringementDetection.js",
+      "size": 14629,
+      "sha256": "cdc8736b74ea1034"
+    },
+    {
+      "path": "service/temu/task/collectProductPublish.js",
+      "size": 61466,
+      "sha256": "84bce92aa9966cf6"
+    },
+    {
+      "path": "service/temu/task/compliance.js",
+      "size": 44747,
+      "sha256": "2c650b3e8f9f8db0"
+    },
+    {
+      "path": "service/temu/task/editExpectDelivery.js",
+      "size": 11001,
+      "sha256": "f029dcf30ca52926"
+    },
+    {
+      "path": "service/temu/task/nuclearPrice.js",
+      "size": 37638,
+      "sha256": "5cc9185abafbd32e"
+    },
+    {
+      "path": "service/temu/task/openJit.js",
+      "size": 24801,
+      "sha256": "293ed4aa5fbf01f1"
+    },
+    {
+      "path": "service/temu/task/orderCompliance.js",
+      "size": 21174,
+      "sha256": "31061924cda14920"
+    },
+    {
+      "path": "service/temu/task/orderCutout.js",
+      "size": 15816,
+      "sha256": "e7f037d1fe50f5fa"
+    },
+    {
+      "path": "service/temu/task/productConfirm.js",
+      "size": 12051,
+      "sha256": "5ff87fce87efc556"
+    },
+    {
+      "path": "service/temu/task/productPriceAdjust.js",
+      "size": 12089,
+      "sha256": "eaa7c0be15115d1d"
+    },
+    {
+      "path": "service/temu/task/propertyConfirm.js",
+      "size": 18886,
+      "sha256": "baac08b43f4c92f4"
+    },
+    {
+      "path": "service/temu/task/propertyTodo.js",
+      "size": 15681,
+      "sha256": "8c084c361fb912c9"
+    },
+    {
+      "path": "service/temu/task/publish.js",
+      "size": 74257,
+      "sha256": "74c85e889d4efd8e"
+    },
+    {
+      "path": "service/temu/task/publish.test.js",
+      "size": 29604,
+      "sha256": "f53a71e2b729d5f4"
+    },
+    {
+      "path": "service/temu/task/removedNoSales.js",
+      "size": 37782,
+      "sha256": "d0cd1599f3f2d028"
+    },
+    {
+      "path": "service/temu/task/suitProperty.js",
+      "size": 29843,
+      "sha256": "ee33c3a2d16a97af"
+    },
+    {
+      "path": "service/temu/task/taotu.js",
+      "size": 67780,
+      "sha256": "2a7d71f95e8b282f"
+    },
+    {
+      "path": "utils/browser-process.js",
+      "size": 15236,
+      "sha256": "34a25ad2c61e3595"
+    },
+    {
+      "path": "utils/cls.js",
+      "size": 5900,
+      "sha256": "1ad2eb494f79e509"
+    },
+    {
+      "path": "utils/cookie.js",
+      "size": 5537,
+      "sha256": "fe790c700a669b81"
+    },
+    {
+      "path": "utils/fetchRetry.js",
+      "size": 8990,
+      "sha256": "51201e5076fc4bfa"
+    },
+    {
+      "path": "utils/file.js",
+      "size": 9829,
+      "sha256": "028a873eea95920a"
+    },
+    {
+      "path": "utils/logger.js",
+      "size": 5642,
+      "sha256": "a91f6af898825663"
+    },
+    {
+      "path": "utils/login-progress.js",
+      "size": 11963,
+      "sha256": "de9034f7f2e33d83"
+    },
+    {
+      "path": "utils/network.js",
+      "size": 6344,
+      "sha256": "022cd33eb83794a3"
+    },
+    {
+      "path": "utils/notify.js",
+      "size": 5573,
+      "sha256": "7cdb258336c1d553"
+    },
+    {
+      "path": "utils/photoshop.js",
+      "size": 5959,
+      "sha256": "98ed7cd9e166391c"
+    },
+    {
+      "path": "utils/productPublishTemplate.js",
+      "size": 51062,
+      "sha256": "0138622889b2414e"
+    },
+    {
+      "path": "utils/puppeteer-launch.js",
+      "size": 11785,
+      "sha256": "b99658d1b5ed896a"
+    },
+    {
+      "path": "utils/response.js",
+      "size": 6021,
+      "sha256": "7c2ddd847ff76dab"
+    },
+    {
+      "path": "utils/retry.js",
+      "size": 5704,
+      "sha256": "adb5fa3f9fb74b3a"
+    },
+    {
+      "path": "utils/roasRule.js",
+      "size": 8432,
+      "sha256": "9fc41b16f4150965"
+    },
+    {
+      "path": "utils/taskAi.js",
+      "size": 6521,
+      "sha256": "c5259486b1b7f847"
+    },
+    {
+      "path": "utils/temuAnticontent/dom.js",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c14"
+    },
+    {
+      "path": "utils/temuAnticontent/temuAntiContent.js",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c14"
+    }
+  ]
+}

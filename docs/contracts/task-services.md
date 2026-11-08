@@ -942,6 +942,11 @@ Temu 素材 CDN 直传、类目/规格模板）都在 Temu 侧，客户端只做
 
 ### C9 未覆盖范围（**明确声明**）
 
+> 📌 **源码可用性已变**（2026-11-08）：下列「未读 / 未展开」项的源码已从竞品 **2.4.34** 提取并反混淆，
+> 在 `docs/research/app-extract3/`（`raw/` 原始 + `clean/` 反混淆）。
+> **但本节声明的「分析未覆盖」仍然成立** ——「文件在本地」不等于「已读并写入契约」。
+> 版本间对比结论见同目录 `CHANGES.md`（结论：2.4.34 未改动已复刻的功能面）。
+
 - 未读 `publish.test.js`（按任务文本排除）；未验证它是否被任何非 `service/task.js` 的模块 require。
 - 未展开 `ProductPublishTemplateUtil`（`utils/productPublishTemplate.js`）、`service/temu/removeProduct.js`、
   `service/lib/photoshop.js` 的内部实现——只按其**调用契约**引用（路径与签名以调用点为准）。
