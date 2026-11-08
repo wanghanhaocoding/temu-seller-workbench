@@ -1,0 +1,1719 @@
+{
+  "summary": {
+    "competitor": 129,
+    "oursLiterals": 255,
+    "oursUnique": 160,
+    "hit": 54,
+    "miss": 75
+  },
+  "byModule": [
+    {
+      "module": "api__server__account",
+      "total": 2,
+      "hit": 0
+    },
+    {
+      "module": "api__server__auth",
+      "total": 2,
+      "hit": 0
+    },
+    {
+      "module": "api__server__file",
+      "total": 1,
+      "hit": 0
+    },
+    {
+      "module": "api__server__mall",
+      "total": 2,
+      "hit": 0
+    },
+    {
+      "module": "api__server__task",
+      "total": 6,
+      "hit": 0
+    },
+    {
+      "module": "api__server__taskAi",
+      "total": 3,
+      "hit": 0
+    },
+    {
+      "module": "api__temu__account",
+      "total": 2,
+      "hit": 2
+    },
+    {
+      "module": "api__temu__accountChinaSite",
+      "total": 6,
+      "hit": 4
+    },
+    {
+      "module": "api__temu__activity",
+      "total": 6,
+      "hit": 4
+    },
+    {
+      "module": "api__temu__ads",
+      "total": 7,
+      "hit": 0
+    },
+    {
+      "module": "api__temu__appeal",
+      "total": 4,
+      "hit": 4
+    },
+    {
+      "module": "api__temu__flowAnalysis",
+      "total": 2,
+      "hit": 0
+    },
+    {
+      "module": "api__temu__material",
+      "total": 5,
+      "hit": 2
+    },
+    {
+      "module": "api__temu__product",
+      "total": 10,
+      "hit": 8
+    },
+    {
+      "module": "api__temu__productCompliance",
+      "total": 3,
+      "hit": 3
+    },
+    {
+      "module": "api__temu__productLivePhoto",
+      "total": 2,
+      "hit": 2
+    },
+    {
+      "module": "api__temu__productNuclearPrice",
+      "total": 10,
+      "hit": 7
+    },
+    {
+      "module": "api__temu__productPriceAdjust",
+      "total": 4,
+      "hit": 3
+    },
+    {
+      "module": "api__temu__productQualification",
+      "total": 3,
+      "hit": 3
+    },
+    {
+      "module": "api__temu__propertyTodo",
+      "total": 3,
+      "hit": 3
+    },
+    {
+      "module": "api__temu__request",
+      "total": 4,
+      "hit": 0
+    },
+    {
+      "module": "api__temu__sale",
+      "total": 3,
+      "hit": 2
+    },
+    {
+      "module": "api__temu__suitProperty",
+      "total": 10,
+      "hit": 6
+    },
+    {
+      "module": "config__config.default",
+      "total": 4,
+      "hit": 0
+    },
+    {
+      "module": "config__config.prod",
+      "total": 2,
+      "hit": 0
+    },
+    {
+      "module": "service__lib__puppeteer-bite",
+      "total": 6,
+      "hit": 0
+    },
+    {
+      "module": "service__lib__puppeteer-taojin",
+      "total": 1,
+      "hit": 0
+    },
+    {
+      "module": "service__lib__temuPuppeteer",
+      "total": 3,
+      "hit": 1
+    },
+    {
+      "module": "service__temu__task__collectProductPublish",
+      "total": 5,
+      "hit": 0
+    },
+    {
+      "module": "service__temu__task__publish",
+      "total": 1,
+      "hit": 0
+    },
+    {
+      "module": "service__temu__task__publish.test",
+      "total": 4,
+      "hit": 0
+    },
+    {
+      "module": "utils__productPublishTemplate",
+      "total": 3,
+      "hit": 0
+    }
+  ],
+  "rows": [
+    {
+      "file": "api__server__account.js",
+      "module": "api__server__account",
+      "path": "/temu/account/report_cookie",
+      "verb": "POST",
+      "evidenceLine": 80,
+      "ours": []
+    },
+    {
+      "file": "api__server__account.js",
+      "module": "api__server__account",
+      "path": "/temu/account/report_account_expire",
+      "verb": "POST",
+      "evidenceLine": 93,
+      "ours": []
+    },
+    {
+      "file": "api__server__auth.js",
+      "module": "api__server__auth",
+      "path": "/auth/login",
+      "verb": "",
+      "evidenceLine": 88,
+      "ours": []
+    },
+    {
+      "file": "api__server__auth.js",
+      "module": "api__server__auth",
+      "path": "/auth/userinfo",
+      "verb": "",
+      "evidenceLine": 98,
+      "ours": []
+    },
+    {
+      "file": "api__server__file.js",
+      "module": "api__server__file",
+      "path": "/upload/get_upload_params",
+      "verb": "",
+      "evidenceLine": 91,
+      "ours": []
+    },
+    {
+      "file": "api__server__mall.js",
+      "module": "api__server__mall",
+      "path": "/temu/mall/get_cookie",
+      "verb": "",
+      "evidenceLine": 88,
+      "ours": []
+    },
+    {
+      "file": "api__server__mall.js",
+      "module": "api__server__mall",
+      "path": "/temu/mall/run_self_auto_feature_malls",
+      "verb": "POST",
+      "evidenceLine": 101,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/start_task",
+      "verb": "POST",
+      "evidenceLine": 88,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/add_sub_task",
+      "verb": "POST",
+      "evidenceLine": 101,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/add_sub_tasks",
+      "verb": "POST",
+      "evidenceLine": 114,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/report_status",
+      "verb": "POST",
+      "evidenceLine": 129,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/report_sub_task_status",
+      "verb": "POST",
+      "evidenceLine": 146,
+      "ours": []
+    },
+    {
+      "file": "api__server__task.js",
+      "module": "api__server__task",
+      "path": "/temu/task/generate_taotu_title",
+      "verb": "POST",
+      "evidenceLine": 159,
+      "ours": []
+    },
+    {
+      "file": "api__server__taskAi.js",
+      "module": "api__server__taskAi",
+      "path": "/temu/task_ai/generate_image",
+      "verb": "POST",
+      "evidenceLine": 77,
+      "ours": []
+    },
+    {
+      "file": "api__server__taskAi.js",
+      "module": "api__server__taskAi",
+      "path": "/temu/task_ai/generate_text",
+      "verb": "POST",
+      "evidenceLine": 90,
+      "ours": []
+    },
+    {
+      "file": "api__server__taskAi.js",
+      "module": "api__server__taskAi",
+      "path": "/temu/task_ai/check_point",
+      "verb": "POST",
+      "evidenceLine": 103,
+      "ours": []
+    },
+    {
+      "file": "api__temu__account.js",
+      "module": "api__temu__account",
+      "path": "/api/seller/auth/loginByCode",
+      "verb": "POST",
+      "evidenceLine": 104,
+      "ours": [
+        {
+          "path": "/api/seller/auth/loginByCode",
+          "file": "server/login.mjs",
+          "line": 137
+        },
+        {
+          "path": "/api/seller/auth/loginByCode",
+          "file": "server/temu-client.mjs",
+          "line": 275
+        }
+      ]
+    },
+    {
+      "file": "api__temu__account.js",
+      "module": "api__temu__account",
+      "path": "/api/seller/auth/userInfo",
+      "verb": "POST",
+      "evidenceLine": 118,
+      "ours": [
+        {
+          "path": "/api/seller/auth/userInfo",
+          "file": "server/temu-client.mjs",
+          "line": 352
+        }
+      ]
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "/bg/quiet/api/mms/key/login",
+      "verb": "POST",
+      "evidenceLine": 119,
+      "ours": [
+        {
+          "path": "/bg/quiet/api/mms/key/login",
+          "file": "server/login.mjs",
+          "line": 78
+        }
+      ]
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "https://seller.kuajingmaihuo.com/login?redirectUrl=https%3A%2F%2Fseller.kuajingmaihuo.com%2Fsettle%2Fsite-main",
+      "verb": "POST",
+      "evidenceLine": 128,
+      "ours": []
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "/bg/quiet/api/mms/login",
+      "verb": "POST",
+      "evidenceLine": 128,
+      "ours": [
+        {
+          "path": "/bg/quiet/api/mms/login",
+          "file": "server/login.mjs",
+          "line": 91
+        }
+      ]
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "/bg/quiet/api/mms/userInfo",
+      "verb": "POST",
+      "evidenceLine": 141,
+      "ours": [
+        {
+          "path": "/bg/quiet/api/mms/userInfo",
+          "file": "server/login.mjs",
+          "line": 129
+        },
+        {
+          "path": "/bg/quiet/api/mms/userInfo",
+          "file": "server/temu-client.mjs",
+          "line": 245
+        }
+      ]
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "/bg/quiet/api/auth/obtainCode",
+      "verb": "POST",
+      "evidenceLine": 166,
+      "ours": [
+        {
+          "path": "/bg/quiet/api/auth/obtainCode",
+          "file": "server/login.mjs",
+          "line": 118
+        },
+        {
+          "path": "/bg/quiet/api/auth/obtainCode",
+          "file": "server/temu-client.mjs",
+          "line": 253
+        }
+      ]
+    },
+    {
+      "file": "api__temu__accountChinaSite.js",
+      "module": "api__temu__accountChinaSite",
+      "path": "https://agentseller.temu.com/main/authentication",
+      "verb": "POST",
+      "evidenceLine": 168,
+      "ours": []
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/scroll/match",
+      "verb": "",
+      "evidenceLine": 89,
+      "ours": []
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/semi/scroll/match",
+      "verb": "POST",
+      "evidenceLine": 90,
+      "ours": []
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/list",
+      "verb": "POST",
+      "evidenceLine": 100,
+      "ours": [
+        {
+          "path": "/api/kiana/gamblers/marketing/enroll/list",
+          "file": "server/activity-enroll-task.mjs",
+          "line": 36
+        },
+        {
+          "path": "/api/kiana/gamblers/marketing/enroll/list",
+          "file": "server/activity-logout-task.mjs",
+          "line": 27
+        }
+      ]
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/cancel",
+      "verb": "POST",
+      "evidenceLine": 113,
+      "ours": [
+        {
+          "path": "/api/kiana/gamblers/marketing/enroll/cancel",
+          "file": "server/activity-logout-task.mjs",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/submit",
+      "verb": "",
+      "evidenceLine": 131,
+      "ours": [
+        {
+          "path": "/api/kiana/gamblers/marketing/enroll/submit",
+          "file": "server/activity-enroll-task.mjs",
+          "line": 34
+        }
+      ]
+    },
+    {
+      "file": "api__temu__activity.js",
+      "module": "api__temu__activity",
+      "path": "/api/kiana/gamblers/marketing/enroll/semi/submit",
+      "verb": "POST",
+      "evidenceLine": 132,
+      "ours": [
+        {
+          "path": "/api/kiana/gamblers/marketing/enroll/semi/submit",
+          "file": "server/activity-enroll-task.mjs",
+          "line": 35
+        }
+      ]
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/ad/ads_detail",
+      "verb": "POST",
+      "evidenceLine": 48,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/ad/query_mall_goods_list",
+      "verb": "POST",
+      "evidenceLine": 82,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/pred/getBid",
+      "verb": "POST",
+      "evidenceLine": 114,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/ad/create_ads/create",
+      "verb": "POST",
+      "evidenceLine": 124,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/ad/modify_ads",
+      "verb": "POST",
+      "evidenceLine": 137,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/fast_start/fast_start_modify",
+      "verb": "POST",
+      "evidenceLine": 150,
+      "ours": []
+    },
+    {
+      "file": "api__temu__ads.js",
+      "module": "api__temu__ads",
+      "path": "/api/v1/coconut/ad/modify_ad_group",
+      "verb": "POST",
+      "evidenceLine": 169,
+      "ours": []
+    },
+    {
+      "file": "api__temu__appeal.js",
+      "module": "api__temu__appeal",
+      "path": "/api/kiana/marvel-supplier/api/ultraman/chat/reception/queryProductSkcBasicInfo",
+      "verb": "POST",
+      "evidenceLine": 91,
+      "ours": [
+        {
+          "path": "/api/kiana/marvel-supplier/api/ultraman/chat/reception/queryProductSkcBasicInfo",
+          "file": "server/appeal-task.mjs",
+          "line": 39
+        }
+      ]
+    },
+    {
+      "file": "api__temu__appeal.js",
+      "module": "api__temu__appeal",
+      "path": "/bg/cute/api/merchantService/chat/queryMessage",
+      "verb": "POST",
+      "evidenceLine": 104,
+      "ours": [
+        {
+          "path": "/bg/cute/api/merchantService/chat/queryMessage",
+          "file": "server/appeal-task.mjs",
+          "line": 40
+        }
+      ]
+    },
+    {
+      "file": "api__temu__appeal.js",
+      "module": "api__temu__appeal",
+      "path": "/bg/cute/api/merchantService/chat/sendMessage",
+      "verb": "POST",
+      "evidenceLine": 117,
+      "ours": [
+        {
+          "path": "/bg/cute/api/merchantService/chat/sendMessage",
+          "file": "server/appeal-task.mjs",
+          "line": 41
+        }
+      ]
+    },
+    {
+      "file": "api__temu__appeal.js",
+      "module": "api__temu__appeal",
+      "path": "/visage-agent-seller/product/skc/batch/change/sale/status",
+      "verb": "POST",
+      "evidenceLine": 130,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/skc/batch/change/sale/status",
+          "file": "server/temu-client.mjs",
+          "line": 416
+        }
+      ]
+    },
+    {
+      "file": "api__temu__flowAnalysis.js",
+      "module": "api__temu__flowAnalysis",
+      "path": "/api/seller/full/flow/analysis/goods/list",
+      "verb": "POST",
+      "evidenceLine": 93,
+      "ours": []
+    },
+    {
+      "file": "api__temu__flowAnalysis.js",
+      "module": "api__temu__flowAnalysis",
+      "path": "/api/flow/analysis/list",
+      "verb": "POST",
+      "evidenceLine": 105,
+      "ours": []
+    },
+    {
+      "file": "api__temu__material.js",
+      "module": "api__temu__material",
+      "path": "/phoenix-mms/material/create",
+      "verb": "POST",
+      "evidenceLine": 102,
+      "ours": [
+        {
+          "path": "/phoenix-mms/material/create",
+          "file": "server/temu-material.mjs",
+          "line": 122
+        }
+      ]
+    },
+    {
+      "file": "api__temu__material.js",
+      "module": "api__temu__material",
+      "path": "/phoenix-mms/material/edit",
+      "verb": "POST",
+      "evidenceLine": 157,
+      "ours": [
+        {
+          "path": "/phoenix-mms/material/edit",
+          "file": "server/temu-material.mjs",
+          "line": 101
+        }
+      ]
+    },
+    {
+      "file": "api__temu__material.js",
+      "module": "api__temu__material",
+      "path": "/phoenix-mms/material/pageQuery",
+      "verb": "POST",
+      "evidenceLine": 170,
+      "ours": []
+    },
+    {
+      "file": "api__temu__material.js",
+      "module": "api__temu__material",
+      "path": "/temu-avi/image-crop",
+      "verb": "POST",
+      "evidenceLine": 186,
+      "ours": []
+    },
+    {
+      "file": "api__temu__material.js",
+      "module": "api__temu__material",
+      "path": "/visage-agent-seller/product/image/querySuggestSkcColorImage",
+      "verb": "POST",
+      "evidenceLine": 204,
+      "ours": []
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/visage-agent-seller/product/draft/add",
+      "verb": "POST",
+      "evidenceLine": 94,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/draft/add",
+          "file": "server/publish-clone.mjs",
+          "line": 159
+        },
+        {
+          "path": "/visage-agent-seller/product/draft/add",
+          "file": "server/publish-clone.mjs",
+          "line": 159
+        },
+        {
+          "path": "/visage-agent-seller/product/draft/add",
+          "file": "server/publish-from-collect-task.mjs",
+          "line": 112
+        },
+        {
+          "path": "/visage-agent-seller/product/draft/add",
+          "file": "server/temu-client.mjs",
+          "line": 435
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/visage-agent-seller/product/skc/pageQuery",
+      "verb": "POST",
+      "evidenceLine": 107,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/skc/pageQuery",
+          "file": "server/api-server.mjs",
+          "line": 806
+        },
+        {
+          "path": "/visage-agent-seller/product/skc/pageQuery",
+          "file": "server/product-sync-core.mjs",
+          "line": 14
+        },
+        {
+          "path": "/visage-agent-seller/product/skc/pageQuery",
+          "file": "server/suit-property-task.mjs",
+          "line": 84
+        },
+        {
+          "path": "/visage-agent-seller/product/skc/pageQuery",
+          "file": "server/temu-client.mjs",
+          "line": 385
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/visage-agent-seller/product/query",
+      "verb": "POST",
+      "evidenceLine": 132,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/api-server.mjs",
+          "line": 1315
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/cli.mjs",
+          "line": 63
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/property-todo-task.mjs",
+          "line": 109
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/publish-from-collect-task.mjs",
+          "line": 128
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/temu-client.mjs",
+          "line": 357
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/temu-client.mjs",
+          "line": 365
+        },
+        {
+          "path": "/visage-agent-seller/product/query",
+          "file": "server/temu-client.mjs",
+          "line": 380
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/visage-agent-seller/product/draft/save",
+      "verb": "POST",
+      "evidenceLine": 154,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/draft/save",
+          "file": "server/publish-clone.mjs",
+          "line": 160
+        },
+        {
+          "path": "/visage-agent-seller/product/draft/save",
+          "file": "server/publish-from-collect-task.mjs",
+          "line": 112
+        },
+        {
+          "path": "/visage-agent-seller/product/draft/save",
+          "file": "server/temu-client.mjs",
+          "line": 441
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/visage-agent-seller/product/add",
+      "verb": "POST",
+      "evidenceLine": 167,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/add",
+          "file": "server/publish-clone.mjs",
+          "line": 161
+        },
+        {
+          "path": "/visage-agent-seller/product/add",
+          "file": "server/temu-client.mjs",
+          "line": 453
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/anniston-agent-seller/sku/spec/byName/queryOrAdd",
+      "verb": "POST",
+      "evidenceLine": 190,
+      "ours": [
+        {
+          "path": "/anniston-agent-seller/sku/spec/byName/queryOrAdd",
+          "file": "server/temu-client.mjs",
+          "line": 140
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/anniston-agent-seller/sizespec/query",
+      "verb": "POST",
+      "evidenceLine": 212,
+      "ours": []
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/anniston-agent-seller/sizespec/createSizeSpec",
+      "verb": "POST",
+      "evidenceLine": 223,
+      "ours": []
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/anniston-agent-seller/category/template/query",
+      "verb": "POST",
+      "evidenceLine": 243,
+      "ours": [
+        {
+          "path": "/anniston-agent-seller/category/template/query",
+          "file": "server/api-server.mjs",
+          "line": 1357
+        },
+        {
+          "path": "/anniston-agent-seller/category/template/query",
+          "file": "server/cli.mjs",
+          "line": 70
+        },
+        {
+          "path": "/anniston-agent-seller/category/template/query",
+          "file": "server/temu-client.mjs",
+          "line": 141
+        }
+      ]
+    },
+    {
+      "file": "api__temu__product.js",
+      "module": "api__temu__product",
+      "path": "/darwin-mms/api/kiana/foredawn/sales/stock/updateMmsProductSalesStock",
+      "verb": "POST",
+      "evidenceLine": 263,
+      "ours": [
+        {
+          "path": "/darwin-mms/api/kiana/foredawn/sales/stock/updateMmsProductSalesStock",
+          "file": "server/open-jit-task.mjs",
+          "line": 40
+        },
+        {
+          "path": "/darwin-mms/api/kiana/foredawn/sales/stock/updateMmsProductSalesStock",
+          "file": "server/temu-client.mjs",
+          "line": 473
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productCompliance.js",
+      "module": "api__temu__productCompliance",
+      "path": "/ms/bg-flux-ms/compliance_property/page_query",
+      "verb": "POST",
+      "evidenceLine": 91,
+      "ours": [
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/page_query",
+          "file": "server/api-server.mjs",
+          "line": 849
+        },
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/page_query",
+          "file": "server/compliance-task.mjs",
+          "line": 42
+        },
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/page_query",
+          "file": "server/temu-client.mjs",
+          "line": 458
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productCompliance.js",
+      "module": "api__temu__productCompliance",
+      "path": "/ms/bg-flux-ms/compliance_property/query_detail",
+      "verb": "POST",
+      "evidenceLine": 114,
+      "ours": [
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/query_detail",
+          "file": "server/compliance-task.mjs",
+          "line": 43
+        },
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/query_detail",
+          "file": "server/temu-client.mjs",
+          "line": 463
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productCompliance.js",
+      "module": "api__temu__productCompliance",
+      "path": "/ms/bg-flux-ms/compliance_property/edit_compliance",
+      "verb": "POST",
+      "evidenceLine": 141,
+      "ours": [
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/edit_compliance",
+          "file": "server/compliance-task.mjs",
+          "line": 44
+        },
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/edit_compliance",
+          "file": "server/order-compliance-task.mjs",
+          "line": 59
+        },
+        {
+          "path": "/ms/bg-flux-ms/compliance_property/edit_compliance",
+          "file": "server/temu-client.mjs",
+          "line": 468
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productLivePhoto.js",
+      "module": "api__temu__productLivePhoto",
+      "path": "/api/flash/real_picture/list",
+      "verb": "POST",
+      "evidenceLine": 91,
+      "ours": [
+        {
+          "path": "/api/flash/real_picture/list",
+          "file": "server/order-compliance-task.mjs",
+          "line": 57
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productLivePhoto.js",
+      "module": "api__temu__productLivePhoto",
+      "path": "/api/flash/real_picture/upload_new",
+      "verb": "POST",
+      "evidenceLine": 115,
+      "ours": [
+        {
+          "path": "/api/flash/real_picture/upload_new",
+          "file": "server/order-compliance-task.mjs",
+          "line": 58
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/mms/robin/searchForChainSupplier",
+      "verb": "POST",
+      "evidenceLine": 83,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/robin/searchForChainSupplier",
+          "file": "server/price-tasks.mjs",
+          "line": 32
+        },
+        {
+          "path": "/api/kiana/mms/robin/searchForChainSupplier",
+          "file": "server/product-confirm-task.mjs",
+          "line": 27
+        },
+        {
+          "path": "/api/kiana/mms/robin/searchForChainSupplier",
+          "file": "server/violation-sync-core.mjs",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/mms/robin/searchForSemiSupplier",
+      "verb": "POST",
+      "evidenceLine": 96,
+      "ours": []
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/mms/magneto/price/bargain-no-bom",
+      "verb": "POST",
+      "evidenceLine": 106,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/magneto/price/bargain-no-bom",
+          "file": "server/price-tasks.mjs",
+          "line": 33
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/magnus/mms/price/bargain-no-bom/batch",
+      "verb": "POST",
+      "evidenceLine": 116,
+      "ours": [
+        {
+          "path": "/api/kiana/magnus/mms/price/bargain-no-bom/batch",
+          "file": "server/price-tasks.mjs",
+          "line": 34
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/mms/magneto/api/price-review-order/no-bom/review",
+      "verb": "POST",
+      "evidenceLine": 126,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/magneto/api/price-review-order/no-bom/review",
+          "file": "server/price-tasks.mjs",
+          "line": 35
+        },
+        {
+          "path": "/api/kiana/mms/magneto/api/price-review-order/no-bom/review",
+          "file": "server/price-tasks.mjs",
+          "line": 210
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/mms/gmp/bg/magneto/api/price/re-price-review/click",
+      "verb": "POST",
+      "evidenceLine": 142,
+      "ours": []
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/bg-brando-mms/goods/batchSupplierConfirm",
+      "verb": "POST",
+      "evidenceLine": 152,
+      "ours": [
+        {
+          "path": "/bg-brando-mms/goods/batchSupplierConfirm",
+          "file": "server/product-confirm-task.mjs",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/visage-agent-seller/product/skc/batchOpenJit",
+      "verb": "POST",
+      "evidenceLine": 165,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/skc/batchOpenJit",
+          "file": "server/open-jit-task.mjs",
+          "line": 39
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/mms/scp/sale/strategy/api/supplier/close/jit/doCloseJit",
+      "verb": "POST",
+      "evidenceLine": 178,
+      "ours": [
+        {
+          "path": "/mms/scp/sale/strategy/api/supplier/close/jit/doCloseJit",
+          "file": "server/close-jit-task.mjs",
+          "line": 39
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productNuclearPrice.js",
+      "module": "api__temu__productNuclearPrice",
+      "path": "/api/kiana/magnus/mms/price/bargain-no-bom/batch/info/query",
+      "verb": "POST",
+      "evidenceLine": 191,
+      "ours": []
+    },
+    {
+      "file": "api__temu__productPriceAdjust.js",
+      "module": "api__temu__productPriceAdjust",
+      "path": "/api/kiana/mms/magneto/price-adjust/page-query",
+      "verb": "POST",
+      "evidenceLine": 85,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/magneto/price-adjust/page-query",
+          "file": "server/price-tasks.mjs",
+          "line": 37
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productPriceAdjust.js",
+      "module": "api__temu__productPriceAdjust",
+      "path": "/api/kiana/mms/gmp/bg/magneto/api/price-adjust/batch/adjust",
+      "verb": "POST",
+      "evidenceLine": 95,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/gmp/bg/magneto/api/price-adjust/batch/adjust",
+          "file": "server/price-tasks.mjs",
+          "line": 38
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productPriceAdjust.js",
+      "module": "api__temu__productPriceAdjust",
+      "path": "/api/kiana/mms/magneto/price-adjust/product-adjust-query",
+      "verb": "POST",
+      "evidenceLine": 111,
+      "ours": []
+    },
+    {
+      "file": "api__temu__productPriceAdjust.js",
+      "module": "api__temu__productPriceAdjust",
+      "path": "/api/kiana/mms/gmp/bg/magneto/api/price/priceAdjust/gmpProductBatchAdjustPrice",
+      "verb": "POST",
+      "evidenceLine": 127,
+      "ours": [
+        {
+          "path": "/api/kiana/mms/gmp/bg/magneto/api/price/priceAdjust/gmpProductBatchAdjustPrice",
+          "file": "server/close-jit-task.mjs",
+          "line": 40
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productQualification.js",
+      "module": "api__temu__productQualification",
+      "path": "/mms/arbok/product_cert/query/list",
+      "verb": "POST",
+      "evidenceLine": 83,
+      "ours": [
+        {
+          "path": "/mms/arbok/product_cert/query/list",
+          "file": "server/api-server.mjs",
+          "line": 857
+        },
+        {
+          "path": "/mms/arbok/product_cert/query/list",
+          "file": "server/api-server.mjs",
+          "line": 1879
+        },
+        {
+          "path": "/mms/arbok/product_cert/query/list",
+          "file": "server/cli.mjs",
+          "line": 87
+        },
+        {
+          "path": "/mms/arbok/product_cert/query/list",
+          "file": "server/product-qualification-task.mjs",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productQualification.js",
+      "module": "api__temu__productQualification",
+      "path": "/mms/arbok/product_cert/query/detail",
+      "verb": "POST",
+      "evidenceLine": 106,
+      "ours": [
+        {
+          "path": "/mms/arbok/product_cert/query/detail",
+          "file": "server/product-qualification-task.mjs",
+          "line": 27
+        }
+      ]
+    },
+    {
+      "file": "api__temu__productQualification.js",
+      "module": "api__temu__productQualification",
+      "path": "/bg-lich-mms/cert/product/upload",
+      "verb": "POST",
+      "evidenceLine": 145,
+      "ours": [
+        {
+          "path": "/bg-lich-mms/cert/product/upload",
+          "file": "server/product-qualification-task.mjs",
+          "line": 14
+        },
+        {
+          "path": "/bg-lich-mms/cert/product/upload",
+          "file": "server/product-qualification-task.mjs",
+          "line": 28
+        }
+      ]
+    },
+    {
+      "file": "api__temu__propertyTodo.js",
+      "module": "api__temu__propertyTodo",
+      "path": "/visage-agent-seller/product/prop/adjust/task/pageQuery",
+      "verb": "POST",
+      "evidenceLine": 85,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/prop/adjust/task/pageQuery",
+          "file": "server/api-server.mjs",
+          "line": 865
+        },
+        {
+          "path": "/visage-agent-seller/product/prop/adjust/task/pageQuery",
+          "file": "server/property-confirm-task.mjs",
+          "line": 38
+        },
+        {
+          "path": "/visage-agent-seller/product/prop/adjust/task/pageQuery",
+          "file": "server/property-todo-task.mjs",
+          "line": 107
+        }
+      ]
+    },
+    {
+      "file": "api__temu__propertyTodo.js",
+      "module": "api__temu__propertyTodo",
+      "path": "/visage-agent-seller/product/property/edit",
+      "verb": "POST",
+      "evidenceLine": 98,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/property/edit",
+          "file": "server/property-confirm-task.mjs",
+          "line": 39
+        },
+        {
+          "path": "/visage-agent-seller/product/property/edit",
+          "file": "server/property-todo-task.mjs",
+          "line": 108
+        }
+      ]
+    },
+    {
+      "file": "api__temu__propertyTodo.js",
+      "module": "api__temu__propertyTodo",
+      "path": "/visage-agent-seller/product/prop/adjust/task/reject",
+      "verb": "POST",
+      "evidenceLine": 108,
+      "ours": [
+        {
+          "path": "/visage-agent-seller/product/prop/adjust/task/reject",
+          "file": "server/property-confirm-task.mjs",
+          "line": 40
+        }
+      ]
+    },
+    {
+      "file": "api__temu__request.js",
+      "module": "api__temu__request",
+      "path": "https://agentseller.temu.com",
+      "verb": "",
+      "evidenceLine": 96,
+      "ours": []
+    },
+    {
+      "file": "api__temu__request.js",
+      "module": "api__temu__request",
+      "path": "https://seller.kuajingmaihuo.com",
+      "verb": "",
+      "evidenceLine": 147,
+      "ours": []
+    },
+    {
+      "file": "api__temu__request.js",
+      "module": "api__temu__request",
+      "path": "https://ads.temu.com",
+      "verb": "",
+      "evidenceLine": 154,
+      "ours": []
+    },
+    {
+      "file": "api__temu__request.js",
+      "module": "api__temu__request",
+      "path": "http://127.0.0.1:8000",
+      "verb": "",
+      "evidenceLine": 233,
+      "ours": []
+    },
+    {
+      "file": "api__temu__sale.js",
+      "module": "api__temu__sale",
+      "path": "/mms/turbo/supplier/pick/out/config/pageQuerySkcPickOutConfig",
+      "verb": "POST",
+      "evidenceLine": 98,
+      "ours": [
+        {
+          "path": "/mms/turbo/supplier/pick/out/config/pageQuerySkcPickOutConfig",
+          "file": "server/edit-delivery-task.mjs",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "file": "api__temu__sale.js",
+      "module": "api__temu__sale",
+      "path": "/mms/turbo/supplier/pick/out/config/editExpectReceiveArea",
+      "verb": "POST",
+      "evidenceLine": 108,
+      "ours": [
+        {
+          "path": "/mms/turbo/supplier/pick/out/config/editExpectReceiveArea",
+          "file": "server/edit-delivery-task.mjs",
+          "line": 28
+        }
+      ]
+    },
+    {
+      "file": "api__temu__sale.js",
+      "module": "api__temu__sale",
+      "path": "/mms/venom/api/supplier/sales/management/listOverall",
+      "verb": "POST",
+      "evidenceLine": 124,
+      "ours": []
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/query_list",
+      "verb": "POST",
+      "evidenceLine": 42,
+      "ours": []
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/new_query_list",
+      "verb": "POST",
+      "evidenceLine": 57,
+      "ours": [
+        {
+          "path": "/themis/seller/suit_property/new_query_list",
+          "file": "server/suit-property-task.mjs",
+          "line": 78
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/edit",
+      "verb": "POST",
+      "evidenceLine": 70,
+      "ours": []
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/sku_accessory_list/query_all_info",
+      "verb": "POST",
+      "evidenceLine": 80,
+      "ours": []
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/sku_accessory_list/packing_list_detail",
+      "verb": "POST",
+      "evidenceLine": 90,
+      "ours": [
+        {
+          "path": "/themis/seller/sku_accessory_list/packing_list_detail",
+          "file": "server/suit-property-task.mjs",
+          "line": 79
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/sku_accessory_list/packing_list_edit",
+      "verb": "POST",
+      "evidenceLine": 100,
+      "ours": [
+        {
+          "path": "/themis/seller/sku_accessory_list/packing_list_edit",
+          "file": "server/suit-property-task.mjs",
+          "line": 80
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/suit_detail",
+      "verb": "POST",
+      "evidenceLine": 110,
+      "ours": [
+        {
+          "path": "/themis/seller/suit_property/suit_detail",
+          "file": "server/suit-property-task.mjs",
+          "line": 81
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/sku_accessory_list/polling_todo_info",
+      "verb": "POST",
+      "evidenceLine": 120,
+      "ours": [
+        {
+          "path": "/themis/seller/sku_accessory_list/polling_todo_info",
+          "file": "server/suit-property-task.mjs",
+          "line": 82
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/new_batch_edit",
+      "verb": "POST",
+      "evidenceLine": 130,
+      "ours": [
+        {
+          "path": "/themis/seller/suit_property/new_batch_edit",
+          "file": "server/suit-property-task.mjs",
+          "line": 83
+        }
+      ]
+    },
+    {
+      "file": "api__temu__suitProperty.js",
+      "module": "api__temu__suitProperty",
+      "path": "/themis/seller/suit_property/edit_maintained",
+      "verb": "POST",
+      "evidenceLine": 140,
+      "ours": []
+    },
+    {
+      "file": "config__config.default.js",
+      "module": "config__config.default",
+      "path": "https://taojinchuhai.com/update/",
+      "verb": "",
+      "evidenceLine": 97,
+      "ours": []
+    },
+    {
+      "file": "config__config.default.js",
+      "module": "config__config.default",
+      "path": "http://electron-egg.kaka996.com/",
+      "verb": "",
+      "evidenceLine": 105,
+      "ours": []
+    },
+    {
+      "file": "config__config.default.js",
+      "module": "config__config.default",
+      "path": "/public/dist/index.html",
+      "verb": "",
+      "evidenceLine": 120,
+      "ours": []
+    },
+    {
+      "file": "config__config.default.js",
+      "module": "config__config.default",
+      "path": "http://127.0.0.1:25101/admin",
+      "verb": "",
+      "evidenceLine": 123,
+      "ours": []
+    },
+    {
+      "file": "config__config.prod.js",
+      "module": "config__config.prod",
+      "path": "https://taojinchuhai.com/api",
+      "verb": "",
+      "evidenceLine": 78,
+      "ours": []
+    },
+    {
+      "file": "config__config.prod.js",
+      "module": "config__config.prod",
+      "path": "https://tj.taojinchuhai.com/update/",
+      "verb": "",
+      "evidenceLine": 82,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "/browser/list",
+      "verb": "",
+      "evidenceLine": 119,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "/browser/update",
+      "verb": "",
+      "evidenceLine": 158,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "/browser/open",
+      "verb": "",
+      "evidenceLine": 196,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "http://127.0.0.1:54345",
+      "verb": "",
+      "evidenceLine": 218,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "/browser/close",
+      "verb": "",
+      "evidenceLine": 261,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-bite.js",
+      "module": "service__lib__puppeteer-bite",
+      "path": "/browser/delete",
+      "verb": "",
+      "evidenceLine": 272,
+      "ours": []
+    },
+    {
+      "file": "service__lib__puppeteer-taojin.js",
+      "module": "service__lib__puppeteer-taojin",
+      "path": "http://127.0.0.1:",
+      "verb": "",
+      "evidenceLine": 151,
+      "ours": []
+    },
+    {
+      "file": "service__lib__temuPuppeteer.js",
+      "module": "service__lib__temuPuppeteer",
+      "path": "/bg/quiet/api/mms/userInfo",
+      "verb": "",
+      "evidenceLine": 42,
+      "ours": [
+        {
+          "path": "/bg/quiet/api/mms/userInfo",
+          "file": "server/login.mjs",
+          "line": 129
+        },
+        {
+          "path": "/bg/quiet/api/mms/userInfo",
+          "file": "server/temu-client.mjs",
+          "line": 245
+        }
+      ]
+    },
+    {
+      "file": "service__lib__temuPuppeteer.js",
+      "module": "service__lib__temuPuppeteer",
+      "path": "/key/login",
+      "verb": "",
+      "evidenceLine": 82,
+      "ours": []
+    },
+    {
+      "file": "service__lib__temuPuppeteer.js",
+      "module": "service__lib__temuPuppeteer",
+      "path": "https://seller.kuajingmaihuo.com/labor/withdraw/apply",
+      "verb": "",
+      "evidenceLine": 93,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__collectProductPublish.js",
+      "module": "service__temu__task__collectProductPublish",
+      "path": "/anniston-agent-seller/sizespec/query",
+      "verb": "POST",
+      "evidenceLine": 393,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__collectProductPublish.js",
+      "module": "service__temu__task__collectProductPublish",
+      "path": "/anniston-agent-seller/sizespec/createSizeSpec",
+      "verb": "POST",
+      "evidenceLine": 404,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__collectProductPublish.js",
+      "module": "service__temu__task__collectProductPublish",
+      "path": "https://dl.kwcdn.com/seller-public-file-us-tag/2079f603b6/56888d17d8166a6700c9f3e82972e813.html",
+      "verb": "",
+      "evidenceLine": 451,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__collectProductPublish.js",
+      "module": "service__temu__task__collectProductPublish",
+      "path": "/format/avif",
+      "verb": "",
+      "evidenceLine": 503,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__collectProductPublish.js",
+      "module": "service__temu__task__collectProductPublish",
+      "path": "/format/jpg",
+      "verb": "",
+      "evidenceLine": 503,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__publish.js",
+      "module": "service__temu__task__publish",
+      "path": "https://dl.kwcdn.com/seller-public-file-us-tag/2079f603b6/56888d17d8166a6700c9f3e82972e813.html",
+      "verb": "",
+      "evidenceLine": 638,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__publish.test.js",
+      "module": "service__temu__task__publish.test",
+      "path": "https://img.kwcdn.com/product/fancy/9e245143-c6ab-4977-bb7d-d3a87a0b273e.jpg",
+      "verb": "",
+      "evidenceLine": 121,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__publish.test.js",
+      "module": "service__temu__task__publish.test",
+      "path": "https://img.kwcdn.com/product/fancy/c054ae11-31a8-47e2-82ee-cfd58adfab6b.jpg",
+      "verb": "",
+      "evidenceLine": 155,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__publish.test.js",
+      "module": "service__temu__task__publish.test",
+      "path": "https://img.kwcdn.com/product/fancy/ec9ac116-e6b1-44e0-a2fb-112d459758db.jpg",
+      "verb": "",
+      "evidenceLine": 200,
+      "ours": []
+    },
+    {
+      "file": "service__temu__task__publish.test.js",
+      "module": "service__temu__task__publish.test",
+      "path": "https://img.kwcdn.com/product/fancy/d90e2e98-097d-40c4-9910-d487b0e6c27e.jpg",
+      "verb": "",
+      "evidenceLine": 239,
+      "ours": []
+    },
+    {
+      "file": "utils__productPublishTemplate.js",
+      "module": "utils__productPublishTemplate",
+      "path": "/anniston-agent-seller/sizespec/query",
+      "verb": "POST",
+      "evidenceLine": 315,
+      "ours": []
+    },
+    {
+      "file": "utils__productPublishTemplate.js",
+      "module": "utils__productPublishTemplate",
+      "path": "/anniston-agent-seller/sizespec/createSizeSpec",
+      "verb": "POST",
+      "evidenceLine": 331,
+      "ours": []
+    },
+    {
+      "file": "utils__productPublishTemplate.js",
+      "module": "utils__productPublishTemplate",
+      "path": "https://dl.kwcdn.com/seller-public-file-us-tag/2079f603b6/56888d17d8166a6700c9f3e82972e813.html",
+      "verb": "",
+      "evidenceLine": 396,
+      "ours": []
+    }
+  ]
+}

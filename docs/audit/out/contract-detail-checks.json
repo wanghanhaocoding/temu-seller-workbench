@@ -1,0 +1,164 @@
+[
+  {
+    "id": "propertyTodo.editScene=1",
+    "contract": "task-services.md §2.25：属性待办提交用 editScene:1",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/property-todo-task.mjs"
+    ]
+  },
+  {
+    "id": "propertyConfirm.editScene=3",
+    "contract": "FEATURES §批量清关属性：editScene:3（区别于属性待办的 1）",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/property-confirm-task.mjs"
+    ]
+  },
+  {
+    "id": "editDelivery.except拼写",
+    "contract": "FEATURES §修改期望到货：字段名是 exceptReceiveAreaConfigType（except 不是 expect）",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/edit-delivery-task.mjs"
+    ]
+  },
+  {
+    "id": "propertyTodo.page(非pageNum)",
+    "contract": "FEATURES §批量清关属性：参数名是 page/pageSize",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/property-todo-task.mjs"
+    ]
+  },
+  {
+    "id": "productConfirm.pageNum",
+    "contract": "FEATURES §商品确认任务：body {pageNum,pageSize:100,...}",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/product-confirm-task.mjs"
+    ]
+  },
+  {
+    "id": "propertyTodo.停止条件page>=1000",
+    "contract": "FEATURES §属性待办：page>=1000 才停，不是 page>50",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/property-todo-task.mjs"
+    ]
+  },
+  {
+    "id": "infringe.collect边界的70/50",
+    "contract": "FEATURES §采集商品侵权检测：50<i≤70 疑似、70<i≤100 侵权（与 §2.8 不同）",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/ai-judge.mjs"
+    ]
+  },
+  {
+    "id": "infringe.dir边界",
+    "contract": "FEATURES §侵权检测：0..50 正常 / 60<i≤70 疑似 / 0<i≤100 侵权",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/ai-judge.mjs"
+    ]
+  },
+  {
+    "id": "infringe.两套边界分开实现",
+    "contract": "两套边界分开实现，不得归一化",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/ai-judge.mjs"
+    ]
+  },
+  {
+    "id": "infringe.并发30",
+    "contract": "FEATURES §侵权检测：pLimit(30)",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/infringement-detect-task.mjs"
+    ]
+  },
+  {
+    "id": "offline.sleep5000",
+    "contract": "task-services.md §3 removedNoSales 行：项间固定 5000ms（全托口径）",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/offline-task.mjs"
+    ]
+  },
+  {
+    "id": "propertyTodo.sleep5000",
+    "contract": "FEATURES §属性待办：串行 + 固定 5000ms",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/property-todo-task.mjs"
+    ]
+  },
+  {
+    "id": "offline.下架端点",
+    "contract": "api-modules.md#L226：appeal.productRemoved → /visage-agent-seller/product/skc/batch/change/sale/status",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/temu-client.mjs"
+    ]
+  },
+  {
+    "id": "offline.下架body字段",
+    "contract": "body {mmsOffSaleProductReqList:[{productId,productSkcId,saleStatus:0,offSaleType,reason}]}",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/temu-client.mjs"
+    ]
+  },
+  {
+    "id": "offline.响应字段",
+    "contract": "读 result.mmsOffSaleProductSkcRespList 并按 productSkcId 匹配",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/temu-client.mjs"
+    ]
+  },
+  {
+    "id": "offline.原因枚举2001-2006",
+    "contract": "下架原因类型 2001..2006",
+    "ok": true,
+    "isDelta": false,
+    "files": [
+      "server/offline-task.mjs"
+    ]
+  },
+  {
+    "id": "[口径差] productConfirm.pageSize",
+    "contract": "契约 §2.14 为 50，我方 FEATURES 记为 100（D8 已登记）",
+    "ok": false,
+    "isDelta": true,
+    "files": [
+      "server/product-confirm-task.mjs"
+    ]
+  },
+  {
+    "id": "[口径差] offline.候选来自本地库",
+    "contract": "竞品 removedNoSales 候选来自平台（product().page + sale().listOverall + nuclearPrice().page）",
+    "ok": true,
+    "isDelta": true,
+    "files": [
+      "server/offline-task.mjs"
+    ]
+  }
+]
