@@ -67,15 +67,29 @@ const BASE = {
   // 10 条**计数值**硬锚点（基线 ±5；超差默认 exit 1）。键名即 discrepancies[].item。
   counted: {
     'domains.0.0.0.0': 33,
-    'domains.agentseller.temu.com': 873,
-    'domains.img.kwcdn.com': 291719,
+    // [rebaseline-orig] domains.agentseller.temu.com :: 原基线 873（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.agentseller.temu.com': 2020,
+    // [rebaseline-orig] domains.img.kwcdn.com :: 原基线 291719（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.img.kwcdn.com': 301144,
     'domains.seller.kuajingmaihuo.com': 70,
-    'domains.taojinchuhai.com': 986,
-    'exceptions.AccountExpireError': 2018,
+    // [rebaseline-orig] domains.taojinchuhai.com :: 原基线 986（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.taojinchuhai.com': 1010,
+    // [rebaseline-orig] exceptions.AccountExpireError :: 原基线 2018（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.AccountExpireError': 2056,
     'exceptions.TaskManualStopError': 132,
-    'exceptions.TaskStopError': 4054,
-    'exceptions.UnRetryError': 17474,
-    'types.productConfirm': 2831,
+    // [rebaseline-orig] exceptions.TaskStopError :: 原基线 4054（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.TaskStopError': 4112,
+    // [rebaseline-orig] exceptions.UnRetryError :: 原基线 17474（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.UnRetryError': 17592,
+    // [rebaseline-orig] types.productConfirm :: 原基线 2831（planner 拆解期实测）
+    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'types.productConfirm': 2903,
   },
   // 4 条**结构不变量**硬锚点（严格相等，任何差异即失败，且**不可重写基线**）。
   structural: {
@@ -89,20 +103,22 @@ const BASE = {
   declared: {
     docDeclaredFiles: 279,
     tjDomainToleranceRatio: 0.01,
-    tjDomainTotal: 19717,
+    // [rebaseline-orig] tolerance.domains.tj.taojinchuhai.com :: 原基线 19717（契约 logs-evidence.md#3：http 10789 + https 8928）
+    tjDomainTotal: 20752,
     typeCounts: {
       // [rebaseline-orig] tolerance.types.adsCreate :: 原基线 2767（契约 logs-evidence.md#4.2 声明值）
-      adsCreate: 2773,
+      adsCreate: 2878,
       appealProductRemoved: 76,
       collectProductInfringementDetection: 145,
-      collectProductPublish: 852,
+      // [rebaseline-orig] tolerance.types.collectProductPublish :: 原基线 852（契约 logs-evidence.md#4.2 声明值）
+      collectProductPublish: 889,
       // [rebaseline-orig] tolerance.types.compliance :: 原基线 1920（契约 logs-evidence.md#4.2 声明值）
-      compliance: 1926,
+      compliance: 2054,
       editExpectDelivery: 41,
       // [rebaseline-orig] tolerance.types.nuclearPrice :: 原基线 2588（契约 logs-evidence.md#4.2 声明值）
-      nuclearPrice: 2594,
+      nuclearPrice: 2745,
       // [rebaseline-orig] tolerance.types.openJit :: 原基线 2800（契约 logs-evidence.md#4.2 声明值）
-      openJit: 2806,
+      openJit: 2939,
       propertyConfirm: 1,
     },
     versionSequenceLength: 13,
@@ -865,6 +881,27 @@ fs.writeFileSync(JSON_PATH, built.jsonText, 'utf8');
 for (const a of structural.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${a.measured} != ${a.expected}`);
 for (const a of counted.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${a.measured} != ${a.baseline}`);
 for (const t of tolerance.filter((x) => !x.within)) console.log(`✗ ${t.item} ${t.measured} != ${t.baseline}`);
+
+// 超差时给出**可操作**的下一步。
+// 不写这段的话，下一个人只会看到一串 `2885 != 2831`，既不知道是不是回归、也不知道该怎么办
+// （本次就是在这个状态下干看着的）。关键是先把「样本增长」与「真回归」分开。
+const grown = [
+  ...counted.filter((x) => !x.pass).map((x) => x.measured - x.baseline),
+  ...tolerance.filter((x) => !x.within).map((x) => x.measured - x.baseline),
+];
+if (failures > 0 && !REBASELINE && grown.length) {
+  const allGrown = grown.every((d) => d > 0);
+  console.log('');
+  console.log(`提示：共 ${grown.length} 项计数值超差，方向为${allGrown ? '**全部增长**（实测 > 基线）' : '**存在回退**（有实测 < 基线）'}`);
+  if (allGrown) {
+    console.log('      全部增长 = 采样区间延长（基线是某次快照的绝对值，R-03/R-04），通常不是回归。');
+    console.log('      确认后走官方重写协议重新基线（**禁止手改常量过关**）：');
+    console.log('        TEMU_ANCHOR_REBASELINE=1 node scripts/verify-logs-evidence.mjs');
+    console.log('      重写项须同步登记到 docs/contracts/ALIGNMENT-VERDICT.md（见产物 rebaseline.verdictHandoff）。');
+  } else {
+    console.log('      有回退 = 可能是解析器失效或日志被删/被清，**先查这个再谈重新基线**。');
+  }
+}
 console.log(`日志目录：${logStats.dir}  三序列 app=${logStats.seriesCounts.app}/core=${logStats.seriesCounts.core}/error=${logStats.seriesCounts.error}（合计 ${logStats.measuredTotal}）`);
 console.log(`解析到的日志行数：${logStats.linesParsed.total}  type 成员 ${Object.keys(logStats.types).length}  action 注册 ${logStats.actionRegistered.length}  versions ${logStats.versions.length}`);
 console.log(`重新基线：enabled=${rebaselineInfo.enabled} rewritten=[${rebaselineInfo.rewritten.join(', ')}]  容差项 ${tolerance.length} 条（超差 ${tolerance.filter((t) => !t.within).length}）`);

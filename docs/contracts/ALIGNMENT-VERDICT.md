@@ -329,8 +329,9 @@ readdir + 逐文件定位得到的**实测** `文件:行`，行号漂移即视�
   计数值超差默认 `exit 1`；结构不变量**不可重写**。
 - 容差方向的注意：契约声明值与实测不是同一时刻的快照，日志仍在追加，故**超差是有意报警而不是噪声容忍**
   （`docs/contracts/logs-comparison.md` §9 同口径）。
-- **已发生一次实例（2026-10-30 step 7c-rebaseline-logs）**：上述「有意报警」确实触发过一次（4 条容差项各 +6），
-  并按人类计划级裁定 A 用 `TEMU_ANCHOR_REBASELINE=1` 协议重写基线；**完整留痕见 §5.6**。
+- **已发生两次实例**：
+  1. **2026-10-30 step 7c-rebaseline-logs**（4 条容差项各 +6）—— 按人类计划级裁定 A 重写，完整留痕见 §5.6。
+  2. **2026-11-09 缺陷收口**（13 条超差，全部为增长）—— 完整留痕见 **§5.7**。
 
 ### 5.5 三条约束的落地位置
 
@@ -398,6 +399,68 @@ BASE 块内的引号风格（`'` → `"`）、键序（按字典序）与 `typeM
 **本次回归实测**：`npm test` → `全部验证通过：**9/9**`，exit **0**（`data/evidence/verify-report.json`：`total=9 / passed=9 / failed=0`）；
 `node scripts/autotest/run-all.mjs --iterations 1` → exit **0**，`全部通过：72/72 断言（+2 偏离探针不计入）`，`real_db_integrity=verified`；
 本门连续两次运行 `logs-comparison.json` 的 sha1 相同（`f8e777ba67365971ce0b213c48344d158ed187ed`），确定性未被破坏。
+
+### 5.7 基线重写留痕（2026-11-09 · 缺陷收口 · 第二次）
+
+本节是 §5.4 协议的**第二次实例**。触发原因与上次同源：**基线是某一采样时刻的绝对值，而语料仍在增长**。
+
+**先分方向，再决定要不要重写**（本次为脚本新增的可操作提示，见脚本尾部的 `grown` 分支）：
+
+- 超差 **13 项，方向全部为「实测 > 基线」** → 属采样区间延长（R-03/R-04），不是解析器回归。
+- 判别口径：出现「实测 < 基线」才要先去查解析器/日志被删；本次一条都没有。
+- 重写前的失败态可复现：`硬锚点 7/14 一致，13 条失败`，exit 1。
+
+**执行**：`TEMU_ANCHOR_REBASELINE=1 node scripts/verify-logs-evidence.mjs` → **exit 0**，
+`rewritten = [domains.agentseller.temu.com, domains.img.kwcdn.com, domains.taojinchuhai.com,
+exceptions.AccountExpireError, exceptions.TaskStopError, exceptions.UnRetryError, types.productConfirm,
+tolerance.types.adsCreate, tolerance.types.collectProductPublish, tolerance.types.compliance,
+tolerance.types.nuclearPrice, tolerance.types.openJit, tolerance.domains.tj.taojinchuhai.com]`。
+
+**重写项（`item / baseline_old / measured / delta`）**
+
+| 类别 | item | baseline_old | measured | delta |
+|---|---|---|---|---|
+| counted | `domains.agentseller.temu.com` | 873 | **2020** | +1147 |
+| counted | `domains.img.kwcdn.com` | 291719 | **301144** | +9425 |
+| counted | `domains.taojinchuhai.com` | 986 | **1010** | +24 |
+| counted | `exceptions.AccountExpireError` | 2018 | **2056** | +38 |
+| counted | `exceptions.TaskStopError` | 4054 | **4112** | +58 |
+| counted | `exceptions.UnRetryError` | 17474 | **17592** | +118 |
+| counted | `types.productConfirm` | 2831 | **2903** | +72 |
+| tolerance | `tolerance.types.adsCreate` | 2773 | **2878** | +105 |
+| tolerance | `tolerance.types.collectProductPublish` | 852 | **889** | +37 |
+| tolerance | `tolerance.types.compliance` | 1926 | **2054** | +128 |
+| tolerance | `tolerance.types.nuclearPrice` | 2594 | **2745** | +151 |
+| tolerance | `tolerance.types.openJit` | 2806 | **2939** | +133 |
+| tolerance | `tolerance.domains.tj.taojinchuhai.com` | 19717 | **20752** | +1035 |
+
+**未改动项（边界）**
+
+- 4 条**结构不变量**（`actionRegistered` / `typeMemberNames` / `typesMembers` / `versions*`）**一条未动**，重写后仍 14/14 一致。
+- 3 条计数值基线本就在 ±5 内，**未重写**：`domains.0.0.0.0` 33→35、`domains.seller.kuajingmaihuo.com` 70→74、
+  `exceptions.TaskManualStopError` 132→134。
+- 容差 **±5 未放宽**（`COUNTED_TOLERANCE = 5` 字节级未变）；`tjDomainToleranceRatio = 0.01` 未动。
+
+**追溯方式（与 §5.6 的处境不同）**
+
+§5.6 当时写「本工作区不是 git 仓库，脚本自我重写无法事后追溯」。**该前提已不成立** —— 现在本仓是 git 仓库：
+
+- 重写只落在 `scripts/verify-logs-evidence.mjs` 的 BASE 块内，逐行 diff 可直接从 git 历史取（本次提交）。
+- 重写前的原基线**同时**以 `// [rebaseline-orig] <item> :: 原基线 <值>（…）` 注释保留在脚本内（§5.6 已建立的惯例）。
+- 因此本次**不再另存字节级副本**；§5.6 仍作为历史记录保留，不回改。
+
+**语料快照事实（「一次跑绿」≠「永久绿」）**
+
+- 快照：`C:\Users\wanghanhao\.temu-manage-client\logs`，**300 个 `.log` = app 100 + core 100 + error 100**（§5.6 为 282），
+  采样区间 `20260729 → 20261102`，解析到的日志行数 **9,306,602**（§5.6 为 9,206,249，Δ = +100,353 行）。
+- 唯一写入方仍是常驻竞品客户端且**仍在追加** → 本门会再次超差。**未来再次超差应重复本节流程（分方向 → 重写 → 登记），
+  不得把「本次 14/14」读作「永久绿」。**
+- 契约声明文件数 279 与实测 300 的口径分歧**本次仍不做对齐**（由 `discrepancies[]` 的 `logFileCount`（kind=`sampling`）承担）。
+
+**本次回归实测**：`npm test`（`scripts/verify-all.mjs`）→ `全部验证通过：**16/16**`，exit **0**
+（`data/evidence/verify-report.json`：`total=16 / passed=16 / failed=0`）——
+这是本工作区**首次套件全绿**（此前 5 个脚本时也曾绿过，扩到 16 个后长期只有日志门红）。
+本门连续两次运行 `logs-comparison.json` 的 sha1 一致（`f07815a7e718c16b31757c50fb1641a08f561beb`），确定性未被破坏。
 
 ## 6. G3 桌面壳验收证据
 
