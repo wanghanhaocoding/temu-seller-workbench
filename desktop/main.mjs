@@ -51,7 +51,7 @@ function createWindow() {
     width: 1440,
     height: 900,
     show: !SMOKE, // 冒烟不弹窗；desktop:dev 才是可见窗口
-    title: 'Temu Seller Workbench',
+    title: 'Temu 卖家工作台',
     backgroundColor: '#f0f2f5',
     webPreferences: {
       preload: PRELOAD_PATH,

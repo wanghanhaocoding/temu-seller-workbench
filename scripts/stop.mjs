@@ -141,7 +141,7 @@ async function main() {
     console.error('本脚本只支持 Windows（依赖 netstat / taskkill / PowerShell）。');
     process.exit(1);
   }
-  console.log('Temu Seller Workbench · 停止器');
+  console.log('Temu 卖家工作台 · 停止器');
   console.log(`目标端口：后端 ${API_PORT}、前端 ${WEB_PORT}`);
   if (dryRun) console.log('模式：--dry-run（只看不做）');
   console.log('');

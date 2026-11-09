@@ -4,7 +4,7 @@
       <!-- 顶部 -->
       <a-layout-header class="app-header">
         <div class="app-logo">
-          <span class="logo-text">Temu Seller Workbench</span>
+          <span class="logo-text">Temu 卖家工作台</span>
         </div>
 
         <div class="app-header-nav">

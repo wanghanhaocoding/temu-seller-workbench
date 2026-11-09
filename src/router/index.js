@@ -75,7 +75,7 @@ const router = createRouter({
 });
 
 router.afterEach((to) => {
-  if (to.meta?.title) document.title = `${to.meta.title} - Temu Seller Workbench`;
+  if (to.meta?.title) document.title = `${to.meta.title} - Temu 卖家工作台`;
 });
 
 export default router;

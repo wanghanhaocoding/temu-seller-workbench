@@ -102,7 +102,7 @@ function openBrowser() {
 }
 
 async function main() {
-  console.log('Temu Seller Workbench · 启动器');
+  console.log('Temu 卖家工作台 · 启动器');
   console.log(`仓库根目录：${ROOT}\n`);
 
   const [apiUp, webUp] = await Promise.all([

@@ -33,7 +33,7 @@ DESKTOP_RENDERER_URL=http://127.0.0.1:4173 npm run desktop   # 配合 npm run bu
 `npm run desktop:smoke` 成功时 stdout 里会有这么一行（token 不回显原文，只有 ok 位）：
 
 ```
-[desktop-smoke] OK renderer=http://localhost:5173 title=… logo=Temu Seller Workbench tasks=17 token=ok electron=45.1.0
+[desktop-smoke] OK renderer=http://localhost:5173 title=… logo=Temu 卖家工作台 tasks=17 token=ok electron=45.1.0
 ```
 
 截图落在 `data/evidence/desktop-smoke.png`（写盘前 `fs.mkdirSync(..., { recursive: true })`）。

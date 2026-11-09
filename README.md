@@ -1,4 +1,4 @@
-# Temu Seller Workbench
+# Temu 卖家工作台
 
 自建的 Temu 卖家运营工作台，直接对接 Temu 官方接口，不依赖第三方付费服务。
 
