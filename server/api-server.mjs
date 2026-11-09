@@ -2155,8 +2155,6 @@ const routes = {
     return {
       onlineStates: ACCOUNT_ONLINE_STATES,
       activeMallId: MALL_ID,
-      /** 期 1 的能力边界，直接下发给前端展示，不在前端写死文案 */
-      checkScope: '当前版本只能探测正在使用的店铺（MALL_ID）；其他账号需等期 2 的多会话支持',
     };
   },
 

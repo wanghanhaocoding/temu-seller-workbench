@@ -365,7 +365,7 @@
 | POST | `/api/proxy/purchase` | 积分与购买·购买 IP。body `{qty, cycle, country?, note?}`。**两步同一事务**：建 N 条占位记录（`host=<pending>`, `enabled=0`）+ 扣积分。扣费失败自动删占位，绝不出现「钱扣了没 IP」。积分不足 → **402**（`INSUFFICIENT_POINTS`）。返回待生效记录，需 fulfill 回填 |
 | POST | `/api/proxy/:id/fulfill` | 积分与购买·回填供应商下发的真实 host/port/user/pass。**回填成功才 `enabled=1`**；仅 `source=purchased` 的占位记录可回填，其它 → 400 |
 | POST | `/api/proxy/sync-bit` | IP 隔离·从比特浏览器同步。未设 `BIT_API_URL` → **501** 并给出设置方法；已设但未实现同样 501 并说明需对接 `/browser/list`。**不返回假成功** |
-| GET | `/api/accounts/meta` | 账号管理·枚举与当前活跃店铺（`onlineStates` / `activeMallId` / `checkScope`）。**期 1 的能力边界文案由后端下发**，前端不写死一份 |
+| GET | `/api/accounts/meta` | 账号管理·枚举与当前活跃店铺（`onlineStates` / `activeMallId`）。前端不重复写枚举 |
 | GET | `/api/accounts` | 账号管理·列表。query `id` / `account` / `note` / `online`（online/offline/unknown）/ `enabled`（1/0）/ `createdBy` / `createdFrom` / `createdTo` / `page` / `size`；每条记录一次带回它绑定的店铺（不做 N+1）。**`online === null` 表示从未检测，不是离线** |
 | GET | `/api/accounts/:id` | 账号管理·单条（含绑定店铺）；不存在 → 404 |
 | POST | `/api/accounts/create` | 账号管理·创建。body `{id?, account, password?, globalCookie?, note?, enabled?, autoRelogin?, createdBy?}`。`id` **就是浏览器 profile 目录名**（`userData/<id>`），省略则自动分配（现有最大 id + 1）；id 已被占用 → **409**；account 缺失或超长 → 400。**`password` / `globalCookie` 是凭据：写进去就再也读不回来**（读口只回 `hasPassword` / `hasCookie`）；`createdBy` 缺省为 `local` |

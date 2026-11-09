@@ -1,15 +1,6 @@
 <template>
   <div class="crud-page">
     <a-card :bordered="false" class="block">
-      <!-- 期 1 能力边界：文案来自后端 meta（不在前端写死），免得前后端各说一套 -->
-      <a-alert
-        type="info"
-        show-icon
-        style="margin-bottom: 12px"
-        message="账号池（期 1：数据层 + 界面）"
-        :description="meta.checkScope || '正在读取能力边界…'"
-      />
-
       <!-- ── 筛选 ─────────────────────────────── -->
       <a-form layout="inline" :model="query" class="filter-form" @submit.prevent>
         <a-form-item label="ID">
@@ -214,7 +205,7 @@ import {
 } from '@/api/accounts';
 import ProxyIsolationModal from '@/components/ProxyIsolationModal.vue';
 
-const meta = reactive({ onlineStates: ['online', 'offline', 'unknown'], activeMallId: null, checkScope: '' });
+const meta = reactive({ onlineStates: ['online', 'offline', 'unknown'], activeMallId: null });
 
 const query = reactive({
   id: '', account: '', note: '', online: undefined, enabled: undefined,
