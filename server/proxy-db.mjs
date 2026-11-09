@@ -453,12 +453,18 @@ export function listCheckableProxies() {
 export function proxyForMall(mallId) {
   if (mallId == null || String(mallId).trim() === '') return null;
   const nowIso = new Date().toISOString();
+  // 体检未通过的一律不算可用（last_check_ok = 0）。
+  // 为什么必须在这里而不是只在上层的报错文案里：认证失败/连不通的代理，
+  // enabled 与 expire_at 全是“正常”的 —— 不卡在这一层就会一路通过，
+  // 直到真实请求处才炸成裸 `fetch failed` / `ERR_TUNNEL_CONNECTION_FAILED`，
+  // 错误完全指不到代理。null = 从未体检 → 仍可用（否则新买的代理永远无法启用）。
   const r = db.prepare(
     `SELECT * FROM proxy
      WHERE assigned_mall_id = ? AND enabled = 1
        AND host != ?
        AND port > 0
        AND (expire_at IS NULL OR expire_at > ?)
+       AND (last_check_ok IS NULL OR last_check_ok = 1)
      ORDER BY id DESC LIMIT 1`
   ).get(String(mallId).trim(), PENDING_HOST, nowIso);
   return r ?? null;
@@ -497,7 +503,10 @@ export function proxyAssignment(mallId) {
   if (isPending(assigned)) why = '该店铺绑定的代理还是「待回填」占位记录，没有真实 host/port';
   else if (!m.enabled) why = '该店铺绑定的代理已被停用';
   else if (m.expired) why = '该店铺绑定的代理已于 ' + m.expireAt + ' 过期';
-  else why = '该店铺绑定的代理当前不可用';
+  else if (m.lastCheckOk === false) {
+    why = '该店铺绑定的代理未通过体检（错误：' + (m.lastCheckError || '未记录原因')
+      + '），可点「体检」重新确认是否已恢复';
+  } else why = '该店铺绑定的代理当前不可用';
 
   return {
     state: 'unavailable',

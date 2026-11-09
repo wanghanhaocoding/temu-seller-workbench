@@ -541,6 +541,23 @@ async function main() {
     // 旧读口语义必须不变：其他读口仍依赖它「只返回可用行」
     check('assignment.proxyForMallKeepsNullSemantics', pdb.proxyForMall('MALL_EXPIRED') === null, String(pdb.proxyForMall('MALL_EXPIRED')), 'null');
 
+    // ②c) 体检未通过 → 也视为不可用。
+    //    缺这一步时，「配了但连不上」的代理会一路通过判定（enabled/未过期都是“正常”），
+    //    直到真实请求处才炸成裸 `fetch failed` / `ERR_TUNNEL_CONNECTION_FAILED`，错误完全指不到代理。
+    //    从未体检（null）必须仍可用，否则新买的代理永远启用不了。
+    const sick = mk('198.51.100.31', '2099-06-15');
+    pdb.assignProxies([sick.id], 'MALL_SICK');
+    check('assignment.neverCheckedIsOk', pdb.proxyAssignment('MALL_SICK').state === 'ok', pdb.proxyAssignment('MALL_SICK').state, 'ok');
+    pdb.recordProxyHealth(sick.id, { ok: false, error: 'UND_ERR_SOCKS5_AUTH_FAILED' });
+    const sickA = pdb.proxyAssignment('MALL_SICK');
+    check('assignment.healthFailedIsUnavailable', sickA.state === 'unavailable', sickA.state, 'unavailable');
+    check('assignment.healthFailedNamesCause', /UND_ERR_SOCKS5_AUTH_FAILED/.test(String(sickA.reason)), String(sickA.reason).slice(0, 40), '含错误原文');
+    check('assignment.healthFailedReasonStillActionable', /解绑/.test(String(sickA.reason)) && /体检/.test(String(sickA.reason)), String(sickA.reason).slice(-30), '含「体检」「解绑」');
+    check('assignment.healthFailedExcludedFromProxyForMall', pdb.proxyForMall('MALL_SICK') === null, String(pdb.proxyForMall('MALL_SICK')), 'null');
+    // 重新体检通过就自愈 —— 不需要换记录、不需要重新绑定
+    pdb.recordProxyHealth(sick.id, { ok: true, ip: '203.0.113.9', latencyMs: 12 });
+    check('assignment.healthRecoveredIsOk', pdb.proxyAssignment('MALL_SICK').state === 'ok', pdb.proxyAssignment('MALL_SICK').state, 'ok');
+
     // ③ 续期/登录也必须走代理 — 静态接线 + 传输层行为
     const tc = await fresh('server/temu-client.mjs', 'semantics');
     check('proxy.dispatcherNullWhenNoProxy', tc.proxyDispatcher(null) === null, String(tc.proxyDispatcher(null)), 'null');
