@@ -11,17 +11,20 @@
 
 ## 0. 打开工具
 
+**最简：双击仓库根目录的 `启动.cmd`** —— 它会检查后端/前端是否在跑，缺哪个就起哪个，就绪后自动用默认浏览器打开 `http://localhost:5173`。
+
+也可以走命令行（等价）：
+
+```bash
+cd "C:/Users/wanghanhao/Desktop/temu管理工具"
+npm run start:app        # 与双击 启动.cmd 同一条路径
+npm run dev:all          # 或只起服务：后端 8787 + 前端 5173
+```
+
 浏览器访问（**必须用 `localhost`**；`127.0.0.1:5173` 连不上，因为前端只监听 IPv6 `[::1]`）：
 
 ```
 http://localhost:5173
-```
-
-若服务没在跑：
-
-```bash
-cd "C:/Users/wanghanhao/Desktop/temu管理工具"
-npm run dev:all          # 后端 8787 + 前端 5173
 ```
 
 ### 导航速查

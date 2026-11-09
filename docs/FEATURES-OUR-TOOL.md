@@ -480,6 +480,11 @@ DNS 泄漏（近似）、**WebRTC 泄漏**（真实 Chromium）、同 `/24` 占�
 ## 7. 运维手册
 
 ```bash
+# 启动（推荐：双击仓库根目录的 启动.cmd，同一条路径）
+npm run start:app                 # 检查 8787/5173 → 缺哪个起哪个 → 就绪后开浏览器
+npm run start:app -- --check      # 只报状态（退出码 0 = 两个都已就绪）
+npm run start:app -- --dry-run    # 只打印将要执行的命令
+
 # 启动（开发）
 npm run dev:all            # 后端 8787 + 前端 5173
 

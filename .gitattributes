@@ -1,0 +1,5 @@
+# Windows 批处理必须是 CRLF。
+# 原因（踩过）：cmd.exe 按字节重读 .bat/.cmd，LF 换行会让它错位，
+# 把 rem 注释行当成命令执行（报一串 "'xxx' 不是内部或外部命令"）。
+*.cmd text eol=crlf
+*.bat text eol=crlf
