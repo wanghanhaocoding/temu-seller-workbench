@@ -12,13 +12,21 @@ import { TemuClient } from './temu-client.mjs';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
 import { obtainCode, chinaUserInfo, exchangeToGlobal } from './login.mjs';
 import { proxyAssignment } from './proxy-db.mjs';
+import { profileDirFor } from './temu-browser.mjs';
 import { COOKIE_HOSTS } from './temu-base-url.mjs';
 
 const SESSION_FILE = path.resolve('data', 'session.json');
 
-export const DEFAULT_PROFILE = process.env.TEMU_PROFILE
-  ?? 'C:/Users/wanghanhao/.temu-manager/userData/7009';
 export const DEFAULT_MALL_ID = process.env.TEMU_MALL_ID ?? '634418231468795';
+/**
+ * 默认 profile 目录：**由 profileDirFor 派生**，不再硬编码 `userData/7009`。
+ *
+ * 那个硬编码是「一店一目录」改造之前留下的：`profileDirFor` 会把旧的 `7009` 整体 rename 到
+ * `<mallId>`，之后 `7009` 就不存在了 —— 于是任何未显式传 `profileDir` 的调用方（`createSessionClient({})`、
+ * `publish-clone.mjs` 等）会直接拿到裸 ENOENT，而且报错完全联想不到 profile。
+ * 改为与浏览器层**同一个真相源**；`TEMU_PROFILE` 仍由 profileDirFor 内部优先处理。
+ */
+export const DEFAULT_PROFILE = profileDirFor(DEFAULT_MALL_ID);
 
 export function readSession() {
   try {

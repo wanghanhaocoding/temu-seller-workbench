@@ -16,9 +16,11 @@ import path from 'node:path';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
 import { TemuClient } from './temu-client.mjs';
 import { COOKIE_HOSTS } from './temu-base-url.mjs';
+import { profileDirFor } from './temu-browser.mjs';
 
-const PROFILE = process.env.TEMU_PROFILE ?? 'C:/Users/wanghanhao/.temu-manager/userData/7009';
 const MALL_ID = process.env.TEMU_MALL_ID ?? '634418231468795';
+// 与浏览器层同一真相源（此前硬编码 userData/7009，那个目录早已被 profileDirFor 迁走 → 裸 ENOENT）
+const PROFILE = profileDirFor(MALL_ID);
 const DATA_DIR = path.resolve('data');
 
 async function makeClient() {

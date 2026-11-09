@@ -21,7 +21,20 @@ import Database from 'better-sqlite3';
 
 /** 用 DPAPI 解出 master key */
 export function getMasterKey(userDataDir) {
-  const localState = JSON.parse(fs.readFileSync(path.join(userDataDir, 'Local State'), 'utf8'));
+  const localStatePath = path.join(userDataDir, 'Local State');
+  // 分层报错：**目录不存在**与**目录在但没有 Local State** 是两回事，处置也不同。
+  // 之前直接 fs.readFileSync，目录不存在时把裸 ENOENT 泄到上层
+  // （`ENOENT: ... open '...\\userData\\7009\\Local State'`），连“profile”一词都不出现。
+  if (!fs.existsSync(userDataDir)) {
+    throw new Error(`浏览器 profile 目录不存在：${userDataDir}。`
+      + '该店铺还没用浏览器登录过 —— 点「登录 Temu」完成一次即可');
+  }
+  if (!fs.existsSync(localStatePath)) {
+    throw new Error(`profile 目录里没有 Chromium 的 Local State：${localStatePath}。`
+      + '该目录不是完整的浏览器数据目录（可能只建了空壳）—— 点「登录 Temu」重新授权');
+  }
+
+  const localState = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
   const encKeyB64 = localState?.os_crypt?.encrypted_key;
   if (!encKeyB64) throw new Error('Local State 中没有 os_crypt.encrypted_key');
 
