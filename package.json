@@ -8,6 +8,7 @@
     "dev:api": "node server/api-server.mjs",
     "dev:all": "concurrently -n api,web -c blue,green \"node server/api-server.mjs\" \"vite\"",
     "start:app": "node scripts/launch.mjs",
+    "stop:app": "node scripts/stop.mjs",
     "desktop": "electron desktop/main.mjs",
     "desktop:dev": "concurrently -n api,web,shell -c blue,green,magenta \"node server/api-server.mjs\" \"vite\" \"electron desktop/main.mjs\"",
     "desktop:smoke": "concurrently -s first -k -n api,web,shell -c blue,green,magenta \"node server/api-server.mjs\" \"vite --port 5173 --strictPort\" \"node desktop/smoke/run.mjs\"",

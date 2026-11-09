@@ -485,6 +485,12 @@ npm run start:app                 # 检查 8787/5173 → 缺哪个起哪个 → 
 npm run start:app -- --check      # 只报状态（退出码 0 = 两个都已就绪）
 npm run start:app -- --dry-run    # 只打印将要执行的命令
 
+# 停止（推荐：双击仓库根目录的 停止.cmd）
+npm run stop:app                  # 停后端 + 前端 + 关掉启动器开的服务窗口
+npm run stop:app -- --dry-run     # 只看会停哪些，不动手
+#   安全规则：只结束后端命令行含 api-server.mjs / 前端含 vite 的进程，
+#   或命令行带启动器签名（chcp 65001>nul && ）的服务窗口；身份不符则跳过并报出命令行
+
 # 启动（开发）
 npm run dev:all            # 后端 8787 + 前端 5173
 

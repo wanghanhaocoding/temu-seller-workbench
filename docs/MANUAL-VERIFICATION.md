@@ -13,11 +13,14 @@
 
 **最简：双击仓库根目录的 `启动.cmd`** —— 它会检查后端/前端是否在跑，缺哪个就起哪个，就绪后自动用默认浏览器打开 `http://localhost:5173`。
 
+**用完关机：双击 `停止.cmd`** —— 停后端 + 前端，并关掉启动器开的服务窗口（只杀身份能对上的进程，认不出的会跳过并报告）。
+
 也可以走命令行（等价）：
 
 ```bash
 cd "C:/Users/wanghanhao/Desktop/temu管理工具"
 npm run start:app        # 与双击 启动.cmd 同一条路径
+npm run stop:app         # 与双击 停止.cmd 同一条路径
 npm run dev:all          # 或只起服务：后端 8787 + 前端 5173
 ```
 
