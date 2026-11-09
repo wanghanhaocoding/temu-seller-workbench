@@ -223,6 +223,20 @@
 **「是否在线」是三态**：`在线` / `离线` / `未检测`。`null`（从未检测，或本次也判不出来）
 **绝不与 `false`（判定为离线）合并** —— 合并了 UI 就会把「查不了」显示成「不行」。
 
+**创建/修改表单照竞品「创建Temu账号」完整复刻**：`账号`(必填) / `密码` / `国际站Cookie`(多行) / `备注` / `是否自动重登`(是·否，默认**是**)。
+`ID` 不在表单里 —— 它由服务端自动分配（就是 profile 目录名），与竞品一致。
+
+**凭据（密码 / 国际站Cookie）的纪律：只进不出。**
+
+| 规则 | 说明 |
+|---|---|
+| 读口 | **只回 `hasPassword` / `hasCookie` 布尔位**，`password` / `global_cookie` 原文一律不出库、不上前端（与 `proxy` 的 `hasAuth` 同一口径） |
+| 写入 | 空串或省略 = **不改**（否则「打开编辑框直接保存」就会把已存的密码抹掉） |
+| 清空 | 必须显式传 `null` —— 刻意的动作，不会顺手发生 |
+| 存储 | `data/temu.db` 的 `accounts` 表（该库已被 `.gitignore` 覆盖），与 `proxy.password` 同一处置口径 |
+
+> ⚠ 本工具无本地登录用户体系，`createdBy` 默认 `local`（与 `createProxy` 同）。
+
 **期 1 明确不做（别当成已具备）**：
 
 | 项 | 现状 |
@@ -354,8 +368,8 @@
 | GET | `/api/accounts/meta` | 账号管理·枚举与当前活跃店铺（`onlineStates` / `activeMallId` / `checkScope`）。**期 1 的能力边界文案由后端下发**，前端不写死一份 |
 | GET | `/api/accounts` | 账号管理·列表。query `id` / `account` / `note` / `online`（online/offline/unknown）/ `enabled`（1/0）/ `createdBy` / `createdFrom` / `createdTo` / `page` / `size`；每条记录一次带回它绑定的店铺（不做 N+1）。**`online === null` 表示从未检测，不是离线** |
 | GET | `/api/accounts/:id` | 账号管理·单条（含绑定店铺）；不存在 → 404 |
-| POST | `/api/accounts/create` | 账号管理·创建。body `{id?, account, note?, enabled?, autoRelogin?, createdBy?}`。`id` **就是浏览器 profile 目录名**（`userData/<id>`），省略则自动分配（现有最大 id + 1）；id 已被占用 → **409**；account 缺失或超长 → 400 |
-| POST | `/api/accounts/:id/update` | 账号管理·修改，**只改显式传入的字段**（`account` / `note` / `enabled` / `autoRelogin`）；无可改字段 → 400（避免「打开编辑框一保存就把别处清空」）；不存在 → 404 |
+| POST | `/api/accounts/create` | 账号管理·创建。body `{id?, account, password?, globalCookie?, note?, enabled?, autoRelogin?, createdBy?}`。`id` **就是浏览器 profile 目录名**（`userData/<id>`），省略则自动分配（现有最大 id + 1）；id 已被占用 → **409**；account 缺失或超长 → 400。**`password` / `globalCookie` 是凭据：写进去就再也读不回来**（读口只回 `hasPassword` / `hasCookie`）；`createdBy` 缺省为 `local` |
+| POST | `/api/accounts/:id/update` | 账号管理·修改，**只改显式传入的字段**（`account` / `note` / `enabled` / `autoRelogin` / `password` / `globalCookie`）。凭据两条规则：**空串或省略 = 不改**（否则「打开编辑框直接保存」会把已存的密码抹掉）；**只有传 `null` 才清空**。无可改字段 → 400；不存在 → 404 |
 | POST | `/api/accounts/delete` | 账号管理·批量删除。body `{ids:[…]}`；连带清掉这些账号的店铺绑定，不留悬空绑定 |
 | POST | `/api/accounts/:id/check` | 账号管理·在线检测。**`online=true` 必须有平台证据**：只有当该账号绑定了当前活跃店铺时，才用现有会话真探一次 `userInfo`；绑定为空或都不是当前店铺 → 写回 `online=null` + 原因。**绝不把「判不出来」写成 `false`** |
 | POST | `/api/accounts/:id/bind-mall` | 账号管理·绑定店铺。body `{mallId, mallName?}`。一账号可绑多店，但**一个店铺同时只属于一个账号**：换绑会先把它从原账号摘掉（排他做在库里，任何调用方都绕不过） |

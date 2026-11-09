@@ -58,7 +58,7 @@ check('migrate.secondCallIsNoop', again.createdAccounts === false && again.creat
   JSON.stringify(again), '{"createdAccounts":false,"createdAccountMall":false}');
 
 const cols = db.accountDb.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
-const wantCols = ['id', 'account', 'note', 'enabled', 'auto_relogin', 'online', 'last_checked_at', 'last_check_error', 'created_by', 'created_at', 'updated_at'];
+const wantCols = ['id', 'account', 'note', 'enabled', 'auto_relogin', 'online', 'last_checked_at', 'last_check_error', 'password', 'global_cookie', 'created_by', 'created_at', 'updated_at'];
 check('migrate.accountsColumns', wantCols.every((c) => cols.includes(c)), JSON.stringify(cols), JSON.stringify(wantCols));
 const mallCols = db.accountDb.prepare('PRAGMA table_info(account_mall)').all().map((c) => c.name);
 check('migrate.accountMallColumns', ['account_id', 'mall_id', 'mall_name', 'bound_at'].every((c) => mallCols.includes(c)),
@@ -194,6 +194,51 @@ check('delete.noOrphanBindings', orphan === 0, String(orphan), '0');
 check('delete.remainingTotal', listAccounts({}).total === 1, String(listAccounts({}).total), '1');
 check('delete.emptyIdsRejected', throwsCode(() => deleteAccounts([])) === 'INVALID_INPUT',
   throwsCode(() => deleteAccounts([])), 'INVALID_INPUT');
+
+// ════ I) 凭据（password / globalCookie）：**只进不出** ════
+//
+// 竞品创建表单有「密码」与「国际站Cookie」两栏，复刻它们就必须存；但存了不代表能读回来。
+// 与 proxy 的 `hasAuth` 同一口径：读口只回「填过没有」，原文一律不出库。
+// 本段所有断言的实际值都只是 {@code true/false/字段名}，**绝不把明文写进产物**。
+const PW = 'unit-test-pw-value';
+const CK = 'unit-test-ck-value';
+const cred = createAccount({ account: 'cred-user', password: PW, globalCookie: CK, note: '凭据用例' });
+check('cred.createStoresPassword', cred.hasPassword === true, String(cred.hasPassword), 'true');
+check('cred.createStoresCookie', cred.hasCookie === true, String(cred.hasCookie), 'true');
+
+const credKeys = Object.keys(cred);
+check('cred.readPathHasNoSecretFields', !credKeys.includes('password') && !credKeys.includes('globalCookie'),
+  credKeys.filter((k) => /pass|cookie/i.test(k)).join(',') || 'none', 'none');
+check('cred.readPathLeaksNoPasswordPlaintext', !JSON.stringify(cred).includes(PW), JSON.stringify(cred).includes(PW) ? 'LEAK' : 'clean', 'clean');
+check('cred.readPathLeaksNoCookiePlaintext', !JSON.stringify(cred).includes(CK), JSON.stringify(cred).includes(CK) ? 'LEAK' : 'clean', 'clean');
+check('cred.withoutCredsReportsFalse', createAccount({ account: 'cred-less' }).hasPassword === false,
+  String(createAccount({ account: 'cred-less-2' }).hasPassword), 'false');
+
+// 修改：留空（空串）＝ **不改**，不得把已存的凭据默默抹掉。
+// 单独只送空串 → 剥完没有可改字段 → 400（语义是「没东西可改」，不是错误地对密码做了什么）。
+const afterNoteOnly = updateAccount(cred.id, { note: '只改备注' });
+check('cred.noteOnlyUpdateKeepsPassword', afterNoteOnly.hasPassword === true && afterNoteOnly.hasCookie === true,
+  `${afterNoteOnly.hasPassword}/${afterNoteOnly.hasCookie}`, 'true/true');
+check('cred.blankCredentialAloneIsNoopError', throwsCode(() => updateAccount(cred.id, { password: '' })) === 'INVALID_INPUT',
+  throwsCode(() => updateAccount(cred.id, { password: '' })), 'INVALID_INPUT（空串已被路由剥掉，无可改字段）');
+const withOtherField = updateAccount(cred.id, { note: '带空凭据改备注', password: '' });
+check('cred.blankCredentialWithOtherFieldStillApplies', withOtherField.note === '带空凭据改备注' && withOtherField.hasPassword === true,
+  `${withOtherField.note}/${withOtherField.hasPassword}`, '带空凭据改备注/true');
+
+// 真改：读口仍只给布尔位；库内值确实更新了（比较结果只输出布尔）
+const rotated = updateAccount(cred.id, { password: `${PW}-rotated` });
+check('cred.rotatedKeepsFlagTrue', rotated.hasPassword === true && !JSON.stringify(rotated).includes('rotated'),
+  `${rotated.hasPassword}/${JSON.stringify(rotated).includes('rotated')}`, 'true/false');
+const rawRow = db.accountDb.prepare('SELECT password, global_cookie FROM accounts WHERE id = ?').get(cred.id);
+check('cred.dbHoldsRotatedValue', rawRow.password === `${PW}-rotated`, String(rawRow.password === `${PW}-rotated`), 'true');
+check('cred.untouchedCookieSurvivesRotation', rawRow.global_cookie === CK, String(rawRow.global_cookie === CK), 'true');
+
+// 显式清空必须是刻意的：只有传 null 才清（空串不行）——清空后不影响另一个凭据
+const cleared = updateAccount(cred.id, { password: null });
+check('cred.nullExplicitlyClearsPassword', cleared.hasPassword === false, String(cleared.hasPassword), 'false');
+check('cred.clearingOneKeepsOther', cleared.hasCookie === true, String(cleared.hasCookie), 'true');
+check('cred.blankDoesNotClearAfterwards', updateAccount(cred.id, { note: 'x', password: '' }).hasPassword === false,
+  'already-cleared', 'already-cleared');
 
 // ════ H) 产物 ════
 const failed = checks.filter((c) => !c.ok);

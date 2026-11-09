@@ -56,6 +56,8 @@ const ACCOUNTS_DDL = `CREATE TABLE IF NOT EXISTS accounts (
   online           INTEGER,
   last_checked_at  TEXT,
   last_check_error TEXT,
+  password         TEXT,
+  global_cookie    TEXT,
   created_by       TEXT,
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
@@ -108,7 +110,8 @@ export function migrateAccounts(handle = db) {
     console.log('[write-manifest] CREATE TABLE IF NOT EXISTS accounts ( id INTEGER PRIMARY KEY, '
       + 'account TEXT NOT NULL, note TEXT, enabled INTEGER NOT NULL DEFAULT 1, '
       + 'auto_relogin INTEGER NOT NULL DEFAULT 0, online INTEGER, last_checked_at TEXT, '
-      + 'last_check_error TEXT, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL ) '
+      + 'last_check_error TEXT, password TEXT, global_cookie TEXT, created_by TEXT, '
+      + 'created_at TEXT NOT NULL, updated_at TEXT NOT NULL ) '
       + '@ ' + DB_PATH + ' (新表 / 无外键 / 无触发器 / 不建显式索引)');
     handle.exec(ACCOUNTS_DDL);
   }
@@ -121,7 +124,39 @@ export function migrateAccounts(handle = db) {
     handle.exec(ACCOUNT_MALL_DDL);
   }
 
+  ensureAccountColumns(handle);
+
   return { createdAccounts, createdAccountMall };
+}
+
+/**
+ * 幂等补列（已有库升级用）。
+ *
+ * 为什么单独一段：`CREATE TABLE IF NOT EXISTS` 对已存在的表是 no-op —— 旧库不会自动获得新列。
+ * 只做加法（ADD COLUMN），不重建、不删列、不动既有行。
+ *
+ * `password` / `global_cookie` 是「完整复刻竞品创建表单」所必需的字段，但它们是**凭据**：
+ *   · 读出口（mapRow）**只给 hasPassword / hasCookie 布尔位**，原文一律不出库、不上前端；
+ *   · 与 proxy.password 同一口径（同库、同 gitignore 覆盖范围）。
+ */
+const ACCOUNT_ADDED_COLUMNS = [
+  { name: 'password', ddl: 'password TEXT' },
+  { name: 'global_cookie', ddl: 'global_cookie TEXT' },
+];
+
+function ensureAccountColumns(handle = db) {
+  const have = new Set(
+    handle.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name),
+  );
+  for (const col of ACCOUNT_ADDED_COLUMNS) {
+    if (have.has(col.name)) continue;
+    console.log('[write-manifest] ALTER TABLE accounts ADD COLUMN ' + col.ddl + ' @ ' + DB_PATH
+      + ' (加法式补列 / 不重建表 / 不动既有行)');
+    handle.exec('ALTER TABLE accounts ADD COLUMN ' + col.ddl);
+    const after = handle.prepare('PRAGMA table_info(accounts)').all().map((c) => c.name);
+    if (!after.includes(col.name)) throw new Error('[migrate] 校验失败：accounts.' + col.name + ' 未添加');
+    console.log('[migrate] accounts.' + col.name + ' added');
+  }
 }
 
 // import 期一次（与 proxy-db 同）
@@ -165,6 +200,22 @@ function requireFlag(v, label) {
   return f;
 }
 
+/**
+ * 凭据字段的取值语义（**放在库层，因为库层是所有调用方的唯一入口**）：
+ *   · 缺省 / `undefined` / 空白串 → `undefined` = **不改**
+ *   · `null`                      → `null`      = **显式清空**
+ *   · 非空串              → 去空白后的值       = 覆盖
+ *
+ * 为什么不能只用「键存在就算改」：编辑弹窗里 password / globalCookie 是**空白**的
+ * （读口只回 hasPassword/hasCookie，不回原文），那种语义下「打开编辑框直接保存」
+ * 就会把已存的密码默默抹掉。清空必须是刻意的动作（传 null），不能顺手发生。
+ */
+function credentialValue(v, max) {
+  if (v == null) return v === null ? null : undefined;
+  const s = String(v).trim();
+  return s ? s.slice(0, max) : undefined;
+}
+
 /** 时间筛选用：只接受可解析的时间串，非法即 400（与 proxy 的 expire 筛选同口径） */
 function optionalIso(v, label) {
   if (v == null || v === '') return null;
@@ -187,6 +238,10 @@ function mapRow(r) {
     online: r.online == null ? null : !!r.online,
     lastCheckedAt: r.last_checked_at ?? null,
     lastCheckError: r.last_check_error ?? null,
+    // 凭据「只进不出」：读口只回布尔位，password / globalCookie 原文一律不出库。
+    // 与 proxy 的 hasAuth 同一口径 —— 前端需要知道「填过没有」，永远不需要看到原文。
+    hasPassword: !!r.password,
+    hasCookie: !!r.global_cookie,
     createdBy: r.created_by ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -211,11 +266,14 @@ export function createAccount(input = {}) {
 
   const now = new Date().toISOString();
   console.log('[write-manifest] INSERT INTO accounts (id=' + id + ', account=' + account
-    + ', enabled=' + enabled + ', auto_relogin=' + autoRelogin + ') @ ' + DB_PATH);
+    + ', enabled=' + enabled + ', auto_relogin=' + autoRelogin + ', password=' + (input.password ? 'yes' : 'no')
+    + ', global_cookie=' + (input.globalCookie ? 'yes' : 'no') + ') @ ' + DB_PATH);
   db.prepare(
-    `INSERT INTO accounts (id, account, note, enabled, auto_relogin, online, last_checked_at, last_check_error, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`
-  ).run(id, account, optionalText(input.note), enabled, autoRelogin, optionalText(input.createdBy, 64), now, now);
+    `INSERT INTO accounts (id, account, note, enabled, auto_relogin, online, last_checked_at, last_check_error, password, global_cookie, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`
+  ).run(id, account, optionalText(input.note), enabled, autoRelogin,
+    optionalText(input.password, 200), optionalText(input.globalCookie, 8192),
+    optionalText(input.createdBy, 64), now, now);
 
   return getAccount(id);
 }
@@ -308,8 +366,17 @@ export function updateAccount(id, patch = {}) {
   if ('note' in patch) set('note', optionalText(patch.note));
   if ('enabled' in patch) set('enabled', requireFlag(patch.enabled, 'enabled'));
   if ('autoRelogin' in patch) set('auto_relogin', requireFlag(patch.autoRelogin, 'autoRelogin'));
+  // 凭据：空串/缺省 = 不改；只有传 null 才清空（见 credentialValue 注释）
+  if ('password' in patch) {
+    const v = credentialValue(patch.password, 200);
+    if (v !== undefined) set('password', v);
+  }
+  if ('globalCookie' in patch) {
+    const v = credentialValue(patch.globalCookie, 8192);
+    if (v !== undefined) set('global_cookie', v);
+  }
 
-  if (!sets.length) throw invalidInput('[account] 没有可更新的字段（只接受 account / note / enabled / autoRelogin）');
+  if (!sets.length) throw invalidInput('[account] 没有可更新的字段（只接受 account / note / enabled / autoRelogin / password / globalCookie）');
 
   const now = new Date().toISOString();
   console.log('[write-manifest] UPDATE accounts SET ' + sets.map((s) => s.split(' = ')[0]).join(', ')

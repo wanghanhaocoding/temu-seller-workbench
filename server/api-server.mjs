@@ -2171,10 +2171,12 @@ const routes = {
   },
 
   async 'POST /api/accounts/create'(url, params, body) {
-    return createAccount(body);
+    // createdBy 默认值跟 createProxy 同一口径（本工具无本地登录用户体系）
+    return createAccount({ ...(body ?? {}), createdBy: body?.createdBy ?? 'local' });
   },
 
   async 'POST /api/accounts/:id/update'(url, params, body) {
+    // 凭据「空串 = 不改」的规则在库层（account-db.credentialValue），路由不重复一份
     return updateAccount(params.id, body ?? {});
   },
 

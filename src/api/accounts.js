@@ -32,14 +32,18 @@ export function getAccount(id) {
 
 /**
  * 创建
- * @param {object} body `{id?, account, note?, enabled?, autoRelogin?, createdBy?}`
+ * @param {object} body `{id?, account, password?, globalCookie?, note?, enabled?, autoRelogin?, createdBy?}`
  *   `id` 就是浏览器 profile 目录名，省略则自动分配（现有最大 id + 1）
+ *   **凭据只进不出**：`password` / `globalCookie` 只接受写入，任何读口只回 `hasPassword` / `hasCookie`
  */
 export function createAccount(body) {
   return http.post('/api/accounts/create', body);
 }
 
-/** 修改（只改显式传入的字段：account / note / enabled / autoRelogin） */
+/**
+ * 修改（只改显式传入的字段：account / note / enabled / autoRelogin / password / globalCookie）
+ *   `password` / `globalCookie` 传空字符串 = **不改**（不是清空）
+ */
 export function updateAccount(id, body) {
   return http.post(`/api/accounts/${id}/update`, body);
 }

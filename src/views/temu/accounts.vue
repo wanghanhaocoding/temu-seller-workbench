@@ -106,40 +106,50 @@
       </a-table>
     </a-card>
 
-    <!-- ── 创建 / 修改 ──────────────────────────── -->
+    <!-- ── 创建 / 修改（照竞品「创建Temu账号」表单完整复刻：字段与顺序一致）── -->
     <a-modal
       v-model:open="editOpen"
-      :title="editingId ? `修改账号 #${editingId}` : '创建账号'"
+      :title="editingId ? `修改Temu账号 #${editingId}` : '创建Temu账号'"
       :confirm-loading="saving"
-      width="520px"
+      width="560px"
+      ok-text="确定"
+      cancel-text="取消"
       @ok="doSave"
     >
       <a-form layout="vertical">
-        <a-form-item label="ID（浏览器 profile 目录名）">
-          <a-input
-            v-model:value="form.id"
-            :disabled="!!editingId"
-            placeholder="留空自动分配（现有最大 id + 1）"
+        <a-form-item label="账号" required>
+          <a-input v-model:value="form.account" placeholder="请输入账号" />
+        </a-form-item>
+        <a-form-item label="密码">
+          <a-input-password
+            v-model:value="form.password"
+            placeholder="请输入密码"
+            autocomplete="new-password"
           />
-          <div class="field-hint">
-            它就是 <code>userData/&lt;id&gt;</code> 的目录名，建好后不建议改（改了等于换浏览器身份）。
+          <div v-if="editingId" class="field-hint">
+            {{ editTarget?.hasPassword ? '已存过密码；留空即不改' : '还没存过密码' }}。
+            凭据只进不出：读口只回「有没有」，不回原文。
           </div>
         </a-form-item>
-        <a-form-item label="账号（登录手机号）" required>
-          <a-input v-model:value="form.account" placeholder="如 15512995169" />
+        <a-form-item label="国际站Cookie">
+          <a-textarea
+            v-model:value="form.globalCookie"
+            :rows="4"
+            placeholder="请输入国际站Cookie"
+          />
+          <div v-if="editingId" class="field-hint">
+            {{ editTarget?.hasCookie ? '已存过 Cookie；留空即不改' : '还没存过 Cookie' }}。
+          </div>
         </a-form-item>
         <a-form-item label="备注">
-          <a-input v-model:value="form.note" placeholder="如：主号 / 店铺 A" />
-        </a-form-item>
-        <a-form-item label="是否启用">
-          <a-switch v-model:checked="form.enabled" />
+          <a-input v-model:value="form.note" placeholder="请输入备注" />
         </a-form-item>
         <a-form-item label="是否自动重登">
-          <a-switch v-model:checked="form.autoRelogin" />
-          <div class="field-hint">期 1 只记录该开关，调度在期 3（尚未实现）。</div>
+          <a-select v-model:value="form.autoRelogin" :options="yesNoOptions" style="width: 100%" />
+          <div class="field-hint">期 1 只记录该开关；调度未实现（期 3）。</div>
         </a-form-item>
-        <a-form-item label="创建人">
-          <a-input v-model:value="form.createdBy" placeholder="如 wanghanhao (3647)" />
+        <a-form-item v-if="editingId" label="是否启用">
+          <a-select v-model:value="form.enabled" :options="yesNoOptions" style="width: 100%" />
         </a-form-item>
       </a-form>
     </a-modal>
@@ -150,6 +160,8 @@
       :title="`绑定店铺 · 账号 #${bindTarget?.id ?? ''}`"
       :confirm-loading="saving"
       width="560px"
+      ok-text="确定"
+      cancel-text="取消"
       @ok="doBind"
     >
       <a-alert
@@ -293,37 +305,65 @@ function resetQuery() {
 // ── 创建 / 修改 ───────────────────────────────────────────
 const editOpen = ref(false);
 const editingId = ref(null);
-const form = reactive({ id: '', account: '', note: '', enabled: true, autoRelogin: false, createdBy: '' });
+const editTarget = ref(null);
+// a-select 的 value **不接受布尔**（antd 会报 Invalid prop: Boolean）——内部一律用 '1'/'0'，
+// 只在提交/回填两个边界处转布尔。
+const yesNoOptions = [
+  { value: '1', label: '是' },
+  { value: '0', label: '否' },
+];
+/** 密码 / 国际站Cookie **不在表单里回填**（读口本来就不回原文）；留空即不改 */
+const form = reactive({
+  account: '', password: '', globalCookie: '', note: '', autoRelogin: '1', enabled: '1',
+});
 
 function openCreate() {
   editingId.value = null;
-  Object.assign(form, { id: '', account: '', note: '', enabled: true, autoRelogin: false, createdBy: '' });
+  editTarget.value = null;
+  // 默认「是否自动重登 = 是」—— 与竞品一致
+  Object.assign(form, { account: '', password: '', globalCookie: '', note: '', autoRelogin: '1', enabled: '1' });
   editOpen.value = true;
 }
 
 function openEdit(record) {
   editingId.value = record.id;
+  editTarget.value = record;
   Object.assign(form, {
-    id: String(record.id), account: record.account, note: record.note ?? '',
-    enabled: record.enabled, autoRelogin: record.autoRelogin, createdBy: record.createdBy ?? '',
+    account: record.account,
+    password: '',        // 不回填：留空 = 不改
+    globalCookie: '',
+    note: record.note ?? '',
+    autoRelogin: record.autoRelogin ? '1' : '0',
+    enabled: record.enabled ? '1' : '0',
   });
   editOpen.value = true;
 }
 
 async function doSave() {
+  if (!String(form.account ?? '').trim()) {
+    message.warning('账号必填');
+    return;
+  }
   saving.value = true;
   try {
     if (editingId.value) {
-      // 只提交可改字段；id 不可改（它就是 profile 目录名）
-      const r = await updateAccount(editingId.value, {
-        account: form.account, note: form.note, enabled: form.enabled, autoRelogin: form.autoRelogin,
-      });
+      const patch = {
+        account: form.account, note: form.note,
+        enabled: form.enabled === '1', autoRelogin: form.autoRelogin === '1',
+      };
+      // 留空 = 不改（后端也会把空串剥掉，双保险）
+      if (form.password) patch.password = form.password;
+      if (form.globalCookie) patch.globalCookie = form.globalCookie;
+      const r = await updateAccount(editingId.value, patch);
       message.success(`已更新账号 #${r.id}`);
     } else {
+      // 不传 id：服务端自动分配（id 就是 profile 目录名，竞品表单也没这一栏）
       const r = await createAccount({
-        id: form.id || undefined,
-        account: form.account, note: form.note, enabled: form.enabled,
-        autoRelogin: form.autoRelogin, createdBy: form.createdBy || undefined,
+        account: form.account,
+        password: form.password || undefined,
+        globalCookie: form.globalCookie || undefined,
+        note: form.note || undefined,
+        autoRelogin: form.autoRelogin === '1',
       });
       message.success(`已创建账号 #${r.id}`);
     }
