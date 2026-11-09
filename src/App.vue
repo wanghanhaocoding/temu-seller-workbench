@@ -153,7 +153,8 @@ function onTopClick({ key }) {
 
 /** 侧栏切换 */
 function onSideClick({ key }) {
-  if (key === 'price') router.push('/price');
+  if (key === 'account') router.push('/temu/accounts');
+  else if (key === 'price') router.push('/price');
   else if (key === 'mall') router.push('/temu/mall');
   else if (key === 'products') router.push('/temu/products');
   else if (key === 'dist') router.push('/temu/distribution');
@@ -173,6 +174,7 @@ watch(
     if (p.startsWith('/pod/sensenova')) sideSelected.value = ['sensenova'];
     else if (p.startsWith('/pod')) sideSelected.value = ['pod'];
     else if (p.startsWith('/price')) sideSelected.value = ['price'];
+    else if (p.startsWith('/temu/accounts')) sideSelected.value = ['account'];
     else if (p.startsWith('/temu/tasks')) sideSelected.value = ['tasks'];
     else if (p.startsWith('/temu/distribution')) sideSelected.value = ['dist'];
     else if (p.startsWith('/temu/products')) sideSelected.value = ['products'];
@@ -192,7 +194,7 @@ const sideMenuItems = computed(() => {
   // disabled + title 的项是「还没开发」的占位：点了不跳转，鼠标悬停会说明去向，
   // 避免像以前那样点了没反应的死链。
   return [
-    { key: 'account', icon: () => h(UserOutlined), label: '账号管理', disabled: true, title: '还没开发（占位）' },
+    { key: 'account', icon: () => h(UserOutlined), label: '账号管理' },
     { key: 'mall', icon: () => h(ShopOutlined), label: '店铺管理' },
     { key: 'products', icon: () => h(AppstoreOutlined), label: '商品列表' },
     { key: 'dist', icon: () => h(PieChartOutlined), label: '分布看板' },

@@ -59,6 +59,11 @@ import {
 } from './proxy-db.mjs';
 import { probeProxyQuality } from './proxy-quality.mjs';
 import {
+  ACCOUNT_ONLINE_STATES,
+  listAccounts, getAccount, createAccount, updateAccount, deleteAccounts,
+  bindMall, unbindMall, recordAccountCheck,
+} from './account-db.mjs';
+import {
   POINTS_PER_YUAN, POINTS_PER_IP_MONTH, PLAN_CYCLES, MAX_PURCHASE_QTY,
   getBalance, topUp, listLedger, quotePurchase, chargePurchase,
 } from './wallet.mjs';
@@ -418,6 +423,22 @@ function withDbErrors(fn) {
   } catch (e) {
     throw mapDbError(e);
   }
+}
+
+/** `GET /api/accounts` 的筛选解析（列表一份口径；缺省一律 undefined，交给库层的默认值） */
+function accountsFilterFromQuery(sp) {
+  return {
+    id: sp.get('id') || undefined,
+    account: sp.get('account') || undefined,
+    note: sp.get('note') || undefined,
+    online: sp.get('online') || undefined,
+    enabled: sp.get('enabled') || undefined,
+    createdBy: sp.get('createdBy') || undefined,
+    createdFrom: sp.get('createdFrom') || undefined,
+    createdTo: sp.get('createdTo') || undefined,
+    page: sp.get('page') || undefined,
+    size: sp.get('size') || undefined,
+  };
 }
 
 /**
@@ -2121,9 +2142,87 @@ const routes = {
       + '映射到 proxy 表（source=bit, bitProfileId=窗口 id）。当前可用「添加IP」手工录入。',
     );
   },
-};
+  // ── 账号池（账号管理）──────────────────────────────
+  //
+  // 期 1 边界：只做「账号这条记录」的增删改查与在线检测写回。
+  // **不存 cookie、不改 data/session.json、不接管 MALL_ID** —— 多会话与运行时选店是期 2，
+  // 在那之前，建了账号不等于它能登录（见 server/account-db.mjs 顶部注释）。
+  //
+  // 路由顺序要紧：matchRoute 返回**第一个**匹配项，所以 `meta` 必须排在 `:id` 之前。
 
-// ── 简易路由匹配 ──────────────────────────────────────
+  /** 枚举与当前活跃店铺（前端不重复写枚举） */
+  async 'GET /api/accounts/meta'() {
+    return {
+      onlineStates: ACCOUNT_ONLINE_STATES,
+      activeMallId: MALL_ID,
+      /** 期 1 的能力边界，直接下发给前端展示，不在前端写死文案 */
+      checkScope: '当前版本只能探测正在使用的店铺（MALL_ID）；其他账号需等期 2 的多会话支持',
+    };
+  },
+
+  async 'GET /api/accounts'(url) {
+    return listAccounts(accountsFilterFromQuery(url.searchParams));
+  },
+
+  async 'GET /api/accounts/:id'(url, params) {
+    const a = getAccount(params.id);
+    if (!a) throw new ApiError(404, `账号不存在：${params.id}`);
+    return a;
+  },
+
+  async 'POST /api/accounts/create'(url, params, body) {
+    return createAccount(body);
+  },
+
+  async 'POST /api/accounts/:id/update'(url, params, body) {
+    return updateAccount(params.id, body ?? {});
+  },
+
+  async 'POST /api/accounts/delete'(url, params, body) {
+    return deleteAccounts(body?.ids);
+  },
+
+  /**
+   * 在线检测。
+   * 口径：**online=true 必须有平台证据**。只凭本地文件（profile 目录在、cookie 库在）不能置绿 ——
+   * 那是「就绪」不是「在线」，混在一起就是又一次假绿。拿不到证据时写 null（未判定）+ 原因，
+   * 绝不写成 false（那会让 UI 把「查不了」显示成「离线」）。
+   */
+  async 'POST /api/accounts/:id/check'(url, params) {
+    const acc = getAccount(params.id);
+    if (!acc) throw new ApiError(404, `账号不存在：${params.id}`);
+
+    const bound = acc.malls ?? [];
+    if (!bound.length) {
+      return recordAccountCheck(acc.id, { online: null, error: '该账号还没有绑定店铺，无法判定在线状态' });
+    }
+    if (!bound.some((m) => String(m.mallId) === String(MALL_ID))) {
+      return recordAccountCheck(acc.id, {
+        online: null,
+        error: `当前版本只能探测正在使用的店铺（${MALL_ID}），该账号绑定的都不是它`,
+      });
+    }
+
+    try {
+      const client = await getClient();
+      const info = await client.userInfo();
+      const mine = (info?.mallList ?? []).some((m) => String(m.mallId) === String(MALL_ID));
+      return recordAccountCheck(acc.id, mine
+        ? { online: true }
+        : { online: false, error: '平台返回的店铺列表里没有当前店铺：这份会话可能属于另一个账号' });
+    } catch (e) {
+      return recordAccountCheck(acc.id, { online: false, error: String(e?.message ?? e) });
+    }
+  },
+
+  async 'POST /api/accounts/:id/bind-mall'(url, params, body) {
+    return bindMall(params.id, { mallId: body?.mallId, mallName: body?.mallName });
+  },
+
+  async 'POST /api/accounts/unbind-mall'(url, params, body) {
+    return unbindMall(body?.accountId, body?.mallId);
+  },
+};
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -2215,10 +2314,14 @@ async function uploadRef(req, res, url, cors) {
 
 const server = http.createServer(async (req, res) => {
   // 整个处理体都在 try 内：任何未预期异常都不能让进程退出（曾因畸形 URL 崩溃过）
+  //
+  // `cors` 提到 try 外：**错误分支也要带上白名单里的 ACAO**。否则浏览器把 500 当成 CORS 失败，
+  // 前端只能显示「Network Error」，用户看不到真正的原因（登录过期 / 代理不可用这类可操作信号）。
+  // 对非白名单来源 corsHeaders 仍返回空 —— 403 的响应头行为一字未改。
+  let cors = corsHeaders(req.headers.origin);
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const origin = req.headers.origin;
-    const cors = corsHeaders(origin);
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors);
@@ -2265,7 +2368,8 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     // proxy-db.mjs 抛带 code 的业务错误（INVALID_INPUT / NOT_FOUND / SUBNET_OVERFLOW）——
     // 映射成 4xx 并把原文透出，否则用户只会看到「内部错误」，不知道该改什么。
-    const PROXY_CODES = { INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409, INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400 };
+    const PROXY_CODES = { INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409, INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400,
+      ACCOUNT_NOT_FOUND: 404, ACCOUNT_ID_TAKEN: 409 };
     const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
       ? e.status
       : (PROXY_CODES[e?.code] ?? 500);
@@ -2279,7 +2383,7 @@ const server = http.createServer(async (req, res) => {
       // 失败响应统一带 `ok:false + message`（message 与 error 同值）：
       //   · error  —— 既有前端拦截器（src/api/http.js 读 data.error）与既有断言仍在用，一字未改
       //   · ok/message —— 统一“成败判别 + 可展示文案”口径，调用方不必分辨 4xx/5xx 就能提示用户
-      if (!res.headersSent) json(res, status, { ok: false, error: msg, message: msg });
+      if (!res.headersSent) json(res, status, { ok: false, error: msg, message: msg }, cors);
       else res.end();
     } catch { /* 响应已不可写，忽略 */ }
   }

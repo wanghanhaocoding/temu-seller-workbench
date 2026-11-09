@@ -10,7 +10,7 @@
  *
  * 行为：
  *   1) 自发现        readdirSync('scripts') → /^verify-.*\.mjs$/ → 排除自身 → 字典序
- *   2) 清单守护      REQUIRED_MANIFEST（既有 5 个 + 本侧 3 个）任一缺失 → `缺少验证脚本：<名>` + exit 1
+ *   2) 清单守护      REQUIRED_MANIFEST（既有 5 个 + 本侧 3 个 + 账号池 1 个）任一缺失 → `缺少验证脚本：<名>` + exit 1
  *   3) 串行执行      spawnSync(process.execPath, [脚本])，单步 300s 超时；
  *                    **串行**是因为这些脚本会写同一 sqlite 的 task_log/task_config（并行互相干扰），
  *                    也会抢 data/pod/_verify_ 临时目录；
@@ -52,7 +52,7 @@ const STEP_TIMEOUT_MS = 300_000;
 /** 报告里保留的 stdout 末行数 */
 const TAIL_LINES = 12;
 
-/** 清单守护：既有 5 个 + 本侧 3 个必须齐备（少一个就红） */
+/** 清单守护：既有 5 个 + 本侧 3 个 + 账号池 1 个必须齐备（少一个就红） */
 const REQUIRED_MANIFEST = [
   'verify-docs.mjs',
   'verify-offline-task.mjs',
@@ -62,6 +62,7 @@ const REQUIRED_MANIFEST = [
   'verify-contract-alignment.mjs',
   'verify-logs-evidence.mjs',
   'verify-security-boundary.mjs',
+  'verify-accounts.mjs',
 ];
 
 /** 六份证据产物（AC-DOD-03）：前五份缺失即失败；desktop 那份只告警 */

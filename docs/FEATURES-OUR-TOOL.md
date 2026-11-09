@@ -211,6 +211,29 @@
 
 ---
 
+### 3.8 账号管理（`/temu/accounts`）
+
+**期 1：数据层 + 界面。** 侧栏「账号管理」此前是「还没开发」的灰项，现已可用。
+
+- 一张表管账号：`ID`（**就是浏览器 profile 目录名** `userData/<id>`，与竞品口径一致）、账号、备注、是否在线、是否启用、是否自动重登、创建人、最后检测时间、创建时间
+- 行操作：登录 / 绑定店铺 / IP管理 / 检测 / 修改 / 删除；工具栏：+创建 / 批量删除 / IP隔离 / 刷新
+- **一账号多店铺**，但**一个店铺同时只属于一个账号**（换绑即从旧账号移走 —— 排他做在库里）
+- 持久层 `server/account-db.mjs`：`accounts` + `account_mall` 两张表，落在 `data/temu.db`
+
+**「是否在线」是三态**：`在线` / `离线` / `未检测`。`null`（从未检测，或本次也判不出来）
+**绝不与 `false`（判定为离线）合并** —— 合并了 UI 就会把「查不了」显示成「不行」。
+
+**期 1 明确不做（别当成已具备）**：
+
+| 项 | 现状 |
+|---|---|
+| 多账号登录 | ❌ 后端仍只服务一个店铺（`MALL_ID`）。「登录」按钮在账号不是当前活跃店铺时会**明确弹窗说做不到**，不做点了没用的假按钮 |
+| 每账号独立 cookie / 会话 | ❌ `data/session.json` 仍只存一份（期 2） |
+| 是否自动重登 | ⚠️ 只记录开关，调度未实现（期 3） |
+| 「下载指纹浏览器」 | ❌ **不克隆**：本工具走自建指纹注入（`server/fingerprint.mjs`，按 mallId 确定性派生），理由见 [`research/PROXY-ISOLATION.md`](research/PROXY-ISOLATION.md) |
+
+---
+
 ## 4. API 一览
 
 > 鉴权：除 `GET /api/handshake` 外都必须带 `X-API-Token`。
@@ -328,6 +351,15 @@
 | POST | `/api/proxy/purchase` | 积分与购买·购买 IP。body `{qty, cycle, country?, note?}`。**两步同一事务**：建 N 条占位记录（`host=<pending>`, `enabled=0`）+ 扣积分。扣费失败自动删占位，绝不出现「钱扣了没 IP」。积分不足 → **402**（`INSUFFICIENT_POINTS`）。返回待生效记录，需 fulfill 回填 |
 | POST | `/api/proxy/:id/fulfill` | 积分与购买·回填供应商下发的真实 host/port/user/pass。**回填成功才 `enabled=1`**；仅 `source=purchased` 的占位记录可回填，其它 → 400 |
 | POST | `/api/proxy/sync-bit` | IP 隔离·从比特浏览器同步。未设 `BIT_API_URL` → **501** 并给出设置方法；已设但未实现同样 501 并说明需对接 `/browser/list`。**不返回假成功** |
+| GET | `/api/accounts/meta` | 账号管理·枚举与当前活跃店铺（`onlineStates` / `activeMallId` / `checkScope`）。**期 1 的能力边界文案由后端下发**，前端不写死一份 |
+| GET | `/api/accounts` | 账号管理·列表。query `id` / `account` / `note` / `online`（online/offline/unknown）/ `enabled`（1/0）/ `createdBy` / `createdFrom` / `createdTo` / `page` / `size`；每条记录一次带回它绑定的店铺（不做 N+1）。**`online === null` 表示从未检测，不是离线** |
+| GET | `/api/accounts/:id` | 账号管理·单条（含绑定店铺）；不存在 → 404 |
+| POST | `/api/accounts/create` | 账号管理·创建。body `{id?, account, note?, enabled?, autoRelogin?, createdBy?}`。`id` **就是浏览器 profile 目录名**（`userData/<id>`），省略则自动分配（现有最大 id + 1）；id 已被占用 → **409**；account 缺失或超长 → 400 |
+| POST | `/api/accounts/:id/update` | 账号管理·修改，**只改显式传入的字段**（`account` / `note` / `enabled` / `autoRelogin`）；无可改字段 → 400（避免「打开编辑框一保存就把别处清空」）；不存在 → 404 |
+| POST | `/api/accounts/delete` | 账号管理·批量删除。body `{ids:[…]}`；连带清掉这些账号的店铺绑定，不留悬空绑定 |
+| POST | `/api/accounts/:id/check` | 账号管理·在线检测。**`online=true` 必须有平台证据**：只有当该账号绑定了当前活跃店铺时，才用现有会话真探一次 `userInfo`；绑定为空或都不是当前店铺 → 写回 `online=null` + 原因。**绝不把「判不出来」写成 `false`** |
+| POST | `/api/accounts/:id/bind-mall` | 账号管理·绑定店铺。body `{mallId, mallName?}`。一账号可绑多店，但**一个店铺同时只属于一个账号**：换绑会先把它从原账号摘掉（排他做在库里，任何调用方都绕不过） |
+| POST | `/api/accounts/unbind-mall` | 账号管理·解绑店铺。body `{accountId, mallId}`；回 `{released, accountId, mallId}` |
 
 **IP 隔离的生效范围（两处，缺一即漏）**：
 

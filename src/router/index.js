@@ -41,6 +41,12 @@ const routes = [
     meta: { title: '店铺管理' },
   },
   {
+    path: '/temu/accounts',
+    name: 'TemuAccounts',
+    component: () => import('@/views/temu/accounts.vue'),
+    meta: { title: '账号管理' },
+  },
+  {
     path: '/temu/products',
     name: 'TemuProducts',
     component: () => import('@/views/temu/products.vue'),

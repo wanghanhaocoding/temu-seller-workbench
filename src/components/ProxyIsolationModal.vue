@@ -296,6 +296,7 @@ import { ref, reactive, computed, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { InboxOutlined } from '@ant-design/icons-vue';
 import * as api from '@/api/proxy';
+import ProxyPurchaseModal from '@/components/ProxyPurchaseModal.vue';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
