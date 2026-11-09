@@ -2370,11 +2370,18 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     // proxy-db.mjs 抛带 code 的业务错误（INVALID_INPUT / NOT_FOUND / SUBNET_OVERFLOW）——
     // 映射成 4xx 并把原文透出，否则用户只会看到「内部错误」，不知道该改什么。
-    const PROXY_CODES = { INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409, INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400,
-      ACCOUNT_NOT_FOUND: 404, ACCOUNT_ID_TAKEN: 409 };
+    // 持久层抛的带 code 业务错误 → HTTP 状态；映射在这里，并把原文透出，
+    // 否则用户只会看到「内部错误」，不知道该改什么。
+    // 覆盖两个模块：proxy-db（INVALID_INPUT / NOT_FOUND / SUBNET_OVERFLOW / INSUFFICIENT_POINTS / COUNTRY_UNRESOLVED）
+    // 与 account-db（ACCOUNT_NOT_FOUND / ACCOUNT_ID_TAKEN）。
+    const DB_ERROR_STATUS = {
+      INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409,
+      INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400,
+      ACCOUNT_NOT_FOUND: 404, ACCOUNT_ID_TAKEN: 409,
+    };
     const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
       ? e.status
-      : (PROXY_CODES[e?.code] ?? 500);
+      : (DB_ERROR_STATUS[e?.code] ?? 500);
     console.error(`[unhandled ${req.method} ${req.url}]`, e);
     // 默认不回内部原文（避免泄漏路径/SQL/接口细节）；但「可操作的业务信号」必须透出，
     // 否则前端只剩「内部错误」，用户不知道该去重新登录还是等限流恢复。
