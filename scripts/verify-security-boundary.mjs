@@ -8,7 +8,8 @@
  * 三段式：
  *   A) 静态断言：只读 server/api-server.mjs 的**文本**（不 eval、不 import 该模块，
  *      避免副作用），断言 HOST 默认 127.0.0.1 / server.listen(PORT, HOST) /
- *      ALLOWED_ORIGINS 恰四条 / MAX_BODY_BYTES=1MB / ACAO 取自白名单原值（绝不用 *）。
+ *      ALLOWED_ORIGINS = 基线四条 + ALLOWED_EXTRAS 已登记增项（成员解析不出即红）/
+ *      MAX_BODY_BYTES=1MB / ACAO 取自白名单原值（绝不用 *）。
  *   B) 活体探针：以 PORT=8799 + TEMU_DB_PATH=<tmpdir>/sec-boundary.db 起一份**隔离**
  *      实例（不占 8787、不碰真实库），探 绑定地址 / 401（缺令牌、错令牌）/ 403（陌生
  *      Origin）/ 204（白名单预检）/ 200（握手，只记令牌长度）/ 403（陌生 Origin 握手）/
@@ -51,7 +52,7 @@ const READY_TIMEOUT_MS = 20000;
 const PROBE_TIMEOUT_MS = 15000;
 const MAX_BODY_EXPECTED = 1024 * 1024;
 
-/** 白名单基线（G3 的硬约束：恰四条，不许加宽） */
+/** 白名单基线（G3 的硬约束：这四条不许动） */
 const BASE_ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
@@ -59,12 +60,24 @@ const BASE_ALLOWED_ORIGINS = [
   'http://127.0.0.1:4173',
 ];
 /**
- * 白名单增项登记表：当前**必须为空**。
- * G3 不为 Electron 渲染层新增任何 origin —— 壳加载的 5173/4173 本来就已在白名单里。
- * 将来若有人为打包加载新增协议 origin（例如 app://），必须在此登记 { value, reason }，
- * 否则 static.allowedOrigins 立刻红。
+ * 白名单增项登记表 —— **增宽是人的决定，必须在此留名**。
+ *
+ * 每项二选一：
+ *   · `{ value: 'app://…', reason }`                 —— 直接写字面量
+ *   · `{ constName: 'EXTENSION_ORIGIN', reason }`    —— 引用 server 源里的常量（**推荐**）
+ *
+ * 为什么允许 constName：本仓真实的唯一一次增宽就是扩展来源，它的 ID 由 manifest.key 派生、
+ *   在 api-server 里是常量。在这里再抄一份字面量必然漂 —— 同一个 ID 抄三份
+ *   （manifest.json / api-server / 本文件）正是这套门禁最该避免的事。
+ *   用 constName 引用后值仍只有一个真相源，而「有没有人偷偷加宽」仍必须改这个数组（人留名）。
  */
-const ALLOWED_EXTRAS = [];
+const ALLOWED_EXTRAS = [
+  {
+    constName: 'EXTENSION_ORIGIN',
+    reason: '自有采集助手（MV3 扩展）的固定来源：扩展要 preflight 并直连本机 8787。'
+      + 'ID 由 manifest.key 派生（复现命令见 extension/collect-assistant/README.md），故用 constName 引用而不抄字面量。',
+  },
+];
 
 // ── 检查框架 ──────────────────────────────────────────
 const checks = [];
@@ -249,16 +262,52 @@ function staticChecks(serverSrc) {
   check('static.wildcardBindCount', (serverSrc.match(/0\.0\.0\.0/g) ?? []).length, 0);
 
   const allowedBlock = /const ALLOWED_ORIGINS = new Set\(\[([\s\S]*?)\]\)/.exec(serverSrc)?.[1] ?? '';
-  const allowedOrigins = [...allowedBlock.matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  const expectedOrigins = [...BASE_ALLOWED_ORIGINS, ...ALLOWED_EXTRAS.map((e) => e.value)].sort();
+
+  /**
+   * 在 server 源里解析 `const NAME = '…'`（白名单成员可能是标识符，不是字面量）。
+   *
+   * 尾部的 `\s*;` 是必须的：只看 `= '([^']+)'` 会把动态初始化器的**字面量前缀**当成值
+   * （实测过：`const X = 'http://a:1'.replace(/1$/,'2')` 会被解成 `http://a:1`，与运行时不符）。
+   * 钉死成「整条声明就是一个字符串字面量」后，这类写法归入 unresolved → 静态层就能拦住，
+   * 不用只指望下面那层活体探测。
+   */
+  const serverConstValue = (name) => {
+    const m = new RegExp(`const ${name} = '([^']+)'\\s*;`).exec(serverSrc);
+    return m ? m[1] : null;
+  };
+
+  /**
+   * 逐条解析 Set([...]) 的成员。
+   *
+   * 为什么不能只 `matchAll(/'([^']+)'/g)`：本仓真实的唯一一次白名单增宽就是标识符形式
+   * （`EXTENSION_ORIGIN`），旧写法抓不到它 —— 于是四条断言全绿、报告「恰四条」，
+   * 而那正是这套机制唯一该拦住的形态。现在：字面量直取、标识符去源里解析、
+   * **解析不出来的一律计入 unresolved 并让下面那条断言红**（不得从解析缝隙里溜过）。
+   */
+  const members = allowedBlock.split(',').map((s) => s.trim()).filter(Boolean);
+  const allowedOrigins = [];
+  const unresolvedMembers = [];
+  for (const mbr of members) {
+    const lit = /^'([^']+)'$/.exec(mbr);
+    if (lit) { allowedOrigins.push(lit[1]); continue; }
+    const ident = /^[A-Za-z_$][\w$]*$/.exec(mbr);
+    const val = ident ? serverConstValue(mbr) : null;
+    if (val != null) { allowedOrigins.push(val); continue; }
+    unresolvedMembers.push(mbr);
+  }
+  const allowedExtras = ALLOWED_EXTRAS.map((e) => (e.constName ? serverConstValue(e.constName) : e.value));
+  const expectedOrigins = [...BASE_ALLOWED_ORIGINS, ...allowedExtras].sort();
+
+  checkJson('static.allowedOriginsAllResolved', unresolvedMembers, []);
   checkJson('static.allowedOrigins', [...allowedOrigins].sort(), expectedOrigins);
-  // 默认（ALLOWED_EXTRAS 为空）必须恰四条；登记了增项时按「基线 + 已登记」计数
+  // 基线四条 + 已登记增项；增项为空时必须恰四条
   check('static.allowedOriginCount', allowedOrigins.length, BASE_ALLOWED_ORIGINS.length + ALLOWED_EXTRAS.length);
   check('static.allowedOriginStar', allowedOrigins.includes('*'), false);
-  // 增项必须带 value + reason，不得默默加宽
+  // 增项必须留名（reason 必填）+ 能解析出非空值，不得默默加宽
   check(
     'static.allowedExtrasRegistered',
-    ALLOWED_EXTRAS.every((e) => typeof e.value === 'string' && e.value.length > 0 && typeof e.reason === 'string' && e.reason.length > 0),
+    ALLOWED_EXTRAS.every((e) => typeof e.reason === 'string' && e.reason.length > 0
+      && (e.constName ? serverConstValue(e.constName) != null : typeof e.value === 'string' && e.value.length > 0)),
     true,
   );
   check('static.allowedExtrasVsBase', allowedOrigins.filter((o) => !BASE_ALLOWED_ORIGINS.includes(o)).length, ALLOWED_EXTRAS.length);
@@ -274,6 +323,7 @@ function staticChecks(serverSrc) {
 
   return {
     allowedOrigins,
+    allowedExtras,
     allowHeaders,
     bindHost,
     listenCall,
@@ -413,7 +463,7 @@ async function killProbeServer(probe) {
   }
 }
 
-async function runProbes() {
+async function runProbes(allowedOrigins) {
   const probe = spawnProbeServer();
   const values = {};
   const flags = {};
@@ -482,7 +532,24 @@ async function runProbes() {
     const handshakeForeign = await request({ pathname: '/api/handshake', headers: { Origin: 'http://evil.example' } });
     values.handshakeForeign = handshakeForeign.status;
 
-    // 7) 超限请求体 → 413（readBody 先于路由分发，超限在 handler 之前抛出）
+    // 8) 白名单里的**每一个**来源都必须真的被放行（防「白名单里写着但不生效」的幽灵项）；
+    //    再拿一个伪造的扩展 id 探一次，证明是精确匹配而不是前缀/子串匹配。
+    //    为什么补这条：静态那组断言曾经因为「成员是标识符」而整体漏掉扩展来源，
+    //    所以这里补一条**行为**证据 —— 不依赖任何文本解析。
+    const allowedStatus = {};
+    for (const o of allowedOrigins) {
+      allowedStatus[o] = (await request({ pathname: '/api/handshake', headers: { Origin: o } })).status;
+    }
+    values.allowedOriginsHandshake = allowedStatus;
+    values.allowedOriginsBlocked = allowedOrigins.filter((o) => allowedStatus[o] === 403);
+    const fakeExt = await request({
+      pathname: '/api/handshake',
+      headers: { Origin: 'chrome-extension://' + 'a'.repeat(32) },
+    });
+    values.fakeExtensionOrigin = fakeExt.status;
+    flags.fakeExtensionBody = safeJson(fakeExt.text)?.error === '来源不允许';
+
+    // 9) 超限请求体 → 413（readBody 先于路由分发，超限在 handler 之前抛出）
     const oversize = await oversizeProbe(MAX_BODY_EXPECTED + 4096, token);
     values.oversizeBody = oversize.status;
     tokenLength = token.length;
@@ -516,7 +583,7 @@ async function main() {
 
   const staticPart = staticChecks(serverSrc);
   const electronPart = electronChecks(mainSrc, preloadSrc);
-  const live = await runProbes();
+  const live = await runProbes(staticPart.allowedOrigins);
 
   check('probes.bindingLoopbackOnly', live.flags.bindingLoopbackOnly, true);
   check('probes.bindingNoWildcard', live.flags.bindingNoWildcard, true);
@@ -532,6 +599,9 @@ async function main() {
   check('probes.handshakeOk', live.values.handshakeOk, 200);
   check('probes.handshakeTokenPresent', live.flags.handshakeTokenPresent, true);
   check('probes.handshakeForeign', live.values.handshakeForeign, 403);
+  checkJson('probes.allowedOriginsNoneBlocked', live.values.allowedOriginsBlocked, []);
+  check('probes.fakeExtensionOrigin', live.values.fakeExtensionOrigin, 403);
+  check('probes.fakeExtensionBody', live.flags.fakeExtensionBody, true);
   check('probes.oversizeBody', live.values.oversizeBody, 413);
   check('cleanup.portStillListening', live.flags.portStillListening, false);
 
@@ -544,7 +614,11 @@ async function main() {
         : 'netstat 不可用，退化为启动行 + 非回环地址连接失败（弱判定）'}`,
       '令牌只记长度（tokenLength），产物与 stdout 均不含令牌原文；错令牌探针与缺令牌同码 401（见本次运行 ✓/✗ 输出）。',
       'oversizeBody 命中路径 POST /api/tasks/offline/start：createServer 中 readBody 先于路由分发，超限在 handler 之前抛出 413，因此不会真正启动任何任务。',
-      'ALLOWED_EXTRAS 登记表为空：G3 不为 Electron 新增白名单项，渲染层 origin 取本来就已白名单的 5173/4173。',
+      `ALLOWED_EXTRAS 登记 ${ALLOWED_EXTRAS.length} 项`
+        + (ALLOWED_EXTRAS.length
+          ? `：${ALLOWED_EXTRAS.map((e) => (e.constName ?? e.value) + '（' + e.reason.slice(0, 20) + '…）').join('、')}。`
+          : '（空）。') 
+        + '基线 5173/4173 四条不动；扩展来源是真实发生过的唯一一次增宽，现已登记并被静态（成员解析 + 登记表）与活体（逐条探测 + 伪造 id）双重覆盖。',
       '计划逐字 grep 偏离（非安全回归）：`grep -c "sandbox: *true" desktop/main.mjs` 与 `grep -c "contextIsolation: *true"` 各得 2 —— 正则里的 ` *` 允许零空格，把第 17 行注释里的 sandbox:true / contextIsolation:true 一并计入；剔除注释后的代码态（第 58/60 行 webPreferences）各为 1。本套件按代码态断言，未改动 desktop/main.mjs。',
       'preload 暴露面：唯一 require 调用是 require("electron")（Electron 沙箱内 preload 以 CommonJS 求值，属平台约束）；注释里出现的 require/ipcRenderer/fs 字样不计入暴露面，无 fs/ipcRenderer/process.env 旁路。',
       `隔离实例：PORT=${PROBE_PORT} + TEMU_DB_PATH=<tmpdir>/sec-boundary.db（不写真实库、不占用 8787）；探针结束已 kill 子进程并删除临时库。`,
@@ -557,13 +631,15 @@ async function main() {
       handshakeOk: live.values.handshakeOk,
       handshakeForeign: live.values.handshakeForeign,
       oversizeBody: live.values.oversizeBody,
+      allowedOriginsHandshake: live.values.allowedOriginsHandshake,
+      fakeExtensionOrigin: live.values.fakeExtensionOrigin,
       tokenLength: live.tokenLength,
     },
     static: {
       bindHost: staticPart.bindHost,
       listenCall: staticPart.listenCall,
       allowedOrigins: staticPart.allowedOrigins,
-      allowedExtras: ALLOWED_EXTRAS.map((e) => e.value),
+      allowedExtras: staticPart.allowedExtras,
       maxBodyBytes: staticPart.maxBodyBytes,
       acaoStar: /['"]Access-Control-Allow-Origin['"]\s*:\s*['"]\*['"]/.test(serverSrc),
       allowHeaders: staticPart.allowHeaders,

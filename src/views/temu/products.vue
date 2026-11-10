@@ -399,7 +399,17 @@
           :pagination="false"
           row-key="rowKey"
           size="small"
-        />
+        >
+          <!-- 状态列：平台后台有这个字段，但本工具**没有采集它** —— 按「未采集」诚实空态显示，
+               不编造一个看起来像平台事实的值（口径同本页的「未检测」）。 -->
+          <template #bodyCell="{ column }">
+            <template v-if="column.key === 'state'">
+              <a-tooltip title="平台后台有该状态字段，本工具未采集 → 按「未采集」显示，不编造">
+                <span class="p-meta">未采集</span>
+              </a-tooltip>
+            </template>
+          </template>
+        </a-table>
         <div v-if="!violationLoading && !violationRows.length" class="p-meta">暂无违规记录</div>
       </a-spin>
     </a-modal>
@@ -551,7 +561,7 @@ const violationColumns = [
   { title: '违规站点', dataIndex: 'site', width: '11%' },
   { title: '违规详情', dataIndex: 'details', width: '38%' },
   { title: '整改意见', dataIndex: 'suggestion', width: '30%' },
-  { title: '状态', dataIndex: 'state', width: '12%' },
+  { title: '状态', dataIndex: 'state', key: 'state', width: '12%' },
 ];
 
 const rowSelection = computed(() => ({
@@ -954,10 +964,11 @@ async function showViolations(record) {
   violationRows.value = [];
   try {
     const r = await fetchViolations({ productId: record.productId, size: 200 });
+    // 不编造 state：后端 queryViolations 与 product_violations 表都**没有**这一列
+    // （平台后台的弹窗有它，我们尚未采集）。空态由表格的 bodyCell 渲染成「未采集」。
     violationRows.value = (r.items ?? []).map((x, i) => ({
       ...x,
       rowKey: `${x.productId}-${x.site}-${x.punishStartTs}-${i}`,
-      state: '违规处理中',
     }));
   } catch (e) {
     message.error('违规明细加载失败: ' + e.message);

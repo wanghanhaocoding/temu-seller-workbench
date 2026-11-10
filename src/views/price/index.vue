@@ -74,7 +74,7 @@
         <a-pagination
           v-model:current="page"
           v-model:page-size="size"
-          :total="0"
+          :total="currentTabTotal"
           :show-size-changer="true"
           :page-size-options="['20', '50', '100']"
           :show-total="() => `第 ${page} 页 · 本页 ${items.length} 条`"
@@ -107,6 +107,13 @@ const page = ref(1);
 const size = ref(20);
 
 const totalAll = computed(() => tabs.value.reduce((a, b) => a + (b.count || 0), 0));
+/**
+ * 当前页签的真实总数（后端 tabAggregationList 每项带 count）。
+ *
+ * 这里曾经写死 `:total="0"` ⇒ rc-pagination 的页数 = max(1, ceil(0/size)) 恒为 1，
+ * 第 2 页永远到不了，而卡片上还显示着几百条 —— 后端 listPriceComparing 本来就支持分页。
+ */
+const currentTabTotal = computed(() => tabs.value.find((t) => t.tab === currentTab.value)?.count ?? 0);
 
 const columns = [
   { title: '核价单号', key: 'order', width: '24%' },

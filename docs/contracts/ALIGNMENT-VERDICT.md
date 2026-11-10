@@ -682,6 +682,10 @@ vite dev(5173) / preview(4173)**，而不是给壳开一条新 origin（G34-D2�
 `server/api-server.mjs` / `vite` 进程被 `concurrently -k` 收尾为 code 1 属**预期**，
 判定口径是启动器 `node desktop/smoke/run.mjs` 的退出码 = 0）。
 
+> ⚠ 本节数字是**当次（该次 G3 收口）的实测摘要**，刻意不随后续代码变化回改 —— 它是记录，不是当前口径。
+> 复算时以脚本末行与 `data/evidence/*.json` 的**实际输出**为准：例如套件规模已从 9 个脚本增长到 17 个，
+> `verify-security-boundary` 的断言数也已从 41 增到 45（本轮为封住「白名单增项以标识符形式逃过静态断言」而新增 4 条）。
+
 | 命令 | 期望输出（本次实测摘要） |
 |---|---|
 | `npm test` | 末行 `全部验证通过：9/9`；`data/evidence/verify-report.json` 的 `total = 9` / `passed = 9` / `failed = 0`；退出码 0（耗时约 43s） |
