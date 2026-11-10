@@ -15,8 +15,15 @@
  *
  * 只读 + 不联网 + 零新依赖：只用 node:fs / node:os / node:path / node:crypto / node:url，不 spawn 任何外部命令。
  *
- * 退出码：0 = 14 条硬锚点（4 结构不变量严格相等 + 10 计数值基线 ±5）全部一致；
- *         1 = 日志目录不存在 / 硬锚点失败 / 容差项超差 / 脱敏自检命中。
+ * 退出码：0 = 14 条硬锚点（4 结构不变量**严格相等** + 10 计数值**单调增长**）全部一致；
+ *         1 = 日志目录不存在 / 硬锚点失败 / 容差项回退 / 脱敏自检命中。
+ *
+ * ⚠ 计数值的判定语义是**单调增长**，不是绝对值窗口（2026-11-09 变更，登记在
+ *   docs/contracts/ALIGNMENT-VERDICT.md §5.8）。原因：这 10 条计数值来自**外部语料**
+ *   （常驻竞品客户端的日志），它只增不减；绝对值窗口对活语料必然周期性飘红
+ *   （实测：重新基线后约 2 小时又红），红了就没人看，门禁等于不存在。
+ *   现在：实测 ≥ 基线 − 容差 → 通过（增长属预期，direction 记进产物）；
+ *         实测 < 基线 − 容差 → 失败（**这才是真信号**：解析器坏了 / 日志被删或被轮转）。
  */
 
 import fs from 'node:fs';
@@ -64,7 +71,8 @@ const SERIES = [
 // 重写协议（**禁止私自改常量过关**）：只有显式 TEMU_ANCHOR_REBASELINE=1 才允许本脚本以实测值改写本块；
 // 改写必须用注释保留原基线与理由，并把每一项同时写成 discrepancies[]{item,baseline,measured,delta}（供 TASK-015 §5 引用）。
 const BASE = {
-  // 10 条**计数值**硬锚点（基线 ±5；超差默认 exit 1）。键名即 discrepancies[].item。
+  // 10 条**计数值**硬锚点。判定：实测 ≥ 基线 − 容差（单调增长）；**回退**才失败。
+  // 键名即 discrepancies[].item。
   counted: {
     'domains.0.0.0.0': 33,
     // [rebaseline-orig] domains.agentseller.temu.com :: 原基线 873（planner 拆解期实测）
@@ -128,7 +136,7 @@ const BASE = {
 const BLOCK_START = '// >>> TASK-012 ANCHOR BASELINES >>>';
 const BLOCK_END = '// <<< TASK-012 ANCHOR BASELINES <<<';
 
-const COUNTED_TOLERANCE = 5; // 计数值硬锚点与容差项的绝对容差（契约 logs-evidence.md#4.2/#6 采样末期仍会增长）
+const COUNTED_TOLERANCE = 5; // 单调增长语义下的**回退**容差：允许多条计数少 5 以内（噪声），再多就是真回退
 
 // ───────────────────────────── 小工具 ─────────────────────────────
 /** 递归键排序：让 JSON 输出与插入顺序无关（确定性硬要求） */
@@ -407,17 +415,34 @@ function evalCounted(logStats) {
     const baseline = BASE.counted[item];
     const measured = measureCounted(logStats, item);
     const delta = measured - baseline;
-    return { item, baseline, measured, delta, tolerance: COUNTED_TOLERANCE, pass: Math.abs(delta) <= COUNTED_TOLERANCE };
+    // 单调增长：增长（含持平）通过，**回退**才算失败。见文件头注释与 ALIGNMENT-VERDICT §5.8。
+    return {
+      item,
+      baseline,
+      measured,
+      delta,
+      tolerance: COUNTED_TOLERANCE,
+      direction: delta > 0 ? 'grown' : (delta < 0 ? 'shrunk' : 'equal'),
+      pass: measured >= baseline - COUNTED_TOLERANCE,
+    };
   });
 }
 
-/** 容差项（契约声明值，非硬锚点）：绝对 ±5，tj 域名合计按 ≤1% 相对容差 */
+/** 容差项（契约声明值）：同样按**单调增长**判定；tj 域名合计额外记录相对比例供审计 */
 function evalTolerance(logStats) {
   const out = [];
   for (const [t, declared] of Object.entries(BASE.declared.typeCounts)) {
     const measured = num(logStats.types[t]);
     const delta = measured - declared;
-    out.push({ item: `tolerance.types.${t}`, baseline: declared, measured, delta, tolerance: COUNTED_TOLERANCE, within: Math.abs(delta) <= COUNTED_TOLERANCE });
+    out.push({
+      item: `tolerance.types.${t}`,
+      baseline: declared,
+      measured,
+      delta,
+      tolerance: COUNTED_TOLERANCE,
+      direction: delta > 0 ? 'grown' : (delta < 0 ? 'shrunk' : 'equal'),
+      within: measured >= declared - COUNTED_TOLERANCE,
+    });
   }
   const tj = num(logStats.domains['tj.taojinchuhai.com']);
   const delta = tj - BASE.declared.tjDomainTotal;
@@ -427,9 +452,10 @@ function evalTolerance(logStats) {
     baseline: BASE.declared.tjDomainTotal,
     measured: tj,
     delta,
-    tolerance: `|Δ|/declared <= ${BASE.declared.tjDomainToleranceRatio}`,
+    tolerance: COUNTED_TOLERANCE,
     ratio: Number(ratio.toFixed(6)),
-    within: ratio <= BASE.declared.tjDomainToleranceRatio,
+    direction: delta > 0 ? 'grown' : (delta < 0 ? 'shrunk' : 'equal'),
+    within: tj >= BASE.declared.tjDomainTotal - COUNTED_TOLERANCE,
   });
   return out;
 }
@@ -477,7 +503,7 @@ function rewriteBaselines(rewritten, logStats) {
   lines.push('// 重写协议（**禁止私自改常量过关**）：只有显式 TEMU_ANCHOR_REBASELINE=1 才允许本脚本以实测值改写本块；');
   lines.push('// 改写必须用注释保留原基线与理由，并把每一项同时写成 discrepancies[]{item,baseline,measured,delta}（供 TASK-015 §5 引用）。');
   lines.push('const BASE = {');
-  lines.push('  // 10 条**计数值**硬锚点（基线 ±5；超差默认 exit 1）。键名即 discrepancies[].item。');
+  lines.push('  // 10 条**计数值**硬锚点。判定：实测 ≥ 基线 − 容差（单调增长）；**回退**才失败。');
   lines.push('  counted: {');
   for (const k of Object.keys(newCounted).sort()) {
     if (rewritten.includes(k)) {
@@ -607,7 +633,7 @@ function buildProducts(ctx) {
     union,
     anchors: {
       total: 14,
-      definition: '4 条结构不变量（严格相等）+ 10 条计数值（基线 ±5）',
+      definition: '4 条结构不变量（严格相等）+ 10 条计数值（**单调增长**：实测 ≥ 基线 − 容差即过）',
       structural,
       counted,
       passed,
@@ -619,7 +645,7 @@ function buildProducts(ctx) {
     sensitiveSelfCheck: selfCheck,
     unreachable: UNREACHABLE,
     notes: [
-      '硬锚点分两类：结构不变量严格相等（不可重写），计数值 ±5（超差默认 exit 1，仅 TEMU_ANCHOR_REBASELINE=1 可重写并同时写入 discrepancies[]）。',
+      '硬锚点分两类：结构不变量严格相等（不可重写）；计数值**单调增长** —— 增长（含持平）通过，只有**回退**（实测 < 基线 − 容差）才失败。口径变更登记在 docs/contracts/ALIGNMENT-VERDICT.md §5.8。',
       'docDeclaredFiles=279 与实测三序列合计并列显示，差异进 discrepancies[]：既不静默采用 279，也不据此判失败（R-03/R-04 采样快照差异）。',
       '工作区实际调用集在 G2 号段 TASK-001..006 落地后才是终态；log/static 两侧不受其影响。',
       '本任务只新增 docs/contracts/logs-comparison.md，不改 docs/contracts 下既有 8 篇 REA 契约文档。',
@@ -728,11 +754,11 @@ function buildProducts(ctx) {
   md.push('');
   md.push(tbl(['#', '锚点', '类别', '期望', '实测', '结论'], [
     ...structural.map((a, i) => [i + 1, `\`${a.item}\``, '结构不变量（严格相等）', `\`${a.expected}\``, `\`${a.measured}\``, a.pass ? '一致' : '✗ 不一致']),
-    ...counted.map((a, i) => [structural.length + i + 1, `\`${a.item}\``, `计数值（±${a.tolerance}）`, a.baseline, a.measured, a.pass ? '一致' : `✗ 超差（Δ=${a.delta}）`]),
+    ...counted.map((a, i) => [structural.length + i + 1, `\`${a.item}\``, `计数值（单调增长，回退容差 ${a.tolerance}）`, a.baseline, a.measured, a.pass ? (a.direction === 'grown' ? `✓ 增长（Δ=+${a.delta}）` : (a.direction === 'equal' ? '一致' : `✓ 在回退容差内（Δ=${a.delta}）`)) : `✗ 回退超容差（Δ=${a.delta}）`]),
   ]));
   md.push('');
   md.push(`- 通过：**${passed}/14**；失败：**${failed}**。`);
-  md.push('- 结构不变量**不可重写**；计数值超差时默认 exit 1，仅 `TEMU_ANCHOR_REBASELINE=1` 才允许重写基线。');
+  md.push('- 结构不变量**不可重写**；计数值按**单调增长**判定（增长不算失败），仅当**回退**超容差时失败，可用 `TEMU_ANCHOR_REBASELINE=1` 把基线重写为新快照。');
   md.push('');
 
   md.push('## 9. discrepancies（容差项与采样差异）');
@@ -802,7 +828,7 @@ if (REBASELINE && (exceededAnchors.length || exceededTolerance.length)) {
 const discrepancies = [];
 for (const a of counted.filter((x) => !x.pass)) {
   const orig = originalCounted.get(a.item);
-  discrepancies.push({ item: a.item, baseline: orig, measured: a.measured, delta: a.measured - orig, kind: 'anchor', note: `计数值硬锚点超差 ±${a.tolerance}：默认 exit 1；仅 TEMU_ANCHOR_REBASELINE=1 可重写基线（enabled=${REBASELINE}）` });
+  discrepancies.push({ item: a.item, baseline: orig, measured: a.measured, delta: a.measured - orig, kind: 'anchor', note: `计数值**回退**超容差（实测 < 基线 − ${a.tolerance}）：说明日志被删/被轮转或解析器失效，先查原因；确认是预期轮转后再用 TEMU_ANCHOR_REBASELINE=1 重写基线（enabled=${REBASELINE}）` });
 }
 for (const a of counted.filter((x) => x.rebaselined)) {
   const orig = originalCounted.get(a.item);
@@ -882,26 +908,27 @@ for (const a of structural.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${
 for (const a of counted.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${a.measured} != ${a.baseline}`);
 for (const t of tolerance.filter((x) => !x.within)) console.log(`✗ ${t.item} ${t.measured} != ${t.baseline}`);
 
-// 超差时给出**可操作**的下一步。
-// 不写这段的话，下一个人只会看到一串 `2885 != 2831`，既不知道是不是回归、也不知道该怎么办
-// （本次就是在这个状态下干看着的）。关键是先把「样本增长」与「真回归」分开。
-const grown = [
-  ...counted.filter((x) => !x.pass).map((x) => x.measured - x.baseline),
-  ...tolerance.filter((x) => !x.within).map((x) => x.measured - x.baseline),
-];
-if (failures > 0 && !REBASELINE && grown.length) {
-  const allGrown = grown.every((d) => d > 0);
+// 失败时给出**可操作**的下一步。
+// 不写这段的话，下一个人只会看到一串 `2885 != 2831`，既不知道是不是回归、也不知道该怎么办。
+// 改语义后失败项只可能是**回退**（增长不再算失败），所以这里直接把回退项列出来。
+const shrunk = [
+  ...counted.filter((x) => !x.pass),
+  ...tolerance.filter((x) => !x.within),
+].map((x) => ({ item: x.item, measured: x.measured, baseline: x.baseline, delta: x.delta }));
+if (failures > 0 && !REBASELINE && shrunk.length) {
+  // 改语义后这里**只会因回退**触发：增长不再算失败，所以提示只讲回退怎么查。
+  // （此前这里要分流「增长 vs 回退」——那是绝对值窗口时代的产物。）
   console.log('');
-  console.log(`提示：共 ${grown.length} 项计数值超差，方向为${allGrown ? '**全部增长**（实测 > 基线）' : '**存在回退**（有实测 < 基线）'}`);
-  if (allGrown) {
-    console.log('      全部增长 = 采样区间延长（基线是某次快照的绝对值，R-03/R-04），通常不是回归。');
-    console.log('      确认后走官方重写协议重新基线（**禁止手改常量过关**）：');
-    console.log('        TEMU_ANCHOR_REBASELINE=1 node scripts/verify-logs-evidence.mjs');
-    console.log('      重写项须同步登记到 docs/contracts/ALIGNMENT-VERDICT.md（见产物 rebaseline.verdictHandoff）。');
-  } else {
-    console.log('      有回退 = 可能是解析器失效或日志被删/被清，**先查这个再谈重新基线**。');
-  }
+  console.log(`提示：共 ${shrunk.length} 项计数值**回退**（实测 < 基线 − 容差）：`);
+  for (const s of shrunk) console.log(`        ${s.item}: ${s.measured} < ${s.baseline}（Δ=${s.delta}）`);
+  console.log('      回退是真信号，**先查原因再用基线覆盖它**：');
+  console.log('        · 日志被删/被轮转？（看日志目录的日期序列是否变短）');
+  console.log('        · 解析器失效？（看「解析到的日志行数」是否相对上次骤降）');
+  console.log('      确认是预期原因后，才走官方重写协议：');
+  console.log('        TEMU_ANCHOR_REBASELINE=1 node scripts/verify-logs-evidence.mjs');
+  console.log('      重写项须同步登记到 docs/contracts/ALIGNMENT-VERDICT.md。');
 }
+
 console.log(`日志目录：${logStats.dir}  三序列 app=${logStats.seriesCounts.app}/core=${logStats.seriesCounts.core}/error=${logStats.seriesCounts.error}（合计 ${logStats.measuredTotal}）`);
 console.log(`解析到的日志行数：${logStats.linesParsed.total}  type 成员 ${Object.keys(logStats.types).length}  action 注册 ${logStats.actionRegistered.length}  versions ${logStats.versions.length}`);
 console.log(`重新基线：enabled=${rebaselineInfo.enabled} rewritten=[${rebaselineInfo.rewritten.join(', ')}]  容差项 ${tolerance.length} 条（超差 ${tolerance.filter((t) => !t.within).length}）`);

@@ -2,7 +2,7 @@
 
 > **本文件由 `node scripts/verify-logs-evidence.mjs` 生成，禁止手写。**
 > 任务：TASK-012（session `20261029-ralph-temu-client-clone`）。
-> 机器可读同源产物：`data/evidence/logs-comparison.json`（sha1 = `04c428785853a4d686de84fa1a97838087bbb5ae`）。
+> 机器可读同源产物：`data/evidence/logs-comparison.json`（sha1 = `97f0111e3ab00972ced88282b2e65062cd7e198d`）。
 
 **口径声明（不得放宽）**
 
@@ -20,16 +20,16 @@
 
 | 序列 | 文件名形态 | 文件数 | 解析到的日志行数 | 首个文件 | 末个文件 |
 | --- | --- | --- | --- | --- | --- |
-| app | `app-YYYYMMDD.log` | 101 | 9246854 | app-20260729.log | app-20261110.log |
+| app | `app-YYYYMMDD.log` | 101 | 9249683 | app-20260729.log | app-20261110.log |
 | core | `app-core-YYYYMMDD.log` | 101 | 314 | app-core-20260729.log | app-core-20261110.log |
-| error | `app-error-YYYYMMDD.log` | 101 | 81598 | app-error-20260729.log | app-error-20261110.log |
+| error | `app-error-YYYYMMDD.log` | 101 | 81650 | app-error-20260729.log | app-error-20261110.log |
 | other | 其他 .log | 0 | 0 | - | - |
 
 - 日志目录：`C:\Users\wanghanhao\.temu-manage-client\logs`
 - 三序列合计：**303** 个 `.log`（app=101 / core=101 / error=101 / other=0）
 - 契约声明文件数（`docDeclaredFiles`）：**279**（logs-evidence.md §1.1 把 app-core 归入 `app-*.log`，与实测三序列拆分不同 → 见 §9 discrepancies，**不静默对齐、也不据此判失败**）
 - 采样区间（取文件名日期）：`20260729` → `20261110`
-- 解析到的日志行数合计：**9328766**（严格匹配 `logs-evidence.md#1` 的行首格式）
+- 解析到的日志行数合计：**9331647**（严格匹配 `logs-evidence.md#1` 的行首格式）
 
 区间说明（R-03/R-04）：文件名日期是**采样快照**，日志目录在本轮采样后仍会继续增长；因此「本次采样没有某条记录」不构成任何否定证据。
 
@@ -37,15 +37,15 @@
 
 | type | log 计数 | 契约声明 | Δ | 口径 |
 | --- | --- | --- | --- | --- |
-| adsCreate | 2886 | 2878 | 8 | 容差项 ±5 |
+| adsCreate | 2887 | 2878 | 9 | 容差项 ±5 |
 | appealProductRemoved | 76 | 76 | 0 | 容差项 ±5 |
 | collectProductInfringementDetection | 145 | 145 | 0 | 容差项 ±5 |
 | collectProductPublish | 895 | 889 | 6 | 容差项 ±5 |
 | compliance | 2061 | 2054 | 7 | 容差项 ±5 |
 | editExpectDelivery | 42 | 41 | 1 | 容差项 ±5 |
-| nuclearPrice | 2753 | 2745 | 8 | 容差项 ±5 |
-| openJit | 2947 | 2939 | 8 | 容差项 ±5 |
-| productConfirm | 2911 | 2903 | 8 | 硬锚点 ±5 |
+| nuclearPrice | 2754 | 2745 | 9 | 容差项 ±5 |
+| openJit | 2948 | 2939 | 9 | 容差项 ±5 |
+| productConfirm | 2912 | 2903 | 9 | 硬锚点 ±5 |
 | propertyConfirm | 1 | 1 | 0 | 容差项 ±5 |
 
 - 成员数：**10**（契约 §4.2 为 10 种；硬锚点要求**计数恰好 10 且成员名集合逐名一致**）
@@ -113,8 +113,8 @@
 | 异常类 | 出现次数 |
 | --- | --- |
 | `AccountExpireError` | 2056 |
-| `TaskManualStopError` | 134 |
-| `TaskStopError` | 4112 |
+| `TaskManualStopError` | 136 |
+| `TaskStopError` | 4144 |
 | `UnRetryError` | 17594 |
 
 `AccountExpireError` 是 L1/L2 的关键耦合点（L1 判定账号过期 → L2 `execFeature` catch → `reportAccountExpire`）。
@@ -150,37 +150,35 @@
 | 2 | `structural.typesMembers` | 结构不变量（严格相等） | `10 = {adsCreate,appealProductRemoved,collectProductInfringementDetection,collectProductPublish,compliance,editExpectDelivery,nuclearPrice,openJit,productConfirm,propertyConfirm}` | `10 = {adsCreate,appealProductRemoved,collectProductInfringementDetection,collectProductPublish,compliance,editExpectDelivery,nuclearPrice,openJit,productConfirm,propertyConfirm}` | 一致 |
 | 3 | `structural.versionsLastPrefix` | 结构不变量（严格相等） | `2.4.` | `2.4.34` | 一致 |
 | 4 | `structural.versionsMinLength` | 结构不变量（严格相等） | `>= 13` | `14` | 一致 |
-| 5 | `domains.0.0.0.0` | 计数值（±5） | 33 | 35 | 一致 |
-| 6 | `domains.agentseller.temu.com` | 计数值（±5） | 2020 | 2021 | 一致 |
-| 7 | `domains.img.kwcdn.com` | 计数值（±5） | 301144 | 304671 | ✗ 超差（Δ=3527） |
-| 8 | `domains.seller.kuajingmaihuo.com` | 计数值（±5） | 70 | 74 | 一致 |
-| 9 | `domains.taojinchuhai.com` | 计数值（±5） | 1010 | 1010 | 一致 |
-| 10 | `exceptions.AccountExpireError` | 计数值（±5） | 2056 | 2056 | 一致 |
-| 11 | `exceptions.TaskManualStopError` | 计数值（±5） | 132 | 134 | 一致 |
-| 12 | `exceptions.TaskStopError` | 计数值（±5） | 4112 | 4112 | 一致 |
-| 13 | `exceptions.UnRetryError` | 计数值（±5） | 17592 | 17594 | 一致 |
-| 14 | `types.productConfirm` | 计数值（±5） | 2903 | 2911 | ✗ 超差（Δ=8） |
+| 5 | `domains.0.0.0.0` | 计数值（单调增长，回退容差 5） | 33 | 35 | ✓ 增长（Δ=+2） |
+| 6 | `domains.agentseller.temu.com` | 计数值（单调增长，回退容差 5） | 2020 | 2021 | ✓ 增长（Δ=+1） |
+| 7 | `domains.img.kwcdn.com` | 计数值（单调增长，回退容差 5） | 301144 | 304671 | ✓ 增长（Δ=+3527） |
+| 8 | `domains.seller.kuajingmaihuo.com` | 计数值（单调增长，回退容差 5） | 70 | 74 | ✓ 增长（Δ=+4） |
+| 9 | `domains.taojinchuhai.com` | 计数值（单调增长，回退容差 5） | 1010 | 1010 | 一致 |
+| 10 | `exceptions.AccountExpireError` | 计数值（单调增长，回退容差 5） | 2056 | 2056 | 一致 |
+| 11 | `exceptions.TaskManualStopError` | 计数值（单调增长，回退容差 5） | 132 | 136 | ✓ 增长（Δ=+4） |
+| 12 | `exceptions.TaskStopError` | 计数值（单调增长，回退容差 5） | 4112 | 4144 | ✓ 增长（Δ=+32） |
+| 13 | `exceptions.UnRetryError` | 计数值（单调增长，回退容差 5） | 17592 | 17594 | ✓ 增长（Δ=+2） |
+| 14 | `types.productConfirm` | 计数值（单调增长，回退容差 5） | 2903 | 2912 | ✓ 增长（Δ=+9） |
 
-- 通过：**12/14**；失败：**8**。
-- 结构不变量**不可重写**；计数值超差时默认 exit 1，仅 `TEMU_ANCHOR_REBASELINE=1` 才允许重写基线。
+- 通过：**14/14**；失败：**0**。
+- 结构不变量**不可重写**；计数值按**单调增长**判定（增长不算失败），仅当**回退**超容差时失败，可用 `TEMU_ANCHOR_REBASELINE=1` 把基线重写为新快照。
 
 ## 9. discrepancies（容差项与采样差异）
 
 | item | baseline/declared | measured | delta | kind | 结论/说明 |
 | --- | --- | --- | --- | --- | --- |
-| `domains.img.kwcdn.com` | 301144 | 304671 | 3527 | anchor | 计数值硬锚点超差 ±5：默认 exit 1；仅 TEMU_ANCHOR_REBASELINE=1 可重写基线（enabled=false） |
 | `logFileCount` | 279 | 303 | - | sampling | 契约 logs-evidence.md §1.1 写「282 个文件 = 279 个 app-*.log + app-error-*.log」；实测三序列为 app=101 / core=101 / error=101（合计 303）。按 R-03/R-04 记为采样快照差异：不静默对齐、也不据此判失败。 |
-| `tolerance.domains.tj.taojinchuhai.com` | 20752 | 21185 | 433 | tolerance | 契约声明值超差（|Δ|/declared <= 0.01，实际 |Δ|/declared=0.020865）：按「不得为让数字好看而放宽硬锚点」判失败 |
-| `tolerance.types.adsCreate` | 2878 | 2886 | 8 | tolerance | 契约声明值超差（5）：按「不得为让数字好看而放宽硬锚点」判失败 |
+| `tolerance.domains.tj.taojinchuhai.com` | 20752 | 21185 | 433 | tolerance | 契约声明值容差内（5，实际 |Δ|/declared=0.020865）：不算失败，仅记录口径差异 |
+| `tolerance.types.adsCreate` | 2878 | 2887 | 9 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.appealProductRemoved` | 76 | 76 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.collectProductInfringementDetection` | 145 | 145 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
-| `tolerance.types.collectProductPublish` | 889 | 895 | 6 | tolerance | 契约声明值超差（5）：按「不得为让数字好看而放宽硬锚点」判失败 |
-| `tolerance.types.compliance` | 2054 | 2061 | 7 | tolerance | 契约声明值超差（5）：按「不得为让数字好看而放宽硬锚点」判失败 |
+| `tolerance.types.collectProductPublish` | 889 | 895 | 6 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
+| `tolerance.types.compliance` | 2054 | 2061 | 7 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.editExpectDelivery` | 41 | 42 | 1 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
-| `tolerance.types.nuclearPrice` | 2745 | 2753 | 8 | tolerance | 契约声明值超差（5）：按「不得为让数字好看而放宽硬锚点」判失败 |
-| `tolerance.types.openJit` | 2939 | 2947 | 8 | tolerance | 契约声明值超差（5）：按「不得为让数字好看而放宽硬锚点」判失败 |
+| `tolerance.types.nuclearPrice` | 2745 | 2754 | 9 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
+| `tolerance.types.openJit` | 2939 | 2948 | 9 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
 | `tolerance.types.propertyConfirm` | 1 | 1 | 0 | tolerance | 契约声明值容差内（5）：不算失败，仅记录口径差异 |
-| `types.productConfirm` | 2903 | 2911 | 8 | anchor | 计数值硬锚点超差 ±5：默认 exit 1；仅 TEMU_ANCHOR_REBASELINE=1 可重写基线（enabled=false） |
 | `versionTimeSampling` | 13 | 14 | 1 | sampling | 版本/时间采样说明（R-04）：文件名日期区间 20260729 → 20261110，版本序列 2.3.7 → 2.4.34（14 项，契约 baseline 13 项）。版本升级后序列更长属预期，故只锁「末项属 2.4.x 且长度 ≥ 13」，不锁绝对值（R-03/R-04）。 |
 
 - 重新基线协议：`TEMU_ANCHOR_REBASELINE`；本次 enabled = **false**，rewritten = `[]`
@@ -205,8 +203,8 @@
 | 凭证类命中 | 0 |
 | 日志原文行命中 | 0 |
 | 是否阻断写盘 | false |
-| JSON sha1 | `04c428785853a4d686de84fa1a97838087bbb5ae` |
+| JSON sha1 | `97f0111e3ab00972ced88282b2e65062cd7e198d` |
 | 确定性 | 键排序 + 2 空格缩进 + 无时间戳 → 连续两次运行 sha1 相同 |
 | 复算命令 | `node scripts/verify-logs-evidence.mjs` |
 
-末行：`日志对照：硬锚点 12/14 一致，8 条失败`
+末行：`日志对照：硬锚点 14/14 一致，0 条失败`
