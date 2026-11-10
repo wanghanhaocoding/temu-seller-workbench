@@ -281,9 +281,15 @@
         background: #fff; color: #262626; border-radius: 10px;
         box-shadow: 0 4px 20px rgba(0,0,0,0.18); padding: 12px;
         font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-        display: flex; flex-direction: column; gap: 8px; min-width: 150px;
+        display: flex; flex-direction: column; gap: 8px;
+        min-width: 150px; max-width: 240px;
       }
-      #${PANEL_ID} .tc-title { font-size: 13px; font-weight: 600; color: #333; text-align: center; }
+      /* 标题是拖拽把手（对齐竞品）：抓手光标 + 禁掉选中，否则拖的时候会选中文字 */
+      #${PANEL_ID} .tc-title {
+        font-size: 13px; font-weight: 600; color: #333; text-align: center;
+        cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
+      }
+      #${PANEL_ID}.tc-dragging .tc-title { cursor: grabbing; }
       #${PANEL_ID} button {
         padding: 8px 14px; background: #ff6b35; color: #fff; border: none; border-radius: 6px;
         cursor: pointer; font-size: 13px; white-space: nowrap; transition: background .2s;
@@ -306,7 +312,97 @@
 
   function removePanel() {
     const el = document.getElementById(PANEL_ID);
-    if (el) el.remove();
+    if (el) {
+      // 清掉拖拽注册的 window 监听：面板随 SPA 路由反复重建，
+      // 不清理会一路堆积（旧监听指向已断开的节点）。
+      try { if (typeof el.__tcCleanup === 'function') el.__tcCleanup(); } catch { /* ignore */ }
+      el.remove();
+    }
+  }
+
+  /**
+   * 面板标题：用**扩展名**（对齐竞品）—— 用户要能看出这个浮动面板是哪个扩展画的。
+   * 拿不到就退化成中性文案（不让标题变空）。
+   */
+  function panelTitleName() {
+    try {
+      const n = chrome.runtime.getManifest().name;
+      if (n) return n;
+    } catch { /* MV3 下一般拿得到；拿不到也不该让面板没标题 */ }
+    return '自有采集箱';
+  }
+
+  /**
+   * 把面板做成可拖拽（标题作把手）—— 对齐竞品。
+   *
+   * 三个细节都是有原因的：
+   *   · 拖拽期间把 left/top 固定成 px、right 置 auto —— 否则与初始的 `right:16px` 打架，面板会跳。
+   *   · 每次移动都做**视口边界钳制** —— 否则能拖出屏幕、再也拖不回来。
+   *   · **松手贴边**（按中心点在左半/右半吸附到最近的边）—— 与竞品一致；面板停在中问
+   *     会正好压在商品页内容上，贴边才能把遮挡降到最小。
+   */
+  function makeDraggable(panel, handle) {
+    const PAD = 8;
+    let drag = null;
+
+    const clamp = (left, top) => {
+      const r = panel.getBoundingClientRect();
+      const maxL = Math.max(PAD, window.innerWidth - r.width - PAD);
+      const maxT = Math.max(PAD, window.innerHeight - r.height - PAD);
+      return { left: Math.min(Math.max(left, PAD), maxL), top: Math.min(Math.max(top, PAD), maxT) };
+    };
+    const place = (left, top) => {
+      const p = clamp(left, top);
+      panel.style.left = p.left + 'px';
+      panel.style.top = p.top + 'px';
+      panel.style.right = 'auto';
+      return p;
+    };
+    const snapToEdge = () => {
+      const r = panel.getBoundingClientRect();
+      const toLeft = r.left + r.width / 2 <= window.innerWidth / 2;
+      place(toLeft ? PAD : window.innerWidth - r.width - PAD, r.top);
+    };
+
+    const onDown = (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      const r = panel.getBoundingClientRect();
+      drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+      place(r.left, r.top);
+      panel.classList.add('tc-dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch { /* 拿不到捕获也能拖，只是移出窗口时会丢 */ }
+      e.preventDefault();
+    };
+    const onMove = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      place(e.clientX - drag.dx, e.clientY - drag.dy);
+    };
+    const onUp = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      panel.classList.remove('tc-dragging');
+      try { if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      snapToEdge();
+    };
+    const onResize = () => {
+      if (!panel.isConnected || !panel.style.left) return;
+      const r = panel.getBoundingClientRect();
+      place(r.left, r.top);
+    };
+
+    handle.addEventListener('pointerdown', onDown);
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      handle.removeEventListener('pointerdown', onDown);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onResize);
+    };
   }
 
   /** 注入页面世界脚本（每次点击都重新注入 → 重新执行一次提取） */
@@ -324,7 +420,7 @@
     panel.id = PANEL_ID;
     const title = document.createElement('div');
     title.className = 'tc-title';
-    title.textContent = '自有采集箱';
+    title.textContent = panelTitleName();
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = '采集到我的采集箱';
@@ -343,6 +439,8 @@
     });
     panel.appendChild(title);
     panel.appendChild(btn);
+    // 拖拽把手指向标题（对齐竞品）；清理函数挂在元素上，removePanel 时调用
+    panel.__tcCleanup = makeDraggable(panel, title);
     (document.body || document.documentElement).appendChild(panel);
   }
 

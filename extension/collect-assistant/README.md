@@ -171,9 +171,14 @@ npm run dev:all      # 同时起 api-server（8787）+ vite（5173）
 2. 打开右上角「开发者模式」。
 3. 点「加载已解压的扩展程序」，选择本目录 `extension/collect-assistant/`。
 4. 到 Temu 商品页（URL 形如 `.../g-123456.html` 或带 `?goods_id=123456`），
-   右侧会出现浮动面板，点「采集到我的采集箱」。
+   右侧会出现浮动面板（标题是扩展名，**标题就是拖拽把手 —— 可拖动，松手会自动贴到最近的一侧**），
+   点「采集到我的采集箱」。
 5. 结果会回到你当前所在的商品页：toast 显示「已采集 N 条（直连）」或
    「已采集 N 条（经本机页）」或「采集失败：原因」。
+
+> 面板可拖拽与「松手贴边」是对齐竞品（淘金出海采集助手 v1.0.6）的：两边面板都压在页面右侧，
+> 而 Temu 商品页右侧本来就有内容 —— 不能拖就只能被它挡着。
+> 每次移动都做视口边界钳制，否则能拖出屏幕、再也拖不回来。
 
 > 修改扩展代码后，回到 `chrome://extensions` 点该扩展的「刷新」按钮重载。
 > 更新后可在 SW 控制台（`chrome://extensions` → 「检查视图 service worker」）核对打印的扩展 ID。
@@ -234,7 +239,7 @@ node scripts/check-collect-detail.mjs      # 组名 extension-sync（已含在 n
 |---|---|
 | `manifest.json` | MV3 清单：`key`（固定 ID）、`permissions`（storage/tabs）、`host_permissions`（仅 127.0.0.1/localhost:8787）、两条 content_scripts（temu + localhost）、web_accessible_resources、background（module）。 |
 | `inject.js` | 页面世界取样脚本；`EXTRACT_DETAIL` 与 `server/detail-extract.mjs` **同步**（轮询 ≤15s/300ms，`__INITIAL_PROPS__.store` 优先、`rawData.store` 兜底）；结果 `JSON.stringify` 后经 CustomEvent 回传。 |
-| `content.js` | Temu 商品页：URL 判定、浮动面板、toast、注入 inject.js、SPA 路由重判；点采集**不导航**，先 `checkExists`（已在采集箱即中性跳过，不注入/不提取/不发采集），不在箱里才把数据交给后台（`collectItems`，**单跳 20s 超时**），并在原页展示真实结果（含直连/回退/跳过标注）；任何失败都解除 loading。 |
+| `content.js` | Temu 商品页：URL 判定、**可拖拽浮动面板**（标题=扩展名，作拖拽把手，含视口钳制与松手贴边）、toast、注入 inject.js、SPA 路由重判；点采集**不导航**，先 `checkExists`（已在采集箱即中性跳过，不注入/不提取/不发采集），不在箱里才把数据交给后台（`collectItems`，**单跳 20s 超时**），并在原页展示真实结果（含直连/回退/跳过标注）；任何失败都解除 loading。 |
 | `content-localhost.js` | 仅 5173/127.0.0.1:5173：接收 `deliverCollect`（或读 storage 兜底）→ `postMessage`；并把采集页结果 `temu-collect-result` 回送后台。 |
 | `background.js` | 先便查 `checkExists`（只读 `/api/collect/goods/<id>/exists`），再直连（`ensureToken` + `deliverCollectDirect`，**15s AbortController 超时**），失败回退页面投递；已存在（`skipped`）当成功回送；把结果转回发起标签（失败只重试 1 次）；每个异步分支都有 **25s 必回应兜底**；启动时打印扩展 ID。 |
 | `popup.html` / `popup.js` | 弹窗状态 + 当前模式（直连/回退）+ **扩展 ID** + 「打开我的采集箱」（不激活/不抢焦点）。 |
