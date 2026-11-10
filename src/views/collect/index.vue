@@ -730,11 +730,51 @@
             <a-empty v-if="!carouselLoading && !carouselRows.length && !carouselError" description="没有可编辑的行" />
             <a-spin :spinning="carouselLoading">
               <div v-for="row in carouselRows" :key="row.goodsId" class="car-block">
-                <a-button
-                  type="primary"
-                  :disabled="row.items.length >= row.limit"
-                  @click="pickCarouselFiles(row)"
-                >添加/替换图片</a-button>
+                <a-button type="primary" @click="toggleCarouselStaging(row)">添加/替换图片</a-button>
+
+                <!-- 暂存区（对齐竞品：先选图 + 选模式 + 选位置，点「应用」才进下面的列表）──
+                     为什么要这层：光有「追加到末尾」不够用 —— 要把新图插到第 1 位
+                     （= 平台主图）或者整段换掉，得能说「插到第 N 张 / 从第 N 张开始替换」。 -->
+                <div v-if="row.staging.open" class="car-stage">
+                  <a-radio-group v-model:value="row.staging.mode" size="small">
+                    <a-radio value="insert">插入原图片列表</a-radio>
+                    <a-radio value="replace">替换原图片</a-radio>
+                  </a-radio-group>
+                  <div class="car-stage-row">
+                    图片添加到第
+                    <a-input-number
+                      v-model:value="row.staging.pos"
+                      :min="1"
+                      :max="Math.max(1, row.items.length)"
+                      size="small"
+                      style="width: 76px; margin: 0 6px"
+                    />
+                    张
+                  </div>
+                  <div class="car-stage-row car-stage-add">
+                    <span>添加图片：</span>
+                    <div class="car-stage-files">
+                      <div v-for="(f, i) in row.staging.files" :key="f.key" class="car-item">
+                        <img :src="f.src" class="car-thumb" alt="" />
+                        <div class="car-ops">
+                          <a-tooltip title="从暂存区移除">
+                            <a class="danger-link" @click="removeStagingFile(row, i)"><DeleteOutlined /></a>
+                          </a-tooltip>
+                        </div>
+                      </div>
+                      <div class="car-item car-add" title="选择图片" @click="pickStagingFiles(row)">
+                        <PlusOutlined />
+                        <span class="car-add-text">上传图片</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="hint car-stage-hint">{{ stagingHint(row) }}</div>
+                  <div class="car-stage-actions">
+                    <a-button size="small" @click="cancelCarouselStaging(row)">取消</a-button>
+                    <a-button size="small" type="primary" @click="applyCarouselStaging(row)">应用</a-button>
+                  </div>
+                </div>
+
                 <div class="car-bar">轮播图（可拖动图片调整顺序）</div>
                 <div class="car-body">
                   <div class="car-head">
@@ -771,7 +811,7 @@
                     <div
                       v-if="row.items.length < row.limit"
                       class="car-item car-add"
-                      title="添加图片"
+                      title="添加图片（追加到末尾）"
                       @click="pickCarouselFiles(row)"
                     >
                       <PlusOutlined />
@@ -2276,6 +2316,7 @@ function releaseCarouselUrls() {
   carouselPreview.value = {};
   for (const row of carouselRows.value) {
     for (const it of row.items) if (it.file && it.src) URL.revokeObjectURL(it.src);
+    for (const f of row.staging?.files ?? []) if (f.src) URL.revokeObjectURL(f.src);
   }
   carouselRows.value = [];
   carouselDrag = null;
@@ -2319,6 +2360,8 @@ async function loadCarouselPanel() {
         collectedCount: d.collectedCount ?? null,
         dirty: false,
         items,
+        // 暂存区（对齐竞品）：open=是否展开；mode=插入/替换；pos=第几张；files=待应用的图
+        staging: { open: false, mode: 'insert', pos: 1, files: [] },
       });
     }
     carouselRows.value = rows;
@@ -2329,9 +2372,17 @@ async function loadCarouselPanel() {
   }
 }
 
-/** 打开文件选择（idx == null = 追加到末尾；否则替换该格） */
+/** 打开文件选择：kind = 'slot'（替换某一格）/ 'append'（追加到末尾）/ 'stage'（先进暂存区） */
 function pickCarouselFiles(row, idx = null) {
-  carouselPick.value = { row, idx };
+  openFilePicker({ kind: idx == null ? 'append' : 'slot', row, idx });
+}
+
+function pickStagingFiles(row) {
+  openFilePicker({ kind: 'stage', row });
+}
+
+function openFilePicker(target) {
+  carouselPick.value = target;
   const el = carouselFileInput.value;
   if (!el) return;
   el.value = ''; // 同一个文件连选两次也要能触发 change
@@ -2343,11 +2394,97 @@ function onCarouselFilesPicked(e) {
   const files = Array.from(e.target.files ?? []);
   const t = carouselPick.value;
   carouselPick.value = null;
-  if (t && files.length) {
-    if (t.idx == null) addCarouselFiles(t.row, files);
-    else replaceCarouselFile(t.row, t.idx, files[0]);
-  }
   e.target.value = '';
+  if (!t || !files.length) return;
+  if (t.kind === 'slot') replaceCarouselFile(t.row, t.idx, files[0]);
+  else if (t.kind === 'stage') addStagingFiles(t.row, files);
+  else addCarouselFiles(t.row, files);
+}
+
+/* ── 暂存区（对齐竞品：先选图 + 选模式 + 选位置，点「应用」才进列表）──
+ * 为什么要有这层：光能「追加到末尾」不够用 —— 要把新图插到第 1 位（= 平台主图），
+ * 或者从中间整段换掉，得能说清「插到第 N 张」/「从第 N 张开始替换」。
+ * 暂存区里的图**还没进列表**：不点「应用」就点底部「确定」，不会写任何东西（有拦截提示）。
+ */
+function toggleCarouselStaging(row) {
+  if (row.staging.open) cancelCarouselStaging(row);
+  else {
+    row.staging.open = true;
+    row.staging.pos = 1;
+  }
+}
+
+function addStagingFiles(row, files) {
+  const room = row.limit - row.staging.files.length;
+  if (room <= 0) {
+    message.warning(`暂存区至多 ${row.limit} 张`);
+    return;
+  }
+  for (const f of files.slice(0, room)) {
+    row.staging.files.push({ file: f, key: 's' + (++carouselFileSeq), src: URL.createObjectURL(f) });
+  }
+  if (files.length > room) message.warning(`暂存区上限 ${row.limit} 张：只收下前 ${room} 张`);
+}
+
+function removeStagingFile(row, i) {
+  const f = row.staging.files[i];
+  if (f?.src) URL.revokeObjectURL(f.src);
+  row.staging.files.splice(i, 1);
+}
+
+function cancelCarouselStaging(row) {
+  for (const f of row.staging.files) if (f.src) URL.revokeObjectURL(f.src);
+  row.staging.files = [];
+  row.staging.open = false;
+  row.staging.pos = 1;
+}
+
+/** 把「点了应用会发生什么」写在界面上 —— 两种模式的语义不让人猜 */
+function stagingHint(row) {
+  const n = row.staging.files.length;
+  const pos = Math.max(1, Math.min(row.staging.pos || 1, Math.max(1, row.items.length)));
+  if (!n) return '先在左边选图（可多选），再点「应用」。';
+  if (row.staging.mode === 'replace') {
+    return `应用后：从第 ${pos} 张开始用这 ${n} 张逐张覆盖现有图；现有位置放不下的新图追加到末尾（总数不得超 ${row.limit}）。`;
+  }
+  return `应用后：这 ${n} 张插到第 ${pos} 张之前，原有图往后顺延（总数不得超 ${row.limit}）。`;
+}
+
+/** 应用暂存区：插入 / 替换。进列表后才算「改动」，仍要等底部「确定」才写回后端 */
+function applyCarouselStaging(row) {
+  const staged = row.staging.files;
+  if (!staged.length) {
+    message.warning('还没选图');
+    return;
+  }
+  const pos = Math.max(1, Math.min(row.staging.pos || 1, Math.max(1, row.items.length)));
+  const at = pos - 1;
+  const replaceMode = row.staging.mode === 'replace';
+
+  // 先算应用后的总数：插入 = 原有 + 新增；替换 = max(原有, 起位 + 新增)
+  const total = replaceMode
+    ? Math.max(row.items.length, at + staged.length)
+    : row.items.length + staged.length;
+  if (total > row.limit) {
+    message.error(`应用后会有 ${total} 张，超过上限 ${row.limit} 张：请先删掉几张再加`); // 显式拒绝，不静默截断
+    return;
+  }
+
+  // objectURL 的所有权从暂存区转给列表项（下面清 staging 时**不能** revoke）
+  const made = staged.map((f) => ({ url: '', type: 1, file: f.file, key: 'f' + (++carouselFileSeq), src: f.src }));
+  if (replaceMode) {
+    const head = row.items.slice(0, at);
+    const rest = row.items.slice(at + made.length);
+    const overwritten = Math.max(0, Math.min(made.length, row.items.length - at));
+    row.items = [...head, ...made, ...rest];
+    message.success(`已替换 ${overwritten} 张${made.length > overwritten ? `、追加 ${made.length - overwritten} 张` : ''}`);
+  } else {
+    row.items.splice(at, 0, ...made);
+    message.success(`已插入 ${made.length} 张到第 ${pos} 位`);
+  }
+  row.staging.files = [];
+  row.staging.open = false;
+  row.dirty = true;
 }
 
 function addCarouselFiles(row, files) {
@@ -2408,6 +2545,12 @@ function confirmBatchEdit() {
 /** 提交轮播图：逐行上传新图 + 写回；失败按行列出，不打断其它行 */
 async function submitCarouselBatchEdit() {
   const dirty = carouselRows.value.filter((r) => r.dirty);
+  // 暂存区里没点「应用」的图不会写回 —— 拦一下，免得用户以为已经加上了
+  const staged = carouselRows.value.filter((r) => r.staging?.files?.length);
+  if (staged.length) {
+    message.warning(`暂存区还有未应用的图（${staged.length} 行）：请先点「应用」或「取消」`);
+    return;
+  }
   if (!dirty.length) {
     message.info('没有改动，未提交任何写入');
     return;
@@ -3397,13 +3540,17 @@ onUnmounted(() => {
 
 .car-gallery {
   display: flex;
-  flex-wrap: wrap;
+  /* 对齐竞品：单行横向滚动，不换行 */
+  flex-wrap: nowrap;
   gap: 10px;
   align-items: stretch;
+  padding-bottom: 4px;
+  overflow-x: auto;
 }
 
 .car-item {
   position: relative;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   width: 96px;
@@ -3460,6 +3607,46 @@ onUnmounted(() => {
 
 .car-note {
   margin-top: 8px;
+}
+
+/* 暂存区（对齐竞品：蓝按钮下方那块带边框的）*/
+.car-stage {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+}
+
+.car-stage-row {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  font-size: 13px;
+  color: #595959;
+}
+
+.car-stage-add {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.car-stage-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.car-add-text {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.car-stage-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .ok-row {
