@@ -535,3 +535,39 @@ export function fetchSensenovaImage(name) {
 export function fetchSensenovaRefImage(name) {
   return http.get('/api/sensenova/ref', { params: { name }, responseType: 'blob' });
 }
+
+/* ── 轮播图编辑（批量编辑 → 轮播图页签）────────────────────────────
+ * 与 server/collect-carousel.mjs 一一对应：
+ *   GET  /api/collect/goods/:goodsId/carousel   读（含留底信息：collectedCount / editedAt）
+ *   POST /api/collect/goods/:goodsId/carousel   写回（整表覆盖，第一张 = 平台主图）
+ *   POST /api/collect/carousel-image?name=      上传本地图（raw 二进制，同参考图口径）
+ *   GET  /api/collect/carousel-image?name=      取图（blob：<img src> 带不了 X-API-Token）
+ */
+
+/** 读一条采集商品的轮播图（面板数据源） */
+export function fetchCollectedCarousel(goodsId) {
+  return http.get(`/api/collect/goods/${encodeURIComponent(goodsId)}/carousel`);
+}
+
+/** 写回轮播图（提交的是「编辑后的完整顺序」） */
+export function saveCollectedCarousel(goodsId, bannerList) {
+  return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/carousel`, { bannerList });
+}
+
+/**
+ * 上传一张本地轮播图：**原始二进制**，文件名走查询串（与参考图上传同一套口径）。
+ * 不走 JSON base64 —— 全局请求体上限 1MB，几 MB 的图必被 413。
+ * 注意：只在点「确定」时才真上传（取消不留孤儿文件）。
+ */
+export function uploadCollectedCarouselImage(file) {
+  return http.post('/api/collect/carousel-image', file, {
+    params: { name: file.name },
+    headers: { 'Content-Type': 'application/octet-stream' },
+    timeout: 120000,
+  });
+}
+
+/** 取本机轮播图给预览（blob；外链图不走这里） */
+export function fetchCollectedCarouselImage(name) {
+  return http.get('/api/collect/carousel-image', { params: { name }, responseType: 'blob' });
+}

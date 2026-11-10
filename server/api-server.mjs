@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
 import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS, listCollectPublishStates, upsertCollectPublishState, deleteCollectPublishState, PUBLISH_RECORD_STATES, PUBLISH_RECORD_SOURCES } from './db.mjs';
+import { readCarousel, writeCarousel, saveCarouselImage, readCarouselImage, carouselImageUrl, CAROUSEL_MAX, MAX_IMAGE_BYTES } from './collect-carousel.mjs';
 import { EXTRACT_DETAIL, DETAIL_SCHEMA } from './detail-extract.mjs';
 // 写库门禁按命名空间引用：detail-extract.mjs 的写库前自检是 detail_json 的唯一准入点
 import * as detailExtract from './detail-extract.mjs';
@@ -1736,6 +1737,21 @@ const routes = {
     };
   },
 
+  /* ── 采集箱：轮播图编辑（批量编辑 → 轮播图页签）───────────────
+   * 读/写都是 detail_json.carousel 里的东西，不走行级列白名单（那是给 title/price 那套用的）——
+   * 校验、留底、上限全在 server/collect-carousel.mjs 里，这里只做转发。
+   * 写入口只有这一条，且它**只能改 carousel.bannerList + 三个自述键**（模块里写死了）。 */
+
+  /** 轮播图读出口（面板数据源；含「是否人工编辑过 / 原始还剩几张」） */
+  async 'GET /api/collect/goods/:goodsId/carousel'(url, params) {
+    return readCarousel(params.goodsId);
+  },
+
+  /** 轮播图写回（整表覆盖：提交的就是编辑后的完整顺序；第一张 = 平台主图） */
+  async 'POST /api/collect/goods/:goodsId/carousel'(url, params, body) {
+    return { ok: true, ...writeCarousel(params.goodsId, body?.bannerList) };
+  },
+
   /* ── 采集箱：行级写入（T2）────────────────────────
    * 共性：① 全部只改目标行（单行 UPDATE，WHERE goods_id = ?）；
    *       ② 写前由 db.mjs 打 [write-manifest]（可审计、不静默）；
@@ -2354,6 +2370,22 @@ function streamImage(res, url, cors, reader) {
   }
 }
 
+/** collect-carousel 的错误码 → 状态；二进制通道不能只认 SensenovaError，否则 400/404 全被掩成 500 */
+const CAROUSEL_ERR_STATUS = { CAROUSEL_INVALID: 400, CAROUSEL_NOT_FOUND: 404, IMAGE_TOO_LARGE: 413 };
+const binaryErrStatus = (e) => (e instanceof SensenovaError ? e.status : (CAROUSEL_ERR_STATUS[e?.code] ?? 500));
+
+/** 轮播图下发（与 streamImage 同形，只多认一套错误码） */
+function streamCarouselImage(res, url, cors) {
+  try {
+    const { content, mime, bytes } = readCarouselImage(url.searchParams.get('name'));
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': bytes, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    const msg = e?.message ?? '读取图片失败';
+    json(res, binaryErrStatus(e), { ok: false, error: msg, message: msg }, cors);
+  }
+}
+
 /**
  * 参考图上传走**原始二进制**，不走 JSON。
  * 全局 MAX_BODY_BYTES 是 1MB，而实拍图动辄几 MB，base64 还要再涨 1/3 —— 塞进 JSON 必被 413。
@@ -2378,6 +2410,26 @@ async function uploadRef(req, res, url, cors) {
     return json(res, 200, snSaveRef(name, buf), cors);
   } catch (e) {
     return json(res, e instanceof SensenovaError ? e.status : 500, { error: e.message }, cors);
+  }
+}
+
+/**
+ * 轮播图上传（用户在批量编辑里选的本地图）。
+ * 与参考图上传同口径：raw 二进制 body + 文件名走查询串，上限由 readRawBody 卡住（超了自抛 413）。
+ * 落盘名由**服务端生成**（不让客户端决定文件名）—— 所以客户端那个 name 只用来取扩展名，
+ * 就算带 `../` 也构不成路径穿越（扩展名不过白名单就 400）。
+ */
+async function uploadCarouselImage(req, res, url, cors) {
+  try {
+    const buf = await readRawBody(req, MAX_IMAGE_BYTES + 1);
+    const saved = saveCarouselImage(url.searchParams.get('name'), buf);
+    return json(res, 200, {
+      ok: true, name: saved.name, bytes: saved.bytes, mime: saved.mime,
+      url: carouselImageUrl(saved.name, PORT),
+    }, cors);
+  } catch (e) {
+    const msg = e?.message ?? '上传失败';
+    return json(res, binaryErrStatus(e), { ok: false, error: msg, message: msg }, cors);
   }
 }
 
@@ -2427,6 +2479,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/sensenova/ref') {
       return req.method === 'POST' ? uploadRef(req, res, url, cors) : streamImage(res, url, cors, snReadRef);
     }
+    // 轮播图（用户在批量编辑里上传的图）：同样是二进制，不能走 JSON 通道 ——
+    // base64 要涨 1/3，而全局 MAX_BODY_BYTES 是 1MB，几张几 MB 的图必被 413。
+    if (url.pathname === '/api/collect/carousel-image') {
+      return req.method === 'POST' ? uploadCarouselImage(req, res, url, cors) : streamCarouselImage(res, url, cors);
+    }
 
     const hit = matchRoute(req.method, url.pathname);
     if (!hit) return json(res, 404, { ok: false, error: 'Not Found', message: 'Not Found' }, cors);
@@ -2445,6 +2502,8 @@ const server = http.createServer(async (req, res) => {
       INVALID_INPUT: 400, NOT_FOUND: 404, SUBNET_OVERFLOW: 409,
       INSUFFICIENT_POINTS: 402, COUNTRY_UNRESOLVED: 400,
       ACCOUNT_NOT_FOUND: 404, ACCOUNT_ID_TAKEN: 409,
+      // collect-carousel（轮播图编辑）：商品/详情缺失 404，入参不合法 400，图片过大 413
+      CAROUSEL_NOT_FOUND: 404, CAROUSEL_INVALID: 400, IMAGE_TOO_LARGE: 413,
     };
     const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
       ? e.status

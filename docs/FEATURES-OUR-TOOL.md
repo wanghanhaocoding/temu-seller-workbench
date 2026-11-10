@@ -157,6 +157,12 @@
 - 选品分析页：价格/销量分布、关键词统计
 - 详情落地为 `collected_goods.detail_json`（**仅 `fetchStatus==='ok'` 才写入**，`partial`/`parse_error`/`rate_limited` 一律不落库）；列表用 `hasDetail` 零成本标记「详情可用」（不做 JSON 解析）；每次写入前逐条打印 `[write-manifest]`；只读出口与提取脚本下发见第 4 节采集段新增的两条路由。
 - **「轮播图」查看（只读）**：列表里只显示**首图**（`collected_goods.image`），轮播图在 `detail_json.carousel.bannerList` —— 此前**没有任何入口**：采集页的「未接入项」把轮播图登记为待接入，但那条理由说的是 *image 列不可手改*（即「改图」），而「看图」从来没人单独处理过。现在**点行首图**或**操作列「轮播图」**都会打开只读弹窗（`a-image-preview-group` 九宫格：点开大图 / 左右翻页 / 「原图」新标签打开 / 复制全部 URL），数据源 `GET /api/collect/goods/:goodsId/detail`（⚠ 轮播图在第二层 `detail` 里，外层只有 `goodsId/fetchStatus/detailBytes`）。**纯只读，不产生任何写入**；空态区分「详情状态非 ok（没采到）」与「本来就没有」，不编造。**编辑/替换图片仍待接入**（image 列被后端白名单拒绝 + 无素材化入口）。类名/结构与商品页 `/temu/mall` 的「全量轮播图」保持一致。
+- **「轮播图」编辑（批量编辑 → 轮播图页签，已接入）**：面板结构照竞品截图（蓝色「添加/替换图片」→ 灰条「轮播图（可拖动图片调整顺序）」→ 白框内「标题 + N/10 徽标 + 缩略图行 + 虚线 `+` 框」+ 每图下方「替换/删除」两个图标），**每个选中行一块**（勾 1 行时与竞品完全一致；多行时每行独立）。原生 HTML5 拖拽排序（本仓无拖拽库）；第 1 张打「主图」角标 —— 因为发布链里 `payload.materialImgUrl = carouselImageUrls[0]`，**顺序真的决定平台主图**。
+  - **编辑在本地草稿里做，点「确定」才真上传 + 写回**：新选的图先用 `createObjectURL` 预览，中途取消不会在 `data/collect-images/` 里留孤儿文件。
+  - **留底**：第一次人工编辑时把原 `bannerList` 存进 `carousel.collectedBannerList`，之后不再覆盖（人工编辑是覆盖性动作，没留底就再也回不到采集原样）；面板底部会显示「已人工编辑过（时间），原始 N 张已留底」。
+  - 上限 **10 张**（来源：竞品面板的 `8/10`，同一平台的限额）；**至少 1 张** —— 清空等于把主图交还给模板。
+  - ⚠ **一个容易踩的坑（已处理）**：本机图存的是 `http://127.0.0.1:8787/api/collect/carousel-image?...`，而图片路由要令牌。发布链的 `downloadToTemp` 原本是裸 `fetch`，会 **401**，而 `materializePayloadImages` 把失败当「保持原样」→ 结果是带着 `127.0.0.1` 的 URL 去发布。现在 `temu-material.mjs` 的 `localAuthHeaders` 对 loopback URL 补 `X-API-Token`（外部 URL 一字不加）。刻意没走的另两条路：把图片路由改成免鉴权（多一条 token 旁路）/ 把令牌写进 URL（`url.slice(-40)` 的日志会把令牌尾巴打出来）。
+  - 守护：`scripts/verify-collect-carousel.mjs`（44 条，**起隔离实例 + 临时库**，不碰真实库；已登记进 `REQUIRED_MANIFEST`）。
 - **列表首列「序号」（本机行号）**：本库没有自增主键（主键就是 `goods_id`），所以列表路由把 SQLite 的 `rowid` 一并当 `seq` 带出（`server/db.mjs`：`SELECT *, rowid AS seq`），前端渲染为「序号」—— **不改表结构、不回填、不动写入路径**（`upsertGoods` 的 12 列 INSERT 一字未动，红线守住）。语义：只在本机有意义、删过行会不连续、**与 Temu 无关**（表头 hover 里写明）。竞品这列是它们的自增短 ID；我们**保留** `ID` 列 = `goods_id`（用户裁定），序号是**另加**的一列。
 - **页签区右侧**：`共 N 条`（当前页签 + 当前筛选）· `实时值（本页不缓存数字）` · **`采集插件`**（点开 = 安装引导弹窗：4 步 + 平台限流；内容取自 `extension/collect-assistant/README.md`，**不写扩展 ID** —— 那个值在 `api-server.mjs` 的 CORS 白名单里已有一份，再写一份必然漂）。⚠ 竞品那句「缓存 5 分钟，数量可能延迟」**没有照抄**：本页没有缓存（每次按当前筛选实拉），照抄就是假陈述。**位置照抄、话按真实情况写**：筛选卡与页签之间有一条同款蓝色横幅，内容是「采集记录只存在本机 `data/temu.db`，不会自动清理；同一 goods_id 重复采集不会新增」—— 竞品那句「采集记录保留 180 天，清理后仍保留去重标识」**没抄**，因为本库**没有任何清理/过期逻辑**（全仓只有按 goodsId 的删除与全库清空）。
 - **左侧栏**：采集商品走自己的侧栏（`采集箱 / 选品分析`），不再挂 Temu 菜单（`src/App.vue` 的 `sideMenuItems` 新增 collect 分支）—— 与竞品这页的左栏一致。工具栏按竞品去掉「批量操作」文字标签、右侧加图标组（**保留了「执行方式 演练/真执行」开关**：那是安全边界，不是多余装饰）。图标组只放真的能用的两个：**↻ 刷新**（走切页签同一条取数路径）与 **⚙ 列设置**（真做列显隐：`COLUMN_TOGGLES` 白名单 + `localStorage` 持久化，坏数据/无痕/配额满一律当「全显示」不抛；「商品信息」「操作」锁死不可关）。竞品那组还有 T（密度）/⛶（全屏）两个图标 —— **没做**，因为那得真做功能，不想画皮。
@@ -347,6 +353,10 @@
 | POST | `/api/collect/prepare` | 准备采集任务 |
 | POST | `/api/collect/throttle/clear` | 手动解除采集冷却 |
 | GET | `/api/collect/goods/:goodsId/detail` | 采集商品详情（detail_json 只读；无详情返回 404） |
+| GET | `/api/collect/goods/:goodsId/carousel` | 轮播图读出口（批量编辑→轮播图面板的数据源；回 `bannerList` + `limit` + 留底信息 `collectedCount`/`editedAt`；无详情 404）|
+| POST | `/api/collect/goods/:goodsId/carousel` | 轮播图写回（**整表覆盖**：提交的是编辑后的完整顺序，第 1 张 = 平台主图位）。只动 `detail_json.carousel` 的 `bannerList` + `editedAt`/`editedBy`/`collectedBannerList`（**留底只在第一次写**）；空列表 / 超 10 张 / 非 http(s) → 400，无详情 → 404 |
+| POST | `/api/collect/carousel-image` | 上传一张本地轮播图（**raw 二进制**，文件名走 `?name=`；同参考图上传口径 —— 全局 1MB JSON 上限装不下几 MB 的图）。落盘名由服务端生成，回 `{name,bytes,mime,url}`；扩展名不白名单 → 400，超 10MB → 413 |
+| GET | `/api/collect/carousel-image` | 取本机轮播图（二进制；**仍要 `X-API-Token`**，没有开免鉴权旁路 —— 前端用 `responseType:'blob'` 取，发布链用 `localAuthHeaders` 补头）|
 | GET | `/api/collect/goods/:goodsId/exists` | 采集箱存在性查询（只读；扩展点击前预检 —— 已在箱里即跳过采集：不读页面 / 不发采集请求 / 不写库，回 `{goodsId, exists}`） |
 | POST | `/api/collect/detail/prepare` | 下发详情提取脚本（按 goodsIds） |
 | GET | `/api/collect/groups` | 采集箱分组列表（只读；含每组商品数 `goodsCount`）。回 `{ok:true, groups:[…]}` |

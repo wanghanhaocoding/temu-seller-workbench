@@ -69,8 +69,32 @@ export async function uploadProductImageFile(client, filePath, tag = DEFAULT_TAG
 }
 
 /** 下载图片到临时文件 */
+/**
+ * 本机自产图片（轮播图编辑落盘的图）走的是**自己的受令牌保护路由**，所以下载时要补
+ * `X-API-Token`；外部 URL（Temu CDN 等）一字不加。
+ *
+ * 为什么不干脆把图路由改成免鉴权：那会多一条 token 旁路（安全边界要求「除 /api/handshake
+ * 外都要令牌」）。为什么不把令牌写进 URL：materialize 的日志里有 `url.slice(-40)`，
+ * 令牌尾巴会直接被打出来。
+ * 令牌读不到（文件还没生成）就不加头 —— 让它 401 显式暴露，而不是静默带个空头。
+ *
+ * 导出仅为**可测面**（scripts/verify-collect-carousel.mjs 断言 loopback 判定与补头行为），
+ * 不在生产路径上被外部调用。
+ */
+let cachedLocalToken;
+export function localAuthHeaders(url) {
+  try {
+    if (!/^(127\.0\.0\.1|localhost|\[?::1\]?)$/.test(new URL(url).hostname)) return undefined;
+    if (cachedLocalToken === undefined) {
+      try { cachedLocalToken = fs.readFileSync(path.join(process.cwd(), 'data', 'api-token.txt'), 'utf8').trim(); }
+      catch { cachedLocalToken = ''; }
+    }
+    return cachedLocalToken ? { 'X-API-Token': cachedLocalToken } : undefined;
+  } catch { return undefined; }
+}
+
 async function downloadToTemp(url, timeoutMs = 60000) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: localAuthHeaders(url) });
   if (!res.ok) throw new Error(`下载图片失败 HTTP ${res.status}：${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
   const ext = (() => {

@@ -515,7 +515,7 @@
               v-else
               class="be-nav-item"
               :class="{ 'be-nav-active': batchEditCategory === c.key }"
-              @click="batchEditCategory = c.key"
+              @click="switchBatchEditCategory(c.key)"
             >
               {{ c.label }}
             </div>
@@ -707,6 +707,82 @@
             </div>
           </template>
 
+          <!-- ② 轮播图：每个选中行一块（标题 + N/上限 + 缩略图行）──────
+               与竞品那张截图的差别只有一处：竞品只对着一行做，所以「添加/替换图片」只有一个；
+               我们批量编辑可能勾了多行，于是把它放进每一块里（只勾 1 行时与竞品完全一致）。
+               编辑在本地草稿里做，**点「确定」才真上传 + 写回** —— 中途取消不留孤儿文件。 -->
+          <template v-else-if="batchEditCategory === 'carousel'">
+            <input
+              ref="carouselFileInput"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              style="display: none"
+              @change="onCarouselFilesPicked"
+            />
+            <a-alert
+              v-if="carouselError"
+              type="warning"
+              show-icon
+              style="margin-bottom: 8px"
+              :message="carouselError"
+            />
+            <a-empty v-if="!carouselLoading && !carouselRows.length && !carouselError" description="没有可编辑的行" />
+            <a-spin :spinning="carouselLoading">
+              <div v-for="row in carouselRows" :key="row.goodsId" class="car-block">
+                <a-button
+                  type="primary"
+                  :disabled="row.items.length >= row.limit"
+                  @click="pickCarouselFiles(row)"
+                >添加/替换图片</a-button>
+                <div class="car-bar">轮播图（可拖动图片调整顺序）</div>
+                <div class="car-body">
+                  <div class="car-head">
+                    <span class="car-title">{{ row.title || '（无标题）' }}</span>
+                    <span class="car-count" :class="{ 'car-count-full': row.items.length >= row.limit }">
+                      {{ row.items.length }}/{{ row.limit }}
+                    </span>
+                  </div>
+                  <div v-if="!row.items.length" class="hint warn">
+                    这一行现在没有轮播图：至少加 1 张才能写回（第一张会当平台主图）。
+                  </div>
+                  <div class="car-gallery">
+                    <div
+                      v-for="(it, idx) in row.items"
+                      :key="it.key"
+                      class="car-item"
+                      draggable="true"
+                      @dragstart="onCarouselDragStart(row, idx)"
+                      @dragover.prevent
+                      @drop.prevent="onCarouselDrop(row, idx)"
+                      @dragend="onCarouselDragEnd"
+                    >
+                      <img :src="it.src" class="car-thumb" alt="" />
+                      <span v-if="idx === 0" class="car-main-tag">主图</span>
+                      <div class="car-ops">
+                        <a-tooltip title="替换这张">
+                          <a @click="pickCarouselFiles(row, idx)"><SwapOutlined /></a>
+                        </a-tooltip>
+                        <a-tooltip title="删除这张">
+                          <a class="danger-link" @click="removeCarouselItem(row, idx)"><DeleteOutlined /></a>
+                        </a-tooltip>
+                      </div>
+                    </div>
+                    <div
+                      v-if="row.items.length < row.limit"
+                      class="car-item car-add"
+                      title="添加图片"
+                      @click="pickCarouselFiles(row)"
+                    >
+                      <PlusOutlined />
+                    </div>
+                  </div>
+                  <div class="hint car-note">{{ carouselNote(row) }}</div>
+                </div>
+              </div>
+            </a-spin>
+          </template>
+
           <!-- ③ 降级保留：旧的扁平批量写（价格 / 销量 / 标签 / 关键词 / 标题 / 英文标题） -->
           <template v-else>
             <div class="be-section-title">
@@ -750,6 +826,11 @@
             <span v-if="batchEditCategory === 'title'">
               预览表上限 {{ BATCH_EDIT_PREVIEW_MAX_ROWS }} 行 · 参数模板存浏览器本地（<code>{{ TITLE_TPL_KEY }}</code>）
             </span>
+            <span v-else-if="batchEditCategory === 'carousel'">
+              轮播图逐行写回：只写你改过的行，失败按行列出、不打断其它行。第 1 张 = 平台主图；
+              每行最多 {{ CAROUSEL_MAX_HINT }} 张。上传的图存本机 <code>data/collect-images/</code>，
+              发布时再传平台素材 —— 不在这一步碰平台。
+            </span>
             <span v-else>降级保留：批量写同一个值（逐行提交，失败按行列出）</span>
           </div>
           <a-space>
@@ -763,8 +844,8 @@
             <a-button
               type="primary"
               :loading="saving"
-              :disabled="overPreviewLimit"
-              @click="batchEditCategory === 'title' ? submitTitleBatchEdit() : submitLegacyBatchEdit()"
+              :disabled="batchEditCategory === 'title' && overPreviewLimit"
+              @click="confirmBatchEdit"
             >确定</a-button>
           </a-space>
         </div>
@@ -935,7 +1016,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
-import { ReloadOutlined, SettingOutlined } from '@ant-design/icons-vue';
+import { ReloadOutlined, SettingOutlined, SwapOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
 import {
   fetchCollectedGoods,
@@ -955,6 +1036,10 @@ import {
   editCollectedFields,
   fetchCollectPublishStates,
   fetchCollectDetail,
+  fetchCollectedCarousel,
+  saveCollectedCarousel,
+  uploadCollectedCarouselImage,
+  fetchCollectedCarouselImage,
   confirmCollectedPublished,
   unconfirmCollectedPublished,
   fetchExport,
@@ -1723,9 +1808,7 @@ const BATCH_EDIT_CATEGORIES = [
   {
     key: 'carousel',
     label: '轮播图',
-    enabled: false,
-    reason: '这里待接入的是**改图**（上传/替换）：image 列被后端白名单明确拒绝（图片由采集链路写入，不可手改），'
-      + '且本工具没有图片上传/素材化入口。**看**轮播图已接入：列表页点首图或操作列「轮播图」→ 只读弹窗。',
+    enabled: true,
   },
   {
     key: 'preview',
@@ -1962,6 +2045,7 @@ function deleteTitleTemplate() {
 /** 打开弹窗：按**当前参数**预填逐行结果（after = 参数结果；未点「预览」也能看到初始值） */
 function openBatchEditModal() {
   if (!selectedIds.value.length) return;
+  releaseCarouselUrls(); // 上一次如果停在轮播图页签，先把 objectURL 收干净
   batchEditKeys.value = [];
   loadEditForm({
     title: '', enTitle: '', price: null, sales: null, tags: [], keyword: '',
@@ -1984,6 +2068,7 @@ function closeBatchEditModal() {
   applyResults.value = [];
   batchEditKeys.value = [];
   paramsDirty.value = false;
+  releaseCarouselUrls();
 }
 
 /** 用**当前勾选的列表行**快照建预览表（before 取自行数据，之后不再回读列表，避免写入后 before 被改写） */
@@ -2152,6 +2237,224 @@ async function runTitleApply() {
 }
 
 /** 降级保留：旧扁平批量写（勾选字段 → 一个值写全部选中行），口径与旧版一致 */
+/* ── 批量编辑：轮播图（每个选中行一块）───────────────────────────────
+ * 数据源：GET /api/collect/goods/:goodsId/carousel。
+ * 编辑在本地草稿里做，**点「确定」才真上传 + 写回** —— 中途取消不会在
+ * data/collect-images/ 里留孤儿文件（新选的图先用 createObjectURL 预览）。
+ * 上限 / 留底 / 校验全在 server/collect-carousel.mjs，前端只负责交互与提示。
+ */
+const CAROUSEL_MAX_HINT = 10; // 仅用于底部文案；真上限由后端回（row.limit）
+const carouselFileInput = ref(null);
+const carouselLoading = ref(false);
+const carouselError = ref('');
+/** [{ goodsId, title, limit, editedAt, collectedCount, dirty, items: [{ ...原条目, key, src, file? }] }] */
+const carouselRows = ref([]);
+/** 本机图的 blob objectURL 缓存（键 = 落盘名）—— 关弹窗时统一释放 */
+const carouselPreview = ref({});
+let carouselDrag = null;
+let carouselFileSeq = 0;
+
+/** 本工具自产的本机图 URL → 落盘名（外链返回 null：它们允许直连，不用走 blob） */
+function localImageName(url) {
+  const m = /^https?:\/\/127\.0\.0\.1:\d+\/api\/collect\/carousel-image\?name=([^&]+)/.exec(String(url ?? ''));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** 一个可显示的 src：外链直接用；本机图带 token 取 blob 转 objectURL（带缓存） */
+async function previewSrcOf(url) {
+  const name = localImageName(url);
+  if (!name) return url;
+  if (carouselPreview.value[name]) return carouselPreview.value[name];
+  const objUrl = URL.createObjectURL(await fetchCollectedCarouselImage(name));
+  carouselPreview.value[name] = objUrl;
+  return objUrl;
+}
+
+/** 关弹窗/重新加载前释放本模块造出来的 objectURL（不释放会一整会话地占着） */
+function releaseCarouselUrls() {
+  for (const u of Object.values(carouselPreview.value)) URL.revokeObjectURL(u);
+  carouselPreview.value = {};
+  for (const row of carouselRows.value) {
+    for (const it of row.items) if (it.file && it.src) URL.revokeObjectURL(it.src);
+  }
+  carouselRows.value = [];
+  carouselDrag = null;
+}
+
+/** 底部那行说明（含留底信息 —— 让人知道原图还能找回来） */
+function carouselNote(row) {
+  const base = '第 1 张 = 平台主图（发布到草稿时用它当主图）。上传的图存本机 data/collect-images/，点「确定」才真上传。';
+  if (!row.editedAt) return base;
+  const t = String(row.editedAt).slice(0, 16).replace('T', ' ');
+  const kept = row.collectedCount == null ? '' : `，原始 ${row.collectedCount} 张已留底`;
+  return `${base} 已人工编辑过（${t}）${kept}。`;
+}
+
+/** 切批量编辑页签；轮播图是「切到才拉数据」（不拖慢其它页签） */
+function switchBatchEditCategory(key) {
+  batchEditCategory.value = key;
+  if (key === 'carousel') loadCarouselPanel();
+}
+
+/** 打开面板时加载（切到该页签才拉，不拖慢其它页签） */
+async function loadCarouselPanel() {
+  releaseCarouselUrls();
+  carouselError.value = '';
+  const ids = [...selectedIds.value];
+  if (!ids.length) return;
+  carouselLoading.value = true;
+  try {
+    const list = await Promise.all(ids.map((id) => fetchCollectedCarousel(id)));
+    const rows = [];
+    for (const d of list) {
+      const items = [];
+      for (const b of d.bannerList ?? []) {
+        items.push({ ...b, key: 'u' + items.length + '-' + b.url, src: await previewSrcOf(b.url) });
+      }
+      rows.push({
+        goodsId: d.goodsId,
+        title: d.title,
+        limit: d.limit ?? CAROUSEL_MAX_HINT,
+        editedAt: d.editedAt ?? null,
+        collectedCount: d.collectedCount ?? null,
+        dirty: false,
+        items,
+      });
+    }
+    carouselRows.value = rows;
+  } catch (e) {
+    carouselError.value = '读取轮播图失败：' + e.message;
+  } finally {
+    carouselLoading.value = false;
+  }
+}
+
+/** 打开文件选择（idx == null = 追加到末尾；否则替换该格） */
+function pickCarouselFiles(row, idx = null) {
+  carouselPick.value = { row, idx };
+  const el = carouselFileInput.value;
+  if (!el) return;
+  el.value = ''; // 同一个文件连选两次也要能触发 change
+  el.click();
+}
+const carouselPick = ref(null);
+
+function onCarouselFilesPicked(e) {
+  const files = Array.from(e.target.files ?? []);
+  const t = carouselPick.value;
+  carouselPick.value = null;
+  if (t && files.length) {
+    if (t.idx == null) addCarouselFiles(t.row, files);
+    else replaceCarouselFile(t.row, t.idx, files[0]);
+  }
+  e.target.value = '';
+}
+
+function addCarouselFiles(row, files) {
+  const room = row.limit - row.items.length;
+  if (room <= 0) {
+    message.warning(`这一行已经有 ${row.limit} 张（上限），要加新图请先删掉一张`);
+    return;
+  }
+  const take = files.slice(0, room);
+  for (const f of take) {
+    row.items.push({ url: '', type: 1, file: f, key: 'f' + (++carouselFileSeq), src: URL.createObjectURL(f) });
+  }
+  if (files.length > take.length) {
+    message.warning(`上限 ${row.limit} 张：这次只加了 ${take.length} 张，多出的 ${files.length - take.length} 张没加`);
+  }
+  row.dirty = true;
+}
+
+function replaceCarouselFile(row, idx, file) {
+  if (!file) return;
+  const old = row.items[idx];
+  if (old?.file && old.src) URL.revokeObjectURL(old.src);
+  row.items[idx] = { ...old, url: '', file, key: 'f' + (++carouselFileSeq), src: URL.createObjectURL(file) };
+  row.dirty = true;
+}
+
+function removeCarouselItem(row, idx) {
+  const it = row.items[idx];
+  if (it?.file && it.src) URL.revokeObjectURL(it.src);
+  row.items.splice(idx, 1);
+  row.dirty = true;
+}
+
+/* 拖拽排序：用原生 HTML5 DnD（本仓没装拖拽库）；只在同一块内重排 */
+function onCarouselDragStart(row, idx) {
+  carouselDrag = { goodsId: row.goodsId, idx };
+}
+
+function onCarouselDrop(row, idx) {
+  const d = carouselDrag;
+  carouselDrag = null;
+  if (!d || d.goodsId !== row.goodsId || d.idx === idx) return;
+  const [moved] = row.items.splice(d.idx, 1);
+  row.items.splice(idx, 0, moved);
+  row.dirty = true;
+}
+
+function onCarouselDragEnd() {
+  carouselDrag = null;
+}
+
+/** 底部「确定」的三路分发（把三元表达式从模板里挪出来） */
+function confirmBatchEdit() {
+  if (batchEditCategory.value === 'carousel') return submitCarouselBatchEdit();
+  return batchEditCategory.value === 'title' ? submitTitleBatchEdit() : submitLegacyBatchEdit();
+}
+
+/** 提交轮播图：逐行上传新图 + 写回；失败按行列出，不打断其它行 */
+async function submitCarouselBatchEdit() {
+  const dirty = carouselRows.value.filter((r) => r.dirty);
+  if (!dirty.length) {
+    message.info('没有改动，未提交任何写入');
+    return;
+  }
+  const empty = dirty.filter((r) => !r.items.length);
+  if (empty.length) {
+    message.warning(`有 ${empty.length} 行轮播图为空（至少留 1 张），请先补图再提交`);
+    return;
+  }
+  saving.value = true;
+  const failed = [];
+  let done = 0;
+  try {
+    for (const row of dirty) {
+      try {
+        const bannerList = [];
+        for (const it of row.items) {
+          // 只回传平台要的字段：file/src/key 是本地界面状态，不进库
+          const { file, src, key, ...rest } = it;
+          if (file) {
+            const up = await uploadCollectedCarouselImage(file);
+            bannerList.push({ ...rest, url: up.url });
+          } else {
+            bannerList.push(rest);
+          }
+        }
+        await saveCollectedCarousel(row.goodsId, bannerList);
+        done++;
+      } catch (e) {
+        failed.push(`${row.goodsId}：${e.message}`);
+      }
+    }
+  } finally {
+    saving.value = false;
+  }
+  if (failed.length) {
+    Modal.error({
+      title: `轮播图：成功 ${done} 行、失败 ${failed.length} 行`,
+      content: h('div', failed.map((t) => h('div', t))),
+      width: 560,
+    });
+  } else {
+    message.success(`轮播图已写回 ${done} 行`);
+    closeBatchEditModal();
+  }
+}
+
 async function submitLegacyBatchEdit() {
   if (!batchEditKeys.value.length) {
     message.warning('请先勾选要批量修改的字段');
@@ -3037,6 +3340,126 @@ onUnmounted(() => {
   width: 120px;
   flex-shrink: 0;
   color: #595959;
+}
+
+/* ── 批量编辑 → 轮播图（结构照竞品截图：主按钮 → 灰条 → 白框内的标题 + N/上限 + 缩略图行）── */
+.car-block {
+  margin-bottom: 16px;
+}
+
+.car-bar {
+  margin-top: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #595959;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-bottom: none;
+}
+
+.car-body {
+  padding: 10px;
+  border: 1px solid #f0f0f0;
+  border-radius: 0 0 4px 4px;
+}
+
+.car-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.car-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: #262626;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.car-count {
+  flex-shrink: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #595959;
+  background: #f5f5f5;
+  border-radius: 10px;
+}
+
+.car-count-full {
+  color: #d4380d;
+  background: #fff2e8;
+}
+
+.car-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.car-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 96px;
+  padding: 3px;
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 4px;
+  cursor: grab;
+}
+
+.car-item:active {
+  cursor: grabbing;
+}
+
+.car-thumb {
+  display: block;
+  width: 100%;
+  height: 88px;
+  object-fit: cover;
+  background: #f5f5f5;
+  border-radius: 2px;
+}
+
+.car-main-tag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgba(22, 119, 255, 0.85);
+  border-radius: 8px;
+}
+
+.car-ops {
+  display: flex;
+  justify-content: space-around;
+  padding-top: 3px;
+  font-size: 14px;
+}
+
+.car-add {
+  align-items: center;
+  justify-content: center;
+  color: #bfbfbf;
+  border-style: dashed;
+}
+
+.car-add:hover {
+  color: #1677ff;
+  border-color: #1677ff;
+}
+
+.car-note {
+  margin-top: 8px;
 }
 
 .ok-row {
