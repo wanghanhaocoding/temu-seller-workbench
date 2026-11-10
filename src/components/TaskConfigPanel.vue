@@ -413,7 +413,7 @@ function scopePayload() {
 }
 
 async function onSave() {
-  if (!props.mallId) { message.warning('没有店铺 ID（未登录？），无法保存配置'); return; }
+  if (!props.mallId) { message.warning('没有店铺 ID（未登录？），无法保存配置'); return false; }
   saving.value = true;
   try {
     // Ark 密钥走它自己的接口（不进 task_config、不进数据库）；填了才提交，留空不改动
@@ -433,8 +433,10 @@ async function onSave() {
     if (r?.config?.confirmToken) { confirm.value = r.config.confirmToken; tokenRemembered.value = true; }
     message.success(`${props.task.label} 配置已保存`);
     emit('saved', r?.config);
+    return true;
   } catch (e) {
     message.error('保存配置失败：' + e.message);
+    return false;
   } finally {
     saving.value = false;
   }
@@ -479,8 +481,13 @@ async function onSaveAndRun() {
       starting.value = false;
     }
   };
-  // 真执行前先落配置，再二次确认
-  if (props.mallId) await onSave();
+  // 真执行前先落配置，再二次确认。
+  // **保存失败就不继续**：onSave 以前 catch 后只 message.error、返回 undefined，
+  // 调用方无从判断成败 →「保存失败（含 Ark Key 没存上）但仍然把任务启动了」。
+  if (props.mallId) {
+    const saved = await onSave();
+    if (saved === false) return;
+  }
   if (dryRun.value) {
     await run();
   } else {

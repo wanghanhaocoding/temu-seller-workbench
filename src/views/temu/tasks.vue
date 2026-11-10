@@ -10,6 +10,14 @@
       class="block"
     >
       <template #title>当前任务{{ status.running ? '' : '（已结束）' }}</template>
+      <!-- 轮询失败**不能静默**：此前 catch 里只 clearInterval，status 不更新 ⇒ 卡片一直挂「运行中」+ 停止按钮，
+           用户以为任务还在跑（任务可能真的还在跑，所以不伪造成「已结束」，只说清「读不到了」并给重试）。 -->
+      <a-alert v-if="pollError" type="warning" show-icon style="margin-bottom: 10px">
+        <template #message>
+          {{ pollError }}
+          <a style="margin-left: 8px" @click="poll">重新轮询</a>
+        </template>
+      </a-alert>
       <!-- reportData 统计（只有声明了统计口径的任务才有；无则整行不渲染，既有 tab 观感不变） -->
       <div v-if="reportTags.length" style="margin-bottom: 10px">
         <a-space wrap>
@@ -130,6 +138,8 @@ import {
 } from '@/api/temu';
 
 const status = ref({});
+/** 轮询失败的原因（非空 = 已停止轮询、状态可能不新）*/
+const pollError = ref('');
 const resumable = ref(null);
 const jobs = ref([]);
 const jobsLoading = ref(false);
@@ -229,6 +239,7 @@ async function exportFailures(batchId) {
 
 function poll() {
   clearInterval(timer);
+  pollError.value = '';
   timer = setInterval(async () => {
     try {
       const r = await fetchTaskStatus();
@@ -238,9 +249,11 @@ function poll() {
         timer = null;
         await loadJobs();
       }
-    } catch {
+    } catch (e) {
+      // 静默停轮询会让「当前任务（运行中）」永远挂着。如实告知 + 给重试，不假装还在跑、也不假装结束了。
       clearInterval(timer);
       timer = null;
+      pollError.value = '读取任务状态失败，已停止轮询：' + e.message + '（任务可能仍在运行）';
     }
   }, 1500);
 }

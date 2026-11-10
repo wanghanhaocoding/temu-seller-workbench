@@ -273,6 +273,19 @@
         @export="exportOfflineLog"
       />
 
+      <!-- 轮询断了要看得见（口径同本页 syncError）：不假装还在跑、也不假装结束了，只说清读不到并给重试 -->
+      <a-alert
+        v-if="batchPollError"
+        type="warning"
+        show-icon
+        style="margin-top: 10px"
+      >
+        <template #message>
+          {{ batchPollError }}
+          <a style="margin-left: 8px" @click="pollBatch">重新轮询</a>
+        </template>
+      </a-alert>
+
       <!-- 只在没有进度视图时才显示这条，避免与 TaskProgress 里的续跑块重复 -->
       <div v-if="resumable && !batchStatus.running && !batchStatus.done" class="resume-bar">
         <span>
@@ -438,6 +451,8 @@ const batchStarting = ref(false);
 const batchIds = ref([]);
 const batchForm = reactive({ offSaleType: 2001, reason: '', batchSize: 20, dryRun: true });
 const batchStatus = ref({});
+/** 下架进度轮询失败的原因（非空 = 已停止轮询、状态可能不新）*/
+const batchPollError = ref('');
 const lastBatchId = ref('');
 const resumable = ref(null); // { batchId, failed, remaining, dryRun }
 const reasonOptions = [
@@ -1127,6 +1142,7 @@ async function submitBatchOffline() {
 
 function pollBatch() {
   clearInterval(batchTimer);
+  batchPollError.value = '';
   batchTimer = setInterval(async () => {
     try {
       const r = await fetchOfflineStatus();
@@ -1142,8 +1158,11 @@ function pollBatch() {
         await loadResumable();
       }
     } catch (e) {
+      // 失败不许静默停轮询：下架是**不可逆**操作，用户会以为任务还在跑。
+      // 不把 batchStatus 伪造成「已结束」（任务可能真的还在跑）—— 如实说「读不到了」+ 给重试。
       clearInterval(batchTimer);
       batchTimer = null;
+      batchPollError.value = '读取下架进度失败，已停止轮询：' + e.message + '（任务可能仍在运行）';
     }
   }, 1500);
 }

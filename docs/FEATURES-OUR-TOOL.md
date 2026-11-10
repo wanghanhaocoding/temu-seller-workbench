@@ -168,6 +168,7 @@
   - ⚠ **一个容易踩的坑（已处理）**：本机图存的是 `http://127.0.0.1:8787/api/collect/carousel-image?...`，而图片路由要令牌。发布链的 `downloadToTemp` 原本是裸 `fetch`，会 **401**，而 `materializePayloadImages` 把失败当「保持原样」→ 结果是带着 `127.0.0.1` 的 URL 去发布。现在 `temu-material.mjs` 的 `localAuthHeaders` 对 loopback URL 补 `X-API-Token`（外部 URL 一字不加）。刻意没走的另两条路：把图片路由改成免鉴权（多一条 token 旁路）/ 把令牌写进 URL（`url.slice(-40)` 的日志会把令牌尾巴打出来）。
   - 守护：`scripts/verify-collect-carousel.mjs`（44 条，**起隔离实例 + 临时库**，不碰真实库；已登记进 `REQUIRED_MANIFEST`）。
   - ⚠ **一处刻意偏离**：竞品最新截图上的缩略图**看不到每图的「替换/删除」图标**（可能 hover 才显），我们**保留了**它们（快操作），与暂存区并存；另外幂等重选同一文件也能触发（选择前会清空 input.value）。
+  - **落盘的本机图会被回收**：写回时把「这次被删/被换掉、且不再被新 `bannerList` 或留底引用」的图从 `data/collect-images/` 删掉（URL 里的 `name` 来自可写的 bannerList、**不可信**，删前再过 `safeName`，越界名直接跳过）。已知残余：上传成功但随后的写回失败时，那几张图会留在盘上（单次 ≤10 张、≤100MB）—— 不做全库扫描（要解析 2.4 万行 detail_json），代价不值。
 - **列表首列「序号」（本机行号）**：本库没有自增主键（主键就是 `goods_id`），所以列表路由把 SQLite 的 `rowid` 一并当 `seq` 带出（`server/db.mjs`：`SELECT *, rowid AS seq`），前端渲染为「序号」—— **不改表结构、不回填、不动写入路径**（`upsertGoods` 的 12 列 INSERT 一字未动，红线守住）。语义：只在本机有意义、删过行会不连续、**与 Temu 无关**（表头 hover 里写明）。竞品这列是它们的自增短 ID；我们**保留** `ID` 列 = `goods_id`（用户裁定），序号是**另加**的一列。
 - **页签区右侧**：`共 N 条`（当前页签 + 当前筛选）· `实时值（本页不缓存数字）` · **`采集插件`**（点开 = 安装引导弹窗：4 步 + 平台限流；内容取自 `extension/collect-assistant/README.md`，**不写扩展 ID** —— 那个值在 `api-server.mjs` 的 CORS 白名单里已有一份，再写一份必然漂）。⚠ 竞品那句「缓存 5 分钟，数量可能延迟」**没有照抄**：本页没有缓存（每次按当前筛选实拉），照抄就是假陈述。**位置照抄、话按真实情况写**：筛选卡与页签之间有一条同款蓝色横幅，内容是「采集记录只存在本机 `data/temu.db`，不会自动清理；同一 goods_id 重复采集不会新增」—— 竞品那句「采集记录保留 180 天，清理后仍保留去重标识」**没抄**，因为本库**没有任何清理/过期逻辑**（全仓只有按 goodsId 的删除与全库清空）。
 - **左侧栏**：采集商品走自己的侧栏（`采集箱 / 选品分析`），不再挂 Temu 菜单（`src/App.vue` 的 `sideMenuItems` 新增 collect 分支）—— 与竞品这页的左栏一致。工具栏按竞品去掉「批量操作」文字标签、右侧加图标组（**保留了「执行方式 演练/真执行」开关**：那是安全边界，不是多余装饰）。图标组只放真的能用的两个：**↻ 刷新**（走切页签同一条取数路径）与 **⚙ 列设置**（真做列显隐：`COLUMN_TOGGLES` 白名单 + `localStorage` 持久化，坏数据/无痕/配额满一律当「全显示」不抛；「商品信息」「操作」锁死不可关）。竞品那组还有 T（密度）/⛶（全屏）两个图标 —— **没做**，因为那得真做功能，不想画皮。
@@ -281,6 +282,10 @@
 ## 4. API 一览
 
 > 鉴权：除 `GET /api/handshake` 外都必须带 `X-API-Token`。
+>
+> **入参口径（不静默）**：`page`/`size` 非整数 → 400 并点名参数（越界仍按既有语义钳制）；非法 `sort` → 400；
+> 请求体不是合法 JSON → 400（此前会被静默当 `{}`，而 mall / ref-template / group / infringement
+> 四条路由把「字段缺省/null」当**解绑**，等于静默破坏性写入）；无 body 与空 body 仍等同空对象。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -290,7 +295,7 @@
 | GET | `/api/login/status` | 登录进度 |
 | POST | `/api/session/refresh` | 强制刷新会话 |
 | POST | `/api/open-shop` | 打开店铺后台窗口。⚠ **UI 入口已按需求移除**（原在顶栏「打开店铺」按钮）；路由保留，需要时在任意页面调一次即可恢复入口 |
-| GET | `/api/products` | 商品列表（q/catId/saleStatus/priceMin/priceMax/salesMax/sort/page/size） |
+| GET | `/api/products` | 商品列表（q/catId/saleStatus/priceMin/priceMax/salesMax/sort/page/size；非整数 page/size → 400） |
 | GET | `/api/products/meta` | 统计 + 类目分布 |
 | GET | `/api/products/:id` | 商品详情（实时） |
 | GET | `/api/products/lookup` | 按 SPU/SKC/SKU/goodsId 精确查（本地→实时） |
@@ -305,7 +310,7 @@
 | GET | `/api/products/offline/log` | 批量下架日志 / 失败清单 |
 | GET | `/api/products/offline/jobs` | 批量下架任务列表 |
 | POST | `/api/products/offline/resume` | 批量下架续跑 |
-| GET | `/api/violations` | 「违规待整改」明细列表（page/size/productId/q） |
+| GET | `/api/violations` | 「违规待整改」明细列表（page/size/productId/q；非整数 page/size → 400） |
 | POST | `/api/violations/sync` | 启动违规明细同步（异步，与商品同步/任务中心互斥 409） |
 | GET | `/api/violations/sync/status` | 违规同步进度 + 上次结果 |
 | GET | `/api/tasks` | 任务类型清单（含 interfaceStatus） |
@@ -323,7 +328,7 @@
 | POST | `/api/tasks/resume` | 任意任务续跑 |
 | GET | `/api/pod-image/settings` | Ark 密钥状态（**只回「配没配 / 从哪来」，不回显明文**）+ 默认模型与分辨率档位 |
 | POST | `/api/pod-image/settings` | 保存/清空 Ark 密钥（body `{arkApiKey}`，空串=清空；写 `data/ai-config.json` 0o600，**不进数据库、不进任务日志**） |
-| POST | `/api/pod-image/prompt` | 预览单张图的提示词（body `{image, options}`；只读、不落盘、不花钱） |
+| POST | `/api/pod-image/prompt` | 预览单张图的提示词（body `{image, options}`；只读、不落盘、不花钱）。`image` 必须是**纯文件名**（过 `safeName`，带 `/`、`\`、`..` → 400）—— `options.inputDir` 本身可配是本工具的设计（用户指向自己的图目录），但文件名那半不开放 |
 | GET | `/api/pod-image/doubao/status` | 豆包窗口状态（开没开 / 登没登；只读，不开窗口） |
 | POST | `/api/pod-image/doubao/open` | 打开/复用豆包窗口（首次登录用；会在桌面弹窗且不自动关） |
 | GET | `/api/pod-workbench/state` | 出图工作台全量状态（项列表 + 收件箱 + 四个目录绝对路径；每次现算不缓存） |
@@ -354,7 +359,7 @@
 | GET | `/api/collect/throttle` | 采集限流状态 |
 | POST | `/api/collect/import` | 导入采集结果 |
 | POST | `/api/collect/import-raw` | 导入扩展/剪贴板回传的原始页面数据（服务端 buildDetail 规范化，按详情门禁 fetchStatus===ok 落库） |
-| POST | `/api/collect/delete` | 删除采集商品（本地库） |
+| POST | `/api/collect/delete` | 删除采集商品（本地库）。**同一个事务里同步清 `collect_publish_state`** —— 该表的写入侧本来就拒绝悬空记录，删除侧不跟着清就不对称，而 `goods_id` 是平台商品 id（删了再采同一件是常规操作），新行会立刻继承旧的 `published` + 旧 temuProductId，UI 每行直接显示「已发布」。回 `{deleted, publishStatesDeleted}` |
 | POST | `/api/collect/prepare` | 准备采集任务 |
 | POST | `/api/collect/throttle/clear` | 手动解除采集冷却 |
 | GET | `/api/collect/goods/:goodsId/detail` | 采集商品详情（detail_json 只读；无详情返回 404） |
@@ -391,7 +396,7 @@
 | POST | `/api/proxy/auto-assign` | IP 隔离·**一键分配店铺IP**（对应「绑定店铺」弹窗顶部那个按钮）。body `{mallIds:[…]}`。逐店：已有可用代理 → 跳过；已绑定但不可用（停用/过期/占位/体检挂） → **跳过**（不重绑一条，否则旧的那条永远没人管，“一店一 IP”也被绕过）；否则从池里取一条**空闲且可用**的（口径与 `proxyForMall` 逐条对齐）并调 `assignProxies` —— 所以 /24 上限等规则照样生效。回 `{assigned:[{mallId,proxyId,host,port,protocol,lastCheckOk,lastCheckedAt}], skipped:[{mallId,reason}]}`。**逐店结果分开回**：有的成有的不成是常态（典型原因：池里没空闲了），不因为一个店失败就整批 500。`lastCheckedAt` 为 null = 该代理从未体检（按现有口径仍算可用，但体检没过会 fail-closed，前端会就此提醒） |
 | POST | `/api/proxy/renew` | IP 隔离·一键续费。body `{ids:[…], days}`；以「当前过期时间与今天的**较晚者**」为基准累加（避免「已过期很久 + 续 30 天」比「今天过期 + 续 30 天」更早） |
 | POST | `/api/proxy/delete` | IP 隔离·删除。body `{ids:[…]}`；回 `{deleted,ids}` |
-| POST | `/api/proxy/health` | IP 隔离·**健康巡检**。body `{ids?: number[], timeoutMs?}`；不传 `ids` = 测所有「可体检」的（`enabled=1` 且已回填；**占位/未启用一律不测** —— 测了必然失败，徒增噪声）。串行探测（并发打多个代理易被供应商当滥用）；结果写回池子（`exit_ip`/`asn`/`ip_type`/`latency_ms`/`last_checked_at`/`last_check_ok`/`last_check_error`），回 `{checked, ok, failed, results[]}`。**`country` 只在原本为空时用实测值回填 —— 绝不覆盖用户显式选择**（国家决定指纹时区/语言，不能替用户改）。失败也写回（`last_check_ok=0` + 原因），**不会静默当通过**。手动触发，**无后台定时**（发真实外网请求的频率是使用者的决定） |
+| POST | `/api/proxy/health` | IP 隔离·**健康巡检**。body `{ids?: number[], timeoutMs?}`；不传 `ids` = 测所有「可体检」的（`enabled=1` 且已回填；**占位/未启用一律不测** —— 测了必然失败，徒增噪声）。串行探测（并发打多个代理易被供应商当滥用）；结果写回池子（`exit_ip`/`asn`/`ip_type`/`latency_ms`/`last_checked_at`/`last_check_ok`/`last_check_error`），回 `{checked, ok, failed, results[]}`。**`country` 只在原本为空时用实测值回填 —— 绝不覆盖用户显式选择**（国家决定指纹时区/语言，不能替用户改）。失败也写回（`last_check_ok=0` + 原因），**不会静默当通过**。手动触发，**无后台定时**（发真实外网请求的频率是使用者的决定）。**有界**：`ids` 一次最多 **100**（超了 400），且 5 分钟总预算用尽就停 —— 剩余未测的如实回在 `skippedByBudget`（不以静默冒充全绿），回体 `{checked, ok, failed, skippedByBudget, budgetMs, results[]}` |
 | POST | `/api/proxy/verify-exit` | IP 隔离·**实测出口 IP**（「配置了」≠「真的在走」）。body `{mallId?}`（缺省用 `MALL_ID`，缺失→400）。在**该店铺的浏览器实例内部**开临时标签页访问 IP 回显服务，把实际出口 IP 拿回来与记录比对；回 `{browser, configured, exit, verdict, ok, reasons}`，`verdict` 为 `match`/`direct`/`ip-mismatch`/`country-mismatch`/`unverifiable`/`error` 之一（不是布尔值：「不一致」与「探测失败」必须能分开）。 |
 | GET | `/api/wallet/meta` | 积分与购买·定价元数据（`balance`/`pointsPerYuan`/`pointsPerIpMonth`/`cycles`/`maxQty`/`countries`）。前端购买弹窗一次拿全，**不重复写死价格** |
 | GET | `/api/wallet/quote` | 积分与购买·报价。query `qty` + `cycle`（month/quarter/halfYear/year）；回 `{ formula: '9000 × 1 = 9000', total, discount, cycle }` —— 复刻竞品「所需积分：9000 * 1 = 9000」那行算式。数量越界或周期非法 → **400** |

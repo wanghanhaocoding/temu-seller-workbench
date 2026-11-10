@@ -38,7 +38,7 @@ import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
-import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, WorkbenchError } from './pod-workbench.mjs';
+import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, safeName, WorkbenchError } from './pod-workbench.mjs';
 import { doubaoStatus, openChat as openDoubaoChat } from './doubao-web.mjs';
 import {
   MAX_N as SN_MAX_N, MAX_REFS as SN_MAX_REFS, MAX_REF_BYTES, SENSENOVA_MODEL, SIZE_PRESETS as SN_SIZE_PRESETS,
@@ -246,10 +246,15 @@ async function readBody(req) {
     chunks.push(c);
   }
   if (!chunks.length) return {};
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (!text.trim()) return {}; // 无 body 与空 body 同义（保持既有语义）
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch {
-    return {};
+    return JSON.parse(text);
+  } catch (e) {
+    // 不许静默降级成 {}：本仓有多条路由把「字段缺省/null」当**解绑/清空**
+    // （mall / ref-template / group / infringement），把畸形 body 当空对象等于
+    // **静默破坏性写入并回 ok:true** —— 与本文件自述的「非法入参一律显式 throw」相反。
+    throw new ApiError(400, `请求体不是合法 JSON（${e.message}）；原文前 120 字符：${text.slice(0, 120)}`);
   }
 }
 
@@ -478,13 +483,31 @@ function accountsFilterFromQuery(sp) {
  *   · `groupId`：本地分组；`infringementStatus`：整数或字符串 `unset`（未检测）
  *   · `firstSeenStart` / `firstSeenEnd`（别名 `start` / `end`）：采集时间范围
  */
+/**
+ * 解析整数查询参数。
+ *
+ * 为什么必须有：`Number('abc')` = NaN，NaN 飘到 better-sqlite3 的 `LIMIT @limit` 会抛
+ * `datatype mismatch`，而那个错误不含可操作提示 → 被末端 catch 掩成 500「内部错误」。
+ * 非法入参应当 400 并说清哪个参数，而不是给用户一个定位不了的 500。
+ * 越界仍按既有语义**钳制**（不引入新的 400 面，避免改坏现有调用方）。
+ */
+function intParam(p, name, { def, min = 1, max } = {}) {
+  const raw = p.get(name);
+  if (raw == null || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+    throw new ApiError(400, `${name} 必须是整数，收到：${JSON.stringify(raw)}`);
+  }
+  return Math.max(min, max != null ? Math.min(max, n) : n);
+}
+
 function collectFiltersFromQuery(p) {
   const str = (k) => { const v = p.get(k); return v == null || v === '' ? undefined : v; };
   const num = (k) => (p.has(k) ? Number(p.get(k)) : undefined);
   const groupRaw = p.get('groupId');
   return {
-    page: Number(p.get('page') ?? 1),
-    size: Math.min(100, Number(p.get('size') ?? 20)),
+    page: intParam(p, 'page', { def: 1 }),
+    size: intParam(p, 'size', { def: 20, max: 100 }),
     q: str('q'),
     keyword: str('keyword'),
     minPrice: num('minPrice'),
@@ -662,8 +685,8 @@ const routes = {
   async 'GET /api/products'(url) {
     const p = url.searchParams;
     return queryProducts({
-      page: Number(p.get('page') ?? 1),
-      size: Math.min(200, Number(p.get('size') ?? 20)),
+      page: intParam(p, 'page', { def: 1 }),
+      size: intParam(p, 'size', { def: 20, max: 200 }),
       q: p.get('q') || undefined,
       catId: p.get('catId') || undefined,
       cat: p.get('cat') || undefined,
@@ -683,8 +706,8 @@ const routes = {
     const p = url.searchParams;
     return {
       ...queryViolations({
-        page: Number(p.get('page') ?? 1),
-        size: Math.min(200, Number(p.get('size') ?? 50)),
+        page: intParam(p, 'page', { def: 1 }),
+        size: intParam(p, 'size', { def: 50, max: 200 }),
         productId: p.get('productId') || undefined,
         q: p.get('q') || undefined,
       }),
@@ -810,8 +833,8 @@ const routes = {
     return withAuth((client) =>
       listPriceComparing(client, {
         tab: Number(p.get('tab') ?? 4),
-        page: Number(p.get('page') ?? 1),
-        size: Math.min(100, Number(p.get('size') ?? 20)),
+        page: intParam(p, 'page', { def: 1 }),
+        size: intParam(p, 'size', { def: 20, max: 100 }),
       }),
     );
   },
@@ -1159,7 +1182,12 @@ const routes = {
     const cfg = resolveOptions(body?.options ?? {});
     const file = String(body?.image ?? '').trim();
     if (!file) throw new ApiError(400, '缺少 image（图片文件名）');
-    const src = path.join(path.resolve(cfg.inputDir), file);
+    // 口径与仓内其余三处（pod-workbench / sensenova / collect-carousel）一致：
+    // 文件名必须是**纯文件名**。此前这里是 path.join(目录, 原始输入) —— 本仓唯一的例外，
+    // 而 image 来自请求体，`..\\..\\x.png` 能穿出输入目录。
+    // 注：目录本身（options.inputDir）是调用方可配的 —— 那是本工具的设计（用户指向自己的图目录），
+    // 此处只收窄「文件名」这一半，不改设计。
+    const src = path.join(path.resolve(cfg.inputDir), safeName(file));
     if (!fs.existsSync(src)) throw new ApiError(404, `输入图不存在：${file}`);
     const detail = cfg.promptMode === 'codex' ? await askCodex({ imagePath: src }) : '';
     return {
@@ -1972,7 +2000,7 @@ const routes = {
       createdTo: p.get('createdTo') || undefined,
     };
     return {
-      ...listProxies({ ...filters, page: Number(p.get('page') ?? 1), size: Number(p.get('size') ?? 20) }),
+      ...listProxies({ ...filters, page: intParam(p, 'page', { def: 1 }), size: intParam(p, 'size', { def: 20 }) }),
       // stats 与列表**同一套筛选**（否则筛出空列表时标签还显示全池数字，看着像坏了）；
       // subnet / groups 保持全池 —— 它们表达的是分配上限与归属维度，本就该跨筛选成立。
       stats: proxyStats(filters),
@@ -2042,6 +2070,11 @@ const routes = {
    */
   async 'POST /api/proxy/health'(url, params, body) {
     const ids = Array.isArray(body?.ids) ? body.ids : null;
+    // ids 无上限 + 串行探测（每个最长 30s）+ 本路由没有中途取消的通道 ⇒ 一个请求可占几小时。
+    // 卡一个上限：与前端「选中的行」量级相当，正常用不到；超了就显式拒。
+    if (ids && ids.length > HEALTH_MAX_IDS) {
+      throw new ApiError(400, `ids 一次最多 ${HEALTH_MAX_IDS} 个（收到 ${ids.length} 个）：请分批体检`);
+    }
     const timeoutMs = Number.isFinite(body?.timeoutMs)
       ? Math.min(Math.max(Number(body.timeoutMs), 2000), 30000)
       : 15000;
@@ -2053,8 +2086,17 @@ const routes = {
     ).filter(Boolean).filter((row) => !isPending(row) && row.enabled);
 
     const results = [];
+    let skippedByBudget = 0;
+    const startedAt = Date.now();
     // 串行：并发打多个代理容易被供应商当成滥用，且失败原因会互相干扰
     for (const row of targets) {
+      // 总预算：宁可**如实**少测几项，也不要一个请求挂在后台几小时。
+      // 截断不静默 —— 回在 skippedByBudget 里，前端能看出这是没测完而不是全绿。
+      if (Date.now() - startedAt > HEALTH_BUDGET_MS) {
+        skippedByBudget = targets.length - results.length;
+        console.log(`[proxy/health] 总预算 ${HEALTH_BUDGET_MS}ms 用尽：已测 ${results.length} 项，跳过 ${skippedByBudget} 项`);
+        break;
+      }
       const probe = await probeProxyQuality(proxyUrlOf(row), { timeoutMs });
       const saved = recordProxyHealth(row.id, probe);
       results.push({
@@ -2075,6 +2117,9 @@ const routes = {
       checked: results.length,
       ok: results.filter((r) => r.ok).length,
       failed: results.filter((r) => !r.ok).length,
+      // >0 表示「总预算用尽、剩下这些没测」—— 不是「都测过了且都没问题」
+      skippedByBudget,
+      budgetMs: HEALTH_BUDGET_MS,
       results,
     };
   },
@@ -2432,6 +2477,10 @@ async function uploadCarouselImage(req, res, url, cors) {
     return json(res, binaryErrStatus(e), { ok: false, error: msg, message: msg }, cors);
   }
 }
+
+/** 一次体检最多测几个代理（防「一个请求串行打几小时」）+ 总预算；超预算的如实报进 skippedByBudget */
+const HEALTH_MAX_IDS = 100;
+const HEALTH_BUDGET_MS = 5 * 60 * 1000;
 
 const server = http.createServer(async (req, res) => {
   // 整个处理体都在 try 内：任何未预期异常都不能让进程退出（曾因畸形 URL 崩溃过）

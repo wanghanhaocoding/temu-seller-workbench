@@ -70,24 +70,53 @@ export async function uploadProductImageFile(client, filePath, tag = DEFAULT_TAG
 
 /** 下载图片到临时文件 */
 /**
+ * 本机自产图片的路由路径白名单。将来再加别的本机图路由时**必须同步这里**。
+ * 为什么要路径限定：光看 host 不能证明「这是自己的图」 —— 见下面端口与路径的双重判据。
+ */
+const LOCAL_IMAGE_PATHS = ['/api/collect/carousel-image'];
+
+/**
  * 本机自产图片（轮播图编辑落盘的图）走的是**自己的受令牌保护路由**，所以下载时要补
- * `X-API-Token`；外部 URL（Temu CDN 等）一字不加。
+ * `X-API-Token`；其余一律不加。
  *
- * 为什么不干脆把图路由改成免鉴权：那会多一条 token 旁路（安全边界要求「除 /api/handshake
- * 外都要令牌」）。为什么不把令牌写进 URL：materialize 的日志里有 `url.slice(-40)`，
+ * 判据有三条，缺一不可：
+ *   ① host 是 loopback；
+ *   ② **端口是自己这个**（`port` 参数，默认与 api-server 同源的 `PORT ?? 8787`）；
+ *   ③ 路径在白名单里。
+ *
+ * ⚠ 为什么必须带 ② 与 ③：这个 url 的源头是 `detail_json.carousel.bannerList[].url`，
+ * 而那张表是**可写**的（轮播图写回只校验 `^https?://`）。只看 hostname（不含端口）
+ * 会变成「把令牌发给任意 loopback 端口」—— 滑头的写法就能把它引到本地其他服务上。
+ *
+ * 为什么不让图片路由免鉴权：那会多一条 token 旁路（安全边界要求除 `/api/handshake`
+ * 外都要令牌）。为什么把令牌写进 URL：materialize 的日志里有 `url.slice(-40)`，
  * 令牌尾巴会直接被打出来。
- * 令牌读不到（文件还没生成）就不加头 —— 让它 401 显式暴露，而不是静默带个空头。
  *
- * 导出仅为**可测面**（scripts/verify-collect-carousel.mjs 断言 loopback 判定与补头行为），
- * 不在生产路径上被外部调用。
+ * 令牌读不到就不加头（让 401 显式暴露），且**不缓存失败态** —— 否则常驻进程内就再也不重试了。
+ * 导出且带 port 参数是**可测面**：scripts/verify-collect-carousel.mjs 要在别一个端口上断言这三条判据。
  */
 let cachedLocalToken;
-export function localAuthHeaders(url) {
+let localTokenWarned = false;
+export function localAuthHeaders(url, port = Number(process.env.PORT ?? 8787)) {
   try {
-    if (!/^(127\.0\.0\.1|localhost|\[?::1\]?)$/.test(new URL(url).hostname)) return undefined;
+    const u = new URL(url);
+    if (!/^(127\.0\.0\.1|localhost|\[?::1\]?)$/.test(u.hostname)) return undefined;
+    if (Number(u.port || 80) !== Number(port)) return undefined;
+    if (!LOCAL_IMAGE_PATHS.includes(u.pathname)) return undefined;
     if (cachedLocalToken === undefined) {
-      try { cachedLocalToken = fs.readFileSync(path.join(process.cwd(), 'data', 'api-token.txt'), 'utf8').trim(); }
-      catch { cachedLocalToken = ''; }
+      try {
+        const t = fs.readFileSync(path.join(process.cwd(), 'data', 'api-token.txt'), 'utf8').trim();
+        if (t) cachedLocalToken = t; // **只有真读到才缓存**
+        else if (!localTokenWarned) {
+          localTokenWarned = true;
+          console.warn('[material] data/api-token.txt 为空 → 本机图会 401（不缓存失败态，下次调用会重试）');
+        }
+      } catch (e) {
+        if (!localTokenWarned) {
+          localTokenWarned = true;
+          console.warn('[material] 读不到 data/api-token.txt（' + (e?.code ?? e?.message) + '）→ 本机图会 401（不缓存失败态，下次调用会重试）');
+        }
+      }
     }
     return cachedLocalToken ? { 'X-API-Token': cachedLocalToken } : undefined;
   } catch { return undefined; }

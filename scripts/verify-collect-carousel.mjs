@@ -137,10 +137,13 @@ async function main() {
     checkTrue('image.bytesIdentical', gotBytes.equals(PNG), `${gotBytes.length} vs ${PNG.length}`);
 
     // ── ④ 发布链下载本机图必须补 token（否则本地新图永远进不了平台）──
-    checkTrue('localAuth.loopbackHasToken', !!localAuthHeaders(upBody.url)?.['X-API-Token']);
-    checkTrue('localAuth.localhostHasToken', !!localAuthHeaders('http://localhost:8798/api/x')?.['X-API-Token']);
-    checkTrue('localAuth.externalNoHeaders', localAuthHeaders('https://img.kwcdn.com/product/open/a.jpeg') === undefined);
-    checkTrue('localAuth.garbageNoThrow', localAuthHeaders('这不是网址') === undefined);
+    checkTrue('localAuth.loopbackHasToken', !!localAuthHeaders(upBody.url, PROBE_PORT)?.['X-API-Token']);
+    checkTrue('localAuth.localhostHasToken', !!localAuthHeaders(`http://localhost:${PROBE_PORT}/api/collect/carousel-image?name=x.png`, PROBE_PORT)?.['X-API-Token']);
+    // 本轮修的洞：判据曾经只看 hostname（不含端口）⇒ 令牌会被发给**任意** loopback 端口
+    checkTrue('localAuth.wrongPortNoToken', localAuthHeaders(`http://127.0.0.1:${PROBE_PORT + 1}/api/collect/carousel-image?name=x.png`, PROBE_PORT) === undefined);
+    checkTrue('localAuth.wrongPathNoToken', localAuthHeaders(`http://127.0.0.1:${PROBE_PORT}/api/session`, PROBE_PORT) === undefined);
+    checkTrue('localAuth.externalNoHeaders', localAuthHeaders('https://img.kwcdn.com/product/open/a.jpeg', PROBE_PORT) === undefined);
+    checkTrue('localAuth.garbageNoThrow', localAuthHeaders('这不是网址', PROBE_PORT) === undefined);
 
     // ── ⑤ 写回：本机图放第 1 位（= 平台主图位）+ 删掉 1 张 ──────────
     const newList = [{ url: upBody.url, type: 1 }, { ...ORIGINAL[2] }];
@@ -195,6 +198,57 @@ async function main() {
     const n1 = await jget(`/api/collect/goods/${NO_DETAIL_ID}/carousel`);
     check('noDetail.read404', [n1.status, /detail_json/.test(n1.body?.error ?? '')], [404, true]);
     check('noDetail.write404', (await jpost(`/api/collect/goods/${NO_DETAIL_ID}/carousel`, { bannerList: [{ url: 'https://x.com/a.jpg' }] })).status, 404);
+
+    // ── ⑪ 本机图的回收：被删/被换掉且不再被引用的要从盘上删；仍在用的不能动 ──
+    const uploadOne = async (n) => {
+      const r = await fetch(`${base}/api/collect/carousel-image?name=${encodeURIComponent(n)}`, { method: 'POST', headers: H, body: PNG });
+      const j = await r.json();
+      if (j.name) uploaded.push(j.name);
+      return j;
+    };
+    const upKeep = await uploadOne('keep.png');
+    const upDrop = await uploadOne('drop.png');
+    const onDisk = (n) => fs.existsSync(path.join(IMAGES_DIR, n));
+    check('gc.uploadedExist', [onDisk(upKeep.name), onDisk(upDrop.name)], [true, true]);
+    // 先写「两张都在」→ 再写「只留 keep」：drop 应被回收、keep 不能动
+    await jpost(`/api/collect/goods/${TEST_ID}/carousel`, { bannerList: [{ url: upKeep.url }, { url: upDrop.url }] });
+    check('gc.bothStillThere', [onDisk(upKeep.name), onDisk(upDrop.name)], [true, true]);
+    await jpost(`/api/collect/goods/${TEST_ID}/carousel`, { bannerList: [{ url: upKeep.url }] });
+    check('gc.droppedDeleted', [onDisk(upKeep.name), onDisk(upDrop.name)], [true, false]);
+    // 被删那条 URL 里的 name 不可信：带 `../` 时**不得**删到目录外的文件
+    const sentinel = path.join(ROOT, 'data', 'carousel-gc-sentinel.txt');
+    fs.writeFileSync(sentinel, 'sentinel');
+    await jpost(`/api/collect/goods/${TEST_ID}/carousel`, {
+      bannerList: [
+        { url: `${base}/api/collect/carousel-image?name=${encodeURIComponent('../../data/carousel-gc-sentinel.txt')}` },
+        { url: upKeep.url },
+      ],
+    });
+    await jpost(`/api/collect/goods/${TEST_ID}/carousel`, { bannerList: [{ url: upKeep.url }] });
+    checkTrue('gc.traversalNameDeletesNothingOutside', fs.existsSync(sentinel));
+    try { fs.unlinkSync(sentinel); } catch { /* 已不在 */ }
+
+    // ── ⑫ 删除采集商品必须同步清人工确认记录（否则重采同一 goodsId 会继承旧的「已发布」）──
+    const cf = await jpost(`/api/collect/goods/${TEST_ID}/confirm-published`, { note: '验证套件' });
+    check('delete.confirmOk', cf.status, 200);
+    const pubExists = () => !!db.prepare('SELECT 1 AS x FROM collect_publish_state WHERE goods_id = ?').get(TEST_ID);
+    check('delete.confirmWritten', pubExists(), true);
+    const del = await jpost('/api/collect/delete', { goodsIds: [TEST_ID] });
+    check('delete.routeOk', del.status, 200);
+    check('delete.publishStatesDeleted', del.body?.publishStatesDeleted, 1);
+    check('delete.rowGone', !!db.prepare('SELECT 1 AS x FROM collected_goods WHERE goods_id = ?').get(TEST_ID), false);
+    check('delete.publishStateGone', pubExists(), false);
+    // 重采同一 goodsId（相同主键）→ 不得再被当成「已发布」
+    db.prepare('INSERT INTO collected_goods (goods_id, title, first_seen, last_seen, detail_json) VALUES (?,?,?,?,?)')
+      .run(TEST_ID, '【验证】重采同 id', now, now, JSON.stringify({ goodsId: TEST_ID, fetchStatus: 'ok', carousel: { bannerList: [] } }));
+    check('delete.recollectNotPublished', pubExists(), false);
+
+    // ── ⑬ 写路由回的整行必须与列表行**同形状**（含 seq）──
+    // 放在本套件是因为它自带隔离实例 + 临时行；不变量本身属于 db 的「单行读出口」：
+    // 漂了的现象是——行内编辑/绑定之后，列表的「序号」列被清空（前端 patchRow 是 spread 合并）。
+    const rowResp = await jpost(`/api/collect/goods/${TEST_ID}/group`, { groupId: null });
+    check('row.writeRouteOk', rowResp.status, 200);
+    check('row.seqPresent', typeof rowResp.body?.row?.seq, 'number');
 
     db.close();
   } finally {

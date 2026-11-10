@@ -669,7 +669,10 @@ export function updateGoodsFields(goodsId, patch, handle = db) {
 export function getGoodsRowById(goodsId, handle = db) {
   const id = goodsId == null ? '' : String(goodsId);
   if (!id) return null;
-  const r = handle.prepare('SELECT * FROM collected_goods WHERE goods_id = ?').get(id);
+  // `rowid AS seq` 必须带上：本函数回的是「整行」，而前端 patchRow 用 `{...旧行, ...新行}`
+  // 合并写路由的返回体 —— `seq: null` 是**真实存在的键**，会把列表里的「序号」列清空
+  // （只有重拉列表才恢复）。口径与列表路径（`SELECT *, rowid AS seq`）保持一致。
+  const r = handle.prepare('SELECT *, rowid AS seq FROM collected_goods WHERE goods_id = ?').get(id);
   return r ? mapCollectedRow(r) : null;
 }
 
@@ -1317,12 +1320,20 @@ export function queryGoods(opts = {}) {
 
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
-  const orderSql = {
+  const ORDER_BY = {
     price_asc: 'ORDER BY price ASC NULLS LAST',
     price_desc: 'ORDER BY price DESC NULLS LAST',
     sales_desc: 'ORDER BY sales DESC',
     newest: 'ORDER BY first_seen DESC',
-  }[sort] ?? 'ORDER BY first_seen DESC';
+  };
+  // 非法 sort 不许静默回退 newest：同一入口里 goodsIdMode / extcodeMode / 时间范围非法
+  // 都是 throw INVALID_FILTER（路由映射 400），这里单独静默会让用户拿到一个「看起来正常、
+  // 其实按采集时间排」的列表而毫无信号。
+  if (sort != null && sort !== '' && !ORDER_BY[sort]) {
+    throw codedError('INVALID_FILTER', '[collected_goods] 未知的排序方式：' + JSON.stringify(sort)
+      + '（可选：' + Object.keys(ORDER_BY).join(' / ') + '）');
+  }
+  const orderSql = ORDER_BY[sort] ?? ORDER_BY.newest;
 
   const total = db.prepare(`SELECT COUNT(*) AS n FROM collected_goods ${whereSql}`).get(params).n;
 
@@ -1346,13 +1357,28 @@ export function deleteGoods(goodsIds) {
   if (!ids.length) return { deleted: 0 };
 
   const stmt = db.prepare('DELETE FROM collected_goods WHERE goods_id = ?');
+  // 人工确认记录**必须同删**：collect_publish_state 的写入侧明确拒绝悬空记录
+  // （upsertCollectPublishState 里的 GOODS_NOT_FOUND），删除侧不跟着清就留下不一致态 ——
+  // goods_id 是平台商品 id，删了再采同一件是常规操作，新行会**立刻继承**旧的 published
+  // + 旧 temuProductId/mallId/note，UI 每行直接显示「已发布」。
+  // 同一个事务里做：不能出现「行删了、确认记录还在」的中间态。
+  const pubStmt = db.prepare('DELETE FROM collect_publish_state WHERE goods_id = ?');
   const tx = db.transaction((list) => {
     let n = 0;
-    for (const id of list) n += stmt.run(id).changes;
-    return n;
+    let pub = 0;
+    for (const id of list) {
+      n += stmt.run(id).changes;
+      pub += pubStmt.run(id).changes;
+    }
+    return { n, pub };
   });
 
-  return { deleted: tx(ids) };
+  console.log('[write-manifest] DELETE FROM collected_goods WHERE goods_id = ?'
+    + ' +（同事务）DELETE FROM collect_publish_state WHERE goods_id = ?'
+    + ' × ' + ids.length + ' 个 goodsId @ ' + db.name);
+  const { n, pub } = tx(ids);
+  if (pub > 0) console.log('[delete] 同步清掉人工确认记录 ' + pub + ' 条（避免重采同一商品继承旧的「已发布」）');
+  return { deleted: n, publishStatesDeleted: pub };
 }
 
 /** 汇总统计 */
@@ -1381,7 +1407,9 @@ export function keywords() {
 
 /** 清空 */
 export function clearAll() {
-  db.exec('DELETE FROM collected_goods; DELETE FROM collect_log;');
+  // collect_publish_state 也要清：否则全库清了之后，重新采集的商品会继承旧的「已发布」
+  console.log('[write-manifest] DELETE FROM collected_goods; DELETE FROM collect_log; DELETE FROM collect_publish_state; @ ' + db.name);
+  db.exec('DELETE FROM collected_goods; DELETE FROM collect_log; DELETE FROM collect_publish_state;');
 }
 
 function safeParse(s) {

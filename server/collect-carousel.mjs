@@ -211,5 +211,51 @@ export function writeCarousel(goodsId, rawList) {
 
   const r = updateGoodsDetail(id, envelope);
   if (r.updated !== 1) throw notFound('写回失败：采集库没有该商品或未更新任何行：' + id);
+  // 回收：这次被删掉/被替换掉的本机图，如果不再被新列表或留底引用，就从盘上删掉 ——
+  // 否则 data/collect-images 只增不减（落盘名带随机数，永不覆盖）。
+  gcDroppedImages([...list, ...(carousel.collectedBannerList ?? [])], original);
   return readCarousel(id);
+}
+
+/**
+ * 本机图的落盘名（外链返回 null）。
+ * 注意：URL 里的 name 来自可写入的 bannerList，**不可信** —— 取出来必须再过 safeName
+ * （与 carouselImageUrl() 的 encode 成对；不这样做就等于把路径穿越引进删除例程）。
+ */
+function localImageName(url) {
+  const m = /\/api\/collect\/carousel-image\?name=([^&]+)/.exec(String(url ?? ''));
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null; // 花式百分号编码解不出来就跳过（宁可漏回收，不可错删）
+  }
+}
+
+/**
+ * 回收不再被引用的本机图。
+ *
+ * 保守策略：只要还出现在「新 bannerList」或「留底」里就不删 ——
+ * 留底是给人回退用的，把它引用的图删了，回退就成了空壳。
+ * 已知残余：上传成功但随后的写回失败时，那些图会留在盘上（单次 ≤ 10 张、≤ 100MB）；
+ * 不做全库扫描（要解析 2.4 万行 detail_json），代价不值 —— 已在文档里写明。
+ */
+function gcDroppedImages(keepLists, droppedList) {
+  const keep = new Set(keepLists.flat().map((b) => localImageName(b?.url)).filter(Boolean));
+  const dropped = [...new Set(droppedList.map((b) => localImageName(b?.url)).filter(Boolean))];
+  for (const n of dropped) {
+    if (keep.has(n)) continue;
+    let safe;
+    try {
+      safe = safeName(n); // 越界名直接跳过（绝不拼进 unlink 路径）
+    } catch {
+      continue;
+    }
+    try {
+      fs.unlinkSync(path.join(imagesDir(), safe));
+      console.log('[write-manifest] 轮播图回收（已不被引用） ' + safe);
+    } catch {
+      /* 文件已不在就算了 */
+    }
+  }
 }

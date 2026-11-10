@@ -1404,6 +1404,8 @@ async function loadPublishStates() {
 }
 /** 状态集签名（只比态字符串与条数，用于「是否需重建索引」；不用于展示） */
 let publishStatesSig = '';
+/** 发布后延迟刷新的定时器句柄（卸载时要清，否则会在已卸载组件上回写状态）*/
+let statusRefreshTimer = null;
 function statesSignature(map) {
   const ids = Object.keys(map).sort();
   return ids.length + '|' + ids.map((id) => map[id]?.state ?? '').join('').length + '|'
@@ -3008,7 +3010,10 @@ async function startPublish(rows) {
       });
       message.success(`发布任务已启动（${dryRun ? '演练' : '真执行'}，${res?.total ?? items.length} 项）`);
       // 任务异步跑；5 秒后刷新一次合并态并重建索引（合并态变了 → 页签归属/计数会变）
-      setTimeout(refreshStatusAfterTask, 5000);
+      // 句柄要登记并随组件卸载清掉：此前裸 setTimeout 无句柄，5 秒内离开采集页仍会在
+      // 已卸载的组件上回写 items/total/loading。
+      if (statusRefreshTimer) clearTimeout(statusRefreshTimer);
+      statusRefreshTimer = setTimeout(refreshStatusAfterTask, 5000);
       return true;
     } catch (e) {
       message.error('发布启动失败: ' + e.message);
@@ -3137,6 +3142,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('message', onCollectMessage);
+  if (statusRefreshTimer) {
+    clearTimeout(statusRefreshTimer);
+    statusRefreshTimer = null;
+  }
 });
 </script>
 
