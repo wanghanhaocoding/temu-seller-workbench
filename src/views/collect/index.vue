@@ -136,6 +136,17 @@
         </a-collapse>
       </a-card>
 
+      <!-- 诚实版「保留期」横幅（位置对齐竞品：筛选卡与页签之间）：竞品写的是
+           「采集记录保留 180 天，清理后仍保留去重标识」—— 本库**没有任何清理/过期逻辑**
+           （全仓只有按 goodsId 的删除与全库清空），照抄那句就是假陈述；只写真实情况。 -->
+      <a-alert
+        class="retention-banner"
+        type="info"
+        show-icon
+        banner
+        message="采集记录只存在本机 data/temu.db，不会自动清理；同一商品（同一 goods_id）重复采集不会新增 —— 已在箱里就直接跳过。"
+      />
+
       <!-- ══ ② 状态页签 + 工具栏 + 表格 ══ -->
       <a-card :bordered="false">
         <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
