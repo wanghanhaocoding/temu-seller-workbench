@@ -3,9 +3,12 @@
     <div class="ele-body ele-body-card">
       <!-- ══ ① 搜索表单：对齐竞品「两行八项」（ID / 商品名称 / 来源ID / 货号 /
              本地分组 / 子账号 / 侵权状态 / 采集时间）+ 查询 / 重置
-             ※ 子账号：本工具没有「子账号 / 代理中心」概念 → 该项**不显示**（不编数据）══ -->
+             ※ 子账号：本工具没有「子账号 / 代理中心」概念 → 该项**不显示**（不编数据）
+             ※ 布局：竞品是**横向**表单（label 在左、右对齐、占 25%）—— 本页也改成横向，
+               label-col 6 / wrapper-col 18 恰好给出「label ~2 : 输入框 ~6」的比例，
+               与竞品那一眼的观感一致（之前是 label 在上的竖向表单）。══ -->
       <a-card :bordered="false" class="filter-card">
-        <a-form layout="vertical">
+        <a-form layout="horizontal" :label-col="{ span: 6 }" :wrapper-col="{ span: 18 }">
           <a-row :gutter="16">
             <a-col :xs="24" :sm="12" :md="6">
               <a-form-item label="ID">
@@ -90,50 +93,52 @@
               </a-form-item>
             </a-col>
           </a-row>
+
+          <div class="hint">
+            注：本库「ID」与「来源ID」同源（用户裁定：ID 直接用 <code>goods_id</code>）→ 两格都筛
+            <code>goods_id</code>；两格同时填写时以「ID」为准并给出提示。
+          </div>
+
+          <!-- 本工具既有筛选（竞品主表单之外，折叠收纳，不丢能力）
+               放在 a-form 内部：里面的 a-form-item 才能同样吃到横向 label 布局，
+               否则一页里两种 label 方向。 -->
+          <a-collapse ghost style="margin-top: 8px">
+            <a-collapse-panel key="more" header="更多筛选（本工具既有：价格 / 销量 / 关键词 / 排序）">
+              <a-row :gutter="16">
+                <a-col :xs="24" :sm="12" :md="6">
+                  <a-form-item label="关键词">
+                    <a-select
+                      v-model:value="filters.keyword"
+                      style="width: 100%"
+                      allow-clear
+                      placeholder="全部"
+                      :options="keywordOptions"
+                    />
+                  </a-form-item>
+                </a-col>
+                <a-col :xs="24" :sm="12" :md="6">
+                  <a-form-item label="价格（分）">
+                    <a-space>
+                      <a-input-number v-model:value="filters.minPrice" placeholder="最低" style="width: 90px" />
+                      <span>~</span>
+                      <a-input-number v-model:value="filters.maxPrice" placeholder="最高" style="width: 90px" />
+                    </a-space>
+                  </a-form-item>
+                </a-col>
+                <a-col :xs="24" :sm="12" :md="6">
+                  <a-form-item label="最低销量">
+                    <a-input-number v-model:value="filters.minSales" style="width: 100%" />
+                  </a-form-item>
+                </a-col>
+                <a-col :xs="24" :sm="12" :md="6">
+                  <a-form-item label="排序">
+                    <a-select v-model:value="filters.sort" style="width: 100%" :options="sortOptions" />
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </a-collapse-panel>
+          </a-collapse>
         </a-form>
-
-        <div class="hint">
-          注：本库「ID」与「来源ID」同源（用户裁定：ID 直接用 <code>goods_id</code>）→ 两格都筛
-          <code>goods_id</code>；两格同时填写时以「ID」为准并给出提示。
-        </div>
-
-        <!-- 本工具既有筛选（竞品主表单之外，折叠收纳，不丢能力） -->
-        <a-collapse ghost style="margin-top: 8px">
-          <a-collapse-panel key="more" header="更多筛选（本工具既有：价格 / 销量 / 关键词 / 排序）">
-            <a-row :gutter="16">
-              <a-col :xs="24" :sm="12" :md="6">
-                <a-form-item label="关键词">
-                  <a-select
-                    v-model:value="filters.keyword"
-                    style="width: 100%"
-                    allow-clear
-                    placeholder="全部"
-                    :options="keywordOptions"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :xs="24" :sm="12" :md="6">
-                <a-form-item label="价格（分）">
-                  <a-space>
-                    <a-input-number v-model:value="filters.minPrice" placeholder="最低" style="width: 90px" />
-                    <span>~</span>
-                    <a-input-number v-model:value="filters.maxPrice" placeholder="最高" style="width: 90px" />
-                  </a-space>
-                </a-form-item>
-              </a-col>
-              <a-col :xs="24" :sm="12" :md="6">
-                <a-form-item label="最低销量">
-                  <a-input-number v-model:value="filters.minSales" style="width: 100%" />
-                </a-form-item>
-              </a-col>
-              <a-col :xs="24" :sm="12" :md="6">
-                <a-form-item label="排序">
-                  <a-select v-model:value="filters.sort" style="width: 100%" :options="sortOptions" />
-                </a-form-item>
-              </a-col>
-            </a-row>
-          </a-collapse-panel>
-        </a-collapse>
       </a-card>
 
       <!-- 诚实版「保留期」横幅（位置对齐竞品：筛选卡与页签之间）：竞品写的是
@@ -262,7 +267,7 @@
                 />
                 <div v-else class="goods-img goods-img-empty">无图</div>
                 <div class="goods-info">
-                  <div class="goods-title">{{ record.title || '（无标题）' }}</div>
+                  <div class="goods-title" :title="record.title || ''">{{ record.title || '（无标题）' }}</div>
                   <div class="goods-meta">
                     <a-tag
                       :color="record.groupId != null ? 'blue' : 'default'"
@@ -2815,10 +2820,11 @@ onUnmounted(() => {
   font-weight: 500;
   color: #262626;
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* 单行省略（对齐竞品）：行高主要由这一格决定，截 2 行会让每行都高出一截。
+     完整标题仍可 hover 看到（上面的 :title）。 */
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .goods-meta {
