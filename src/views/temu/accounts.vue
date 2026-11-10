@@ -39,6 +39,9 @@
           <a-button :disabled="!selectedRowKeys.length" @click="doBatchDelete">删除</a-button>
           <a-button :disabled="!selectedRowKeys.length" @click="openBatchProxy">IP隔离</a-button>
           <a-button :loading="loading" @click="reload()">刷新</a-button>
+          <!-- 登录从顶栏搬到这里：它登的是「当前正在使用的店铺」，与上面账目记录无关，
+               所以不能只靠行操作的「登录」（那个有期 1 限制，且 accounts 表可能是空的）。 -->
+          <TemuLogin ref="loginRef" @logged-in="load" />
         </a-space>
         <span class="toolbar-hint">
           共 {{ total }} 个账号
@@ -198,12 +201,13 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
 import { Modal, message } from 'ant-design-vue';
-import { fetchSession, startLogin } from '@/api/temu';
+import { fetchSession } from '@/api/temu';
 import {
   accountMeta, listAccounts, createAccount, updateAccount, deleteAccounts,
   checkAccount, bindAccountMall, unbindAccountMall,
 } from '@/api/accounts';
 import ProxyIsolationModal from '@/components/ProxyIsolationModal.vue';
+import TemuLogin from '@/components/TemuLogin.vue';
 
 const meta = reactive({ onlineStates: ['online', 'offline', 'unknown'], activeMallId: null });
 
@@ -217,6 +221,8 @@ const total = ref(0);
 const loading = ref(false);
 const selectedRowKeys = ref([]);
 const saving = ref(false);
+/** 工具栏登录组件实例：行操作的「登录」复用它，保证进度浮窗只有一份 */
+const loginRef = ref(null);
 
 /** 「未检测」必须与「离线」分开显示 —— 三态合并成一个灰点就再也分不出「查不了」和「不行」 */
 function onlineView(record) {
@@ -396,13 +402,8 @@ async function doLogin(record) {
     });
     return;
   }
-  try {
-    const r = await startLogin();
-    if (r.started) message.success('已启动登录窗口，请在弹出的浏览器里完成登录');
-    else message.info(r.reason ?? '登录正在进行中');
-  } catch (e) {
-    message.error('启动登录失败：' + e.message);
-  }
+  // 复用工具栏那个登录实例 —— 这样进度浮窗只有一份，不会两条链路各写一遍
+  loginRef.value?.start();
 }
 
 // ── 绑定店铺 ────────────────────────────────────────────

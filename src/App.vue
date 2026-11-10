@@ -18,27 +18,10 @@
         </div>
 
         <div class="app-header-tool">
-          <div
-            class="tool-item"
-            :title="loggedIn ? '已登录（点击重新检查）' : '未登录（点击重新检查）'"
-            @click="loadSession"
-          >
-            <span class="status-dot" :class="loggedIn ? 'on' : 'off'"></span>
-            <ShopOutlined />
-            <span class="tool-label">{{ shopLabel }}</span>
-          </div>
-          <a-button
-            size="small"
-            type="primary"
-            ghost
-            :loading="login.running"
-            @click="handleLogin"
-          >
-            {{ login.running ? '登录中…' : '登录 Temu' }}
-          </a-button>
-          <a-button size="small" :loading="openingShop" @click="handleOpenShop">
-            打开店铺
-          </a-button>
+          <!-- 登录 / 打开店铺/状态灯已从顶栏移出：
+               登录 → 账号管理页（src/components/TemuLogin.vue，自带右下角进度浮窗）；
+               打开店铺 → UI 入口已按需求移除（后端 POST /api/open-shop 路由仍在，需要时按
+               docs/FEATURES-OUR-TOOL.md 的 API 表恢复）。 -->
           <!-- 竞品的「代理中心」是**分销返佣**页（邀请码 / 10% 分成 / 提现），
                本工具是自用单店工具、无支付与分账体系，**不做**该功能，故这里不带跳转。
                IP 隔离的入口在「店铺管理」页的 IP管理（见 src/views/temu/mall/index.vue）。 -->
@@ -75,45 +58,12 @@
       </a-layout>
     </a-layout>
 
-    <!-- 登录进度：右下角浮窗，不遮罩、不阻断，登录期间照样能操作页面 -->
-    <div v-if="loginOpen" class="login-float">
-      <div class="lf-head">
-        <span class="lf-title">
-          <a-spin v-if="login.running" size="small" />
-          {{ loginTitle }}
-        </span>
-        <a-space size="small">
-          <a @click="loginExpanded = !loginExpanded">{{ loginExpanded ? '收起' : '详情' }}</a>
-          <a @click="loginOpen = false">关闭</a>
-        </a-space>
-      </div>
-      <div class="lf-summary">{{ lastLogLine }}</div>
-      <pre v-if="loginExpanded" class="login-log">{{ login.log.join('\n') || '启动中…' }}</pre>
-      <div v-if="login.exitCode === 2" class="login-tip">
-        请在刚弹出的浏览器窗口里完成短信/滑块验证，然后重新点「登录 Temu」。
-      </div>
-      <div v-if="login.exitCode && login.exitCode !== 0" class="lf-actions">
-        <a-space>
-          <a-button size="small" type="primary" @click="handleLogin">重试登录</a-button>
-          <a-button size="small" @click="loginOpen = false">关闭</a-button>
-        </a-space>
-      </div>
-    </div>
-
   </div>
 </template>
 
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { message } from 'ant-design-vue';
+import { computed, h, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import {
-  fetchSession,
-  fetchLoginStatus,
-  openShop,
-  refreshSession,
-  startLogin,
-} from '@/api/temu';
 import {
   ShopOutlined,
   ProfileOutlined,
@@ -204,104 +154,9 @@ const sideMenuItems = computed(() => {
     { key: 'appeal', icon: () => h(WarningOutlined), label: '违规下架', disabled: true, title: '还没开发（占位）；违规待整改明细在「商品列表」页里' },
   ];
 });
-
-// ── 登录 / 打开店铺 ──────────────────────────────
-const session = ref(null);
-const loginOpen = ref(false);
-const loginExpanded = ref(false);
-let loginHideTimer = null;
-
-/** 浮窗只显示最后一行日志，避免占地方 */
-const lastLogLine = computed(() => {
-  const logs = login.value.log ?? [];
-  return logs.length ? logs[logs.length - 1] : '启动中…';
-});
-const openingShop = ref(false);
-const login = ref({ running: false, exitCode: null, log: [] });
-let loginTimer = null;
-
-const shopLabel = computed(() => session.value?.malls?.[0]?.mallName ?? '未登录');
-
-/** 红灯=未登录，绿灯=已登录 */
-const loggedIn = computed(() => !!session.value?.accountId);
-
-const loginTitle = computed(() => {
-  if (login.value.running) return 'Temu 登录中…';
-  if (login.value.exitCode === 0) return 'Temu 登录成功';
-  if (login.value.exitCode === 2) return '需要人工完成验证';
-  if (login.value.exitCode === null) return 'Temu 登录';
-  return 'Temu 登录失败';
-});
-
-async function loadSession() {
-  try {
-    session.value = await fetchSession();
-  } catch {
-    session.value = null;
-  }
-}
-
-async function handleLogin() {
-  loginOpen.value = true;
-  try {
-    const r = await startLogin();
-    if (!r.started) message.info(r.reason ?? '登录正在进行中');
-  } catch (e) {
-    message.error(e.message);
-    return;
-  }
-  login.value = { running: true, exitCode: null, log: ['已启动登录窗口…'] };
-  clearTimeout(loginTimer);
-  pollLogin();
-}
-
-function pollLogin() {
-  loginTimer = setTimeout(async () => {
-    let st;
-    try {
-      st = await fetchLoginStatus();
-    } catch (e) {
-      login.value = { ...login.value, running: false, log: [...login.value.log, `读取进度失败: ${e.message}`] };
-      return;
-    }
-    login.value = st;
-    if (st.running) return pollLogin();
-
-    if (st.exitCode === 0) {
-      try {
-        session.value = await refreshSession();
-        message.success(`登录成功：${shopLabel.value}`);
-        // 成功后过一会儿自动收起浮窗，不用手动点
-        clearTimeout(loginHideTimer);
-        loginHideTimer = setTimeout(() => { loginOpen.value = false; }, 6000);
-      } catch (e) {
-        message.error(`登录态刷新失败: ${e.message}`);
-      }
-    } else if (st.exitCode === 2) {
-      message.warning('需要在浏览器窗口里完成验证，完成后重新点「登录 Temu」');
-    } else {
-      message.error('登录失败，请看窗口里的日志');
-    }
-  }, 1500);
-}
-
-async function handleOpenShop() {
-  openingShop.value = true;
-  try {
-    const r = await openShop();
-    if (r.loggedIn) message.success(`已打开店铺：${r.title || r.url}`);
-    else message.warning('窗口打开了，但看起来没登录上，建议先点「登录 Temu」');
-  } catch (e) {
-    message.error(e.message);
-  } finally {
-    openingShop.value = false;
-    // 顺手把红绿灯校准成实际状态
-    await loadSession();
-  }
-}
-
-onMounted(loadSession);
-onBeforeUnmount(() => { clearTimeout(loginTimer); clearTimeout(loginHideTimer); });
+// 登录 / 打开店铺已从顶栏移出：
+//  · 登录  → 账号管理页（src/components/TemuLogin.vue，自带右下角进度浮窗）
+//  · 打开店铺 → UI 入口已按需求移除（后端 POST /api/open-shop 路由仍在）
 </script>
 
 <style scoped>
@@ -393,89 +248,4 @@ onBeforeUnmount(() => { clearTimeout(loginTimer); clearTimeout(loginHideTimer); 
   min-height: 100%;
 }
 
-.login-float {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 1000;
-  width: 380px;
-  max-width: calc(100vw - 40px);
-  padding: 12px 14px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
-  font-size: 13px;
-}
-
-.lf-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-
-.lf-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-}
-
-.lf-summary {
-  max-height: 36px;
-  overflow: hidden;
-  font-size: 12px;
-  color: #8c8c8c;
-  word-break: break-all;
-}
-
-.login-float .login-log {
-  max-height: 200px;
-  margin-top: 8px;
-}
-
-.lf-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
-.login-log {
-  max-height: 320px;
-  overflow: auto;
-  padding: 12px;
-  margin: 0;
-  background: #1f1f1f;
-  color: #d9d9d9;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.login-tip {
-  margin-top: 12px;
-  color: #d46b08;
-  font-size: 13px;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
-}
-
-.status-dot.off {
-  background: #ff4d4f;
-  box-shadow: 0 0 0 2px rgba(255, 77, 79, 0.15);
-}
-
-.status-dot.on {
-  background: #52c41a;
-  box-shadow: 0 0 0 2px rgba(82, 196, 26, 0.15);
-}
 </style>
