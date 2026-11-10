@@ -976,7 +976,7 @@ console.log('\n=== T23 采集详情轨（scripts/check-collect-detail.mjs）==='
   const r = spawnSync(process.execPath, [target], { cwd: process.cwd(), encoding: 'utf8', env: { ...process.env } });
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
-  assertOk('check-collect-detail.mjs 退出码 0 且末行 OK collect-detail 6/6', r.status === 0 && /OK collect-detail 6\/6\s*$/.test(String(r.stdout ?? '').trim()));
+  assertOk('check-collect-detail.mjs 退出码 0 且末行 OK collect-detail 7/7', r.status === 0 && /OK collect-detail 7\/7\s*$/.test(String(r.stdout ?? '').trim()));
 }
 
 console.log(`\n${bad === 0 ? '🎉 全部断言通过' : `⚠️ ${bad} 条断言失败`}`);

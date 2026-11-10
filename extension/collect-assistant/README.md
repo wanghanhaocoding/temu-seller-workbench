@@ -213,7 +213,22 @@ npm run dev:all      # 同时起 api-server（8787）+ vite（5173）
 
 ---
 
-## 7. 文件说明
+## 7. 与后端的一致性（有守卫）
+
+`inject.js` 里那份 `EXTRACT_DETAIL` 是后端 `server/detail-extract.mjs` 的**浏览器侧拷贝**，
+必须与它逐字一致 —— 漂了就会让详情形状对不上写库门禁。以前**没有任何脚本在盯**，现已加硬断言：
+
+```bash
+node scripts/check-collect-detail.mjs      # 组名 extension-sync（已含在 npm test 里）
+```
+
+> ⚠ 比较时**归一化换行**：两边的 working-tree 换行不一定一致（实测 `inject.js` 是 w/crlf、
+> `detail-extract.mjs` 是 w/lf，取决于谁被 git 检出、谁被编辑工具写过；索引里都是 LF）。
+> 换行在 JS 里无语义，拿原始字节比会在 Windows 上误报。
+
+---
+
+## 8. 文件说明
 
 | 文件 | 作用 |
 |---|---|

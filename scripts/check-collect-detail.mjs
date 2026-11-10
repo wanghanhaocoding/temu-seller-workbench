@@ -412,6 +412,25 @@ async function main() {
     ['not-available', async () => groupNotAvailable(extract)],
     ['migration-fingerprint', async () => groupMigrationFingerprint({ dbmod })],
     ['server-gate', async () => groupServerGate(extract)],
+    ['extension-sync', async () => {
+      // 扩展 inject.js 里那份 EXTRACT_DETAIL 是「浏览器侧拷贝」，README 声称与后端**逐字一致**，
+      // 但以前没有任何脚本在盯 —— 漂移了会静默坏掉（详情形状对不上写库门禁）。
+      //
+      // ⚠ 必须**归一化换行**再比：两边的 working-tree 换行不一定一致
+      // （本机实测：inject.js 是 w/crlf、detail-extract.mjs 是 w/lf —— 取决于谁被 git 检出、
+      //  谁被编辑工具写过；索引里都是 LF）。换行在 JS 里无语义，拿原始字节比会在 Windows 上误报。
+      const norm = (s) => String(s ?? '').replace(/\r\n/g, '\n').trimEnd();
+      const src = fs.readFileSync(path.join(ROOT, 'extension', 'collect-assistant', 'inject.js'), 'utf8');
+      const m = src.match(/const EXTRACT_DETAIL = `([\s\S]*?)`;/);
+      expect(m, 'inject.js 里没找到 `const EXTRACT_DETAIL = `...`;`（拷贝被删或改了写法？）');
+      const injectSide = norm(m[1]);
+      const serverSide = norm(extract.EXTRACT_DETAIL);
+      expect(serverSide.length > 100, '后端 EXTRACT_DETAIL 看起来没拿到（长度 ' + serverSide.length + '）');
+      expect(serverSide === injectSide,
+        'inject.js 的 EXTRACT_DETAIL 与 server/detail-extract.mjs 不一致（漂移了，详情形状会对不上写库门禁）：'
+        + `长度 ${serverSide.length} vs ${injectSide.length}`);
+      console.log('  ✅ inject.js 的 EXTRACT_DETAIL 与后端逐字一致（归一化换行后 ' + serverSide.length + ' 字符）');
+    }],
   ];
 
   const srcPath = path.join(ROOT, 'data', 'temu.db');
@@ -442,10 +461,10 @@ async function main() {
   try { dbmod.db.close(); } catch { /* 已关或不可关都不影响结论 */ }
 
   if (fails.length === 0) {
-    console.log('\nOK collect-detail ' + pass + '/6');
+    console.log('\nOK collect-detail ' + pass + '/7');
     process.exitCode = 0;
   } else {
-    console.log('\nFAIL collect-detail ' + pass + '/6（失败：' + fails.join(',') + '）');
+    console.log('\nFAIL collect-detail ' + pass + '/7（失败：' + fails.join(',') + '）');
     process.exitCode = 1;
   }
 }
