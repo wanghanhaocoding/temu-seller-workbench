@@ -1,6 +1,7 @@
 # 功能手册：Temu 管理工具（我们自己的这套）
 
-> 本文是**功能与能力清单**，回答「这个工具有什么、怎么用、接口是什么、有哪些坑」。
+> 本文是**功能与能力清单**，回答「这个工具有什么、接口是什么、有哪些坑」。
+> 只想“怎么用” → [`USER-MANUAL.md`](USER-MANUAL.md)（使用手册）。
 > 相关文档：
 > - 开发踩坑与逆向过程 → [`DEVELOPMENT-NOTES.md`](DEVELOPMENT-NOTES.md)
 > - Temu 卖家接口逆向清单 → [`research/temu-seller-api.md`](research/temu-seller-api.md)

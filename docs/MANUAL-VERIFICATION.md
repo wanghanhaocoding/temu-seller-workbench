@@ -1,7 +1,8 @@
 # 手动验证手册 · Temu 卖家工作台
 
 > 用途：**由人照着点，逐项确认功能是否正常**。每一条都写清「操作 / 预期 / 不通过时看什么」。
-> 相关文档：功能清单 [`FEATURES-OUR-TOOL.md`](FEATURES-OUR-TOOL.md) ·
+> 相关文档：使用手册 [`USER-MANUAL.md`](USER-MANUAL.md)（**怎么用**） ·
+> 功能清单 [`FEATURES-OUR-TOOL.md`](FEATURES-OUR-TOOL.md) ·
 > 竞品对照 [`FEATURES-COMPETITOR.md`](FEATURES-COMPETITOR.md) ·
 > 开发踩坑 [`DEVELOPMENT-NOTES.md`](DEVELOPMENT-NOTES.md)
 >

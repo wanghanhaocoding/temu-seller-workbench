@@ -86,6 +86,22 @@ const missingLabels = liveTasks.map((t) => t.label).filter((l) => !doc1.includes
 ok('任务中心文档覆盖全部任务类型', missingLabels.length === 0, missingLabels.length ? '文档缺: ' + missingLabels.join(', ') : '');
 ok('文档标「下架商品」为可用', /下架商品 \| ✅ \*\*可用\*\*/.test(doc1));
 
+// 使用手册（docs/USER-MANUAL.md）也要盖全任务类型。
+// 为什么单独守：这本是「我要做 X 该点哪里」的手册，任务清单漂了就等于手册在说谎——
+// 而它不像 API 那样有代码可自动对照，因此必须专门盯。
+const MANUAL = 'docs/USER-MANUAL.md';
+const manualText = fs.existsSync(MANUAL) ? fs.readFileSync(MANUAL, 'utf8') : '';
+ok(`使用手册存在（${MANUAL}）`, !!manualText, manualText ? '' : '文件缺失');
+const manualMissing = manualText ? liveTasks.map((t) => t.label).filter((l) => !manualText.includes(l)) : [];
+ok('使用手册覆盖全部任务类型', !!manualText && manualMissing.length === 0,
+  manualMissing.length ? '手册缺: ' + manualMissing.join(', ') : '');
+// 手册里写的确认令牌必须与任务定义一致（写错了会让人真执行时卡在“令牌不对”）
+const tokenMismatch = liveTasks
+  .filter((t) => t.confirmToken && manualText.includes(`\`${t.label}\``))
+  .filter((t) => !manualText.includes(t.confirmToken));
+ok('使用手册里的确认令牌与代码一致', tokenMismatch.length === 0,
+  tokenMismatch.length ? '手册缺令牌: ' + tokenMismatch.map((t) => `${t.label}=${t.confirmToken}`).join(', ') : '');
+
 // 竞品对照表的「我方状态」列防漂移：15 个 tab 行里未接入必须恰好 2 个并写明原因，
 // 且不允许再出现裸的「待接入/待抓包」（那些词已过时，会让人误以为还没动）。
 //

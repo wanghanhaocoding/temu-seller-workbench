@@ -6,10 +6,11 @@
 
 ---
 
-## 知识库（先看这两篇）
+## 知识库（按需翻阅）
 
 | 文档 | 内容 |
 |---|---|
+| [`docs/USER-MANUAL.md`](docs/USER-MANUAL.md) | **使用手册（怎么用）**：启动/停止、界面地图、第一次使用、按「我要做什么」找的日常操作、演练 vs 真执行、常见问题、安全须知 |
 | [`docs/FEATURES-OUR-TOOL.md`](docs/FEATURES-OUR-TOOL.md) | **本工具的功能手册**：架构、访问控制、功能模块、API 一览、数据模型与字段语义、实测约束与坑、运维手册、如何新增一个任务 |
 | [`docs/FEATURES-COMPETITOR.md`](docs/FEATURES-COMPETITOR.md) | **竞品（淘金出海）功能拆解**：15 个任务 tab 的行为/接口/复刻状态/风险、可抄的接口清单、接口解码配方、复刻优先级 |
 | [`docs/THIRD-PARTY-TOOLS.md`](docs/THIRD-PARTY-TOOLS.md) | **第三方工具调研**：市面"直接可用"的 Temu 工具（插件档/ERP 档/开源档）、三个坑、推荐组合（分工而非替换） |
