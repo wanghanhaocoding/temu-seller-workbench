@@ -24,6 +24,7 @@ import {
   clearInstanceLedger,
   closeBrowserViaCdp,
   isInstanceCongruent,
+  profileHolderPids,
   readInstanceLedger,
   writeInstanceLedger,
 } from './server/browser-instance.mjs';
@@ -46,7 +47,12 @@ const FP = deriveFingerprint({ mallId: process.env.TEMU_MALL_ID || path.basename
 const PORT = Number(process.env.CDP_PORT ?? 9224);
 const LOGIN_URL = 'https://seller.kuajingmaihuo.com/login';
 
-const CRED_FILE = path.resolve('data/credentials.json');
+// 凭据来源：默认全局 data/credentials.json；调用方可以传一个**临时凭据文件**进来
+// （TEMU_CRED_FILE）—— 这样就能“用某一行的账号密码登录”，而且**密码不进命令行**
+// （命令行会出现在进程列表里，能被同机器其他进程看到）。
+const CRED_FILE = process.env.TEMU_CRED_FILE
+  ? path.resolve(process.env.TEMU_CRED_FILE)
+  : path.resolve('data/credentials.json');
 const SESSION_FILE = path.resolve('data/session.json');
 
 const log = (s) => console.log(s);
@@ -113,6 +119,16 @@ if (await cdpAlive(PORT)) {
     launch();
   }
 } else {
+  // 端口空闲 ≠ profile 空闲：`--keep-open` 留下的窗口 / 崩溃残留可能还占着 `--user-data-dir`
+  // 却没有调试端口。此时 Chromium 会把启动请求**交给已有实例后自己退出**，端口永远起不来，
+  // 而调用方只能看到一句「浏览器启动失败」—— 真正原因完全不出现（实测踩到）。
+  // 所以先把「谁占着这个 profile」查出来，让它失败在真正的原因上。
+  const holders = profileHolderPids(PROFILE);
+  if (holders.length) {
+    console.error(`❌ 该店铺的浏览器已在运行（PID ${holders.join(', ')}）但没有调试端口，无法复用也无法接管。`);
+    console.error(`   请手动关掉那个 Chromium 窗口（profile: ${PROFILE}），或直接结束这些进程后重试。`);
+    process.exit(1);
+  }
   launch();
 }
 
@@ -125,7 +141,18 @@ for (let i = 0; i < 40; i++) {
     ready = true; break;
   } catch {}
 }
-if (!ready) { console.error('❌ 浏览器启动失败'); process.exit(1); }
+if (!ready) {
+  // 启动后端口仍未就绪 —— 最常见的原因就是上面那种「已有实例接管了」；
+  // 复查一次，把真正的原因说出来，而不是只丢一句“浏览器启动失败”。
+  const holders = profileHolderPids(PROFILE);
+  if (holders.length) {
+    console.error(`❌ 浏览器启动失败：profile 已被另一个实例占用（PID ${holders.join(', ')}，没有调试端口）。`);
+    console.error(`   请关掉那个 Chromium 窗口（profile: ${PROFILE}）后重试。`);
+  } else {
+    console.error('❌ 浏览器启动失败');
+  }
+  process.exit(1);
+}
 log('  就绪');
 
 // ── CDP ─────────────────────────────────────────────
@@ -272,7 +299,9 @@ const gl = await exchangeToGlobal(code, mall.uniqueId, { proxy: PROXY_SERVER });
 
 fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
 fs.writeFileSync(SESSION_FILE, JSON.stringify({
-  profile: { userId: info.userId, mallId: mall.mallId, mallName: mall.mallName },
+  // loginName = 本次登录用的手机号。记下来是为了回答“当前会话属于哪个账号”——
+  // 账号页的「登录」靠它做前置校验，避免拿 B 账号的凭据登进 A 店铺的 profile（串店）。
+  profile: { userId: info.userId, mallId: mall.mallId, mallName: mall.mallName, loginName: cred.loginName },
   chinaCookie: cookieHeader,
   globalCookie: [...gl.cookies, `mallid=${mall.mallId}`].join('; '),
   savedAt: new Date().toISOString(),

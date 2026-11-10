@@ -36,6 +36,8 @@ import {
 import { probeExitIp, compareExitIp } from './proxy-exit.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** 仓库 data/ 目录（与 session-manager / db 模块同一约定） */
+const DATA_DIR = path.join(ROOT, 'data');
 
 const CHROME = process.env.CHROME_PATH
   ?? 'C:/Users/wanghanhao/AppData/Local/Chromium/Application/chrome.exe';
@@ -148,8 +150,24 @@ export function loginStatus() {
 }
 
 /** 起一次登录；已在跑则拒绝，避免两个窗口抢同一个 profile */
-export async function startLogin({ mallId = null } = {}) {
+export async function startLogin({ mallId = null, credentials = null } = {}) {
   if (login.running) return { started: false, reason: '登录正在进行中' };
+
+  // 调用方给了凭据 → 写一个**临时凭据文件**供 auto-login 读，跑完即删。
+  // 为什么不走命令行参数：命令行会出现在进程列表里，密码等同明文广播。
+  let credFile = null;
+  if (credentials?.loginName && credentials?.password) {
+    credFile = path.join(DATA_DIR, `.cred-${process.pid}-${Date.now()}.json`);
+    await fs.promises.mkdir(path.dirname(credFile), { recursive: true });
+    await fs.promises.writeFile(credFile,
+      JSON.stringify({ loginName: credentials.loginName, password: credentials.password }),
+      { mode: 0o600 });
+  }
+  const dropCredFile = () => {
+    if (!credFile) return;
+    try { fs.unlinkSync(credFile); } catch { /* 已删/拿不到都不影响登录结果 */ }
+    credFile = null;
+  };
 
   const profileDir = profileDirFor(mallId);
   let proxyServer = null;
@@ -186,6 +204,7 @@ export async function startLogin({ mallId = null } = {}) {
       TEMU_PROXY_COUNTRY: country,
       ...(mallId ? { TEMU_MALL_ID: String(mallId) } : {}),
       ...(proxyServer ? { TEMU_PROXY_SERVER: proxyServer } : {}),
+      ...(credFile ? { TEMU_CRED_FILE: credFile } : {}),
     },
   });
 
@@ -204,6 +223,7 @@ export async function startLogin({ mallId = null } = {}) {
     login.exitCode = -1;
   });
   child.on('close', (code) => {
+    dropCredFile();
     login.running = false;
     login.exitCode = code;
     login.finishedAt = Date.now();

@@ -58,6 +58,14 @@ export function checkAccount(id) {
   return http.post(`/api/accounts/${id}/check`);
 }
 
+/**
+ * 用该账号**自己的账号/密码**登录（凭据由后端按 id 从库里取，前端不接触密码）。
+ * 期 1 fail-closed：若该账号不是当前会话的账号，后端回 409 并说明原因（防串店）。
+ */
+export function loginAccount(id) {
+  return http.post(`/api/accounts/${id}/login`);
+}
+
 /** 绑定店铺（一账号多店；一个店铺同时只属于一个账号，换绑即从旧账号移走） */
 export function bindAccountMall(id, body) {
   return http.post(`/api/accounts/${id}/bind-mall`, body);

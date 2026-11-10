@@ -20,6 +20,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -133,4 +134,47 @@ export async function closeBrowserViaCdp(port, { timeoutMs = 12000 } = {}) {
     await sleep(300);
   }
   return !(await cdpAlive(port, 800));
+}
+
+/**
+ * 找出**正在使用该 profile 的浏览器主进程**（排除 `--type=*` 子进程）。
+ *
+ * 为什么需要它：**CDP 端口空闲 ≠ profile 空闲**。`--keep-open` 留下的窗口、或崩溃残留，
+ * 都可能还占着 `--user-data-dir` 却没有调试端口。此时 Chromium 会把新的启动请求
+ * **交给已有实例后自己退出** → 端口永远起不来 → 调用方只看到一句「启动失败」，
+ * 真正原因完全不出现（实测踩到：10 个子进程占着 profile，报的却是「浏览器启动失败」）。
+ *
+ * 这种情况下没有端口可走 CDP，只能靠进程命令行认领 —— 这是本模块**唯一**按 pid 认领的场景。
+ * 非 Windows 返回空数组（本工具目前只在 Windows 上用）。
+ */
+export function profileHolderPids(profileDir) {
+  // 分隔符归一后再比：调用方可能传正斜杠（path.resolve 在 Windows 上是反斜杠），
+  // 而命令行里是启动时传进去的那个形式 —— 不归一就会出现“明明占着却查不到”的假阴性。
+  const norm = (s) => String(s ?? '').trim().replace(/\\/g, '/').toLowerCase();
+  const needle = norm(profileDir);
+  if (process.platform !== 'win32' || !needle) return [];
+  try {
+    const out = execFileSync('powershell', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      'Get-CimInstance Win32_Process -Filter "Name=\'chrome.exe\'"'
+      + ' | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }',
+    ], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024 });
+
+    const pids = [];
+    for (const line of out.split(/\r?\n/)) {
+      const sep = line.indexOf('|');
+      if (sep < 0) continue;
+      const pid = Number(line.slice(0, sep));
+      const cmd = line.slice(sep + 1).toLowerCase();
+      if (cmd.includes('--type=')) continue;          // 渲染/工具子进程随主进程退出
+      const m = cmd.match(/--user-data-dir=("[^"]*"|\S+)/);
+      if (!m) continue;
+      // **精确相等**，不用 includes：否则 `...\7009` 会错配 `...\70091`
+      if (norm(m[1].replace(/^"/, '').replace(/"$/, '')) !== needle) continue;
+      if (Number.isInteger(pid) && pid > 0) pids.push(pid);
+    }
+    return pids;
+  } catch {
+    return [];   // 查不到就不拦（但不能因此说“没事”，调用方只用它区分报错措辞）
+  }
 }

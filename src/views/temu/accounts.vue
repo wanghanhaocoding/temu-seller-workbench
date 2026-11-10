@@ -44,9 +44,6 @@
             @click="openBatchProxy"
           >IP隔离</a-button>
           <a-button :loading="loading" @click="reload()">刷新</a-button>
-          <!-- 登录从顶栏搬到这里：它登的是「当前正在使用的店铺」，与上面账目记录无关，
-               所以不能只靠行操作的「登录」（那个有期 1 限制，且 accounts 表可能是空的）。 -->
-          <TemuLogin ref="loginRef" @logged-in="load" />
         </a-space>
         <span class="toolbar-hint">
           共 {{ total }} 个账号
@@ -143,12 +140,14 @@
         <a-form-item label="备注">
           <a-input v-model:value="form.note" placeholder="请输入备注" />
         </a-form-item>
+        <!-- 字段顺序对齐竞品「修改Temu账号」：是否启用 在 是否自动重登 **之前**。
+             放最后会被弹窗滚动区截掉，看起来就像「少了是否启用」。 -->
+        <a-form-item v-if="editingId" label="是否启用">
+          <a-select v-model:value="form.enabled" :options="yesNoOptions" style="width: 100%" />
+        </a-form-item>
         <a-form-item label="是否自动重登">
           <a-select v-model:value="form.autoRelogin" :options="yesNoOptions" style="width: 100%" />
           <div class="field-hint">期 1 只记录该开关；调度未实现（期 3）。</div>
-        </a-form-item>
-        <a-form-item v-if="editingId" label="是否启用">
-          <a-select v-model:value="form.enabled" :options="yesNoOptions" style="width: 100%" />
         </a-form-item>
       </a-form>
     </a-modal>
@@ -193,6 +192,11 @@
       </a-form>
     </a-modal>
 
+    <!-- 登录：工具栏**不放按钮**（竞品的工具栏也没有 —— 登录是行操作）。
+         这里只挂一个 hide-button 的实例，把「进度浮窗 + start()」借给行操作的「登录」用，
+         否则 session 过期后就没有任何登录入口了。 -->
+    <TemuLogin ref="loginRef" hide-button @logged-in="load" />
+
     <!-- IP 隔离（复用既有弹窗，不另起一套） -->
     <ProxyIsolationModal
       v-model:open="proxyOpen"
@@ -209,7 +213,7 @@ import { Modal, message } from 'ant-design-vue';
 import { fetchSession } from '@/api/temu';
 import {
   accountMeta, listAccounts, createAccount, updateAccount, deleteAccounts,
-  checkAccount, bindAccountMall, unbindAccountMall,
+  checkAccount, bindAccountMall, unbindAccountMall, loginAccount,
 } from '@/api/accounts';
 import ProxyIsolationModal from '@/components/ProxyIsolationModal.vue';
 import TemuLogin from '@/components/TemuLogin.vue';
@@ -228,7 +232,6 @@ const selectedRowKeys = ref([]);
 const saving = ref(false);
 /** 工具栏登录组件实例：行操作的「登录」复用它，保证进度浮窗只有一份 */
 const loginRef = ref(null);
-
 /** 「未检测」必须与「离线」分开显示 —— 三态合并成一个灰点就再也分不出「查不了」和「不行」 */
 function onlineView(record) {
   if (record.online === true) return { color: 'green', label: '在线' };
@@ -395,20 +398,22 @@ async function doCheck(record) {
  * 登录：期 1 **只能登录「正在使用的那个店铺」** —— POST /api/login 不接受 accountId。
  * 所以这里必须如实分流，不能给一个看起来能点、点了没用的按钮。
  */
-async function doLogin(record) {
-  const bound = (record.malls ?? []).map((m) => String(m.mallId));
-  const isActive = meta.activeMallId && bound.includes(String(meta.activeMallId));
-  if (!isActive) {
+/**
+ * 行操作「登录」= 用**这一行自己的账号与密码**登录（凭据在后端按 id 取，前端不接触密码）。
+ *
+ * 不像从前那样先弹一个“将要登录的是当前店铺”的确认框 —— 语义已经对齐，现在真的登这个账号。
+ * 期 1 fail-closed：若该账号不是当前会话的账号，后端回 409（防串店），由组件崱出原因。
+ */
+function doLogin(record) {
+  if (!record.hasPassword) {
     Modal.info({
-      title: `账号 #${record.id} 暂不能在期 1 登录`,
-      content: bound.length
-        ? `当前后端只服务一个店铺（${meta.activeMallId ?? '未知'}），该账号绑定的都不是它。多账号登录需要期 2 的多会话支持。`
-        : '该账号还没有绑定店铺。请先「绑定店铺」，且绑定的必须是当前正在使用的那个店铺。',
+      title: `账号 #${record.id} 还没存密码`,
+      content: '行「登录」用的是该账号自己的账号+密码。请先点「修改」把密码填上，再回来登录。',
     });
     return;
   }
-  // 复用工具栏那个登录实例 —— 这样进度浮窗只有一份，不会两条链路各写一遍
-  loginRef.value?.start();
+  // 交给登录组件：它负责进度浮窗与轮询（凭据不出前端）
+  loginRef.value?.startWith(() => loginAccount(record.id));
 }
 
 // ── 绑定店铺 ────────────────────────────────────────────

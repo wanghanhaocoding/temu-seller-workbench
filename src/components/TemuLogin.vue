@@ -1,6 +1,7 @@
 <template>
   <span class="temu-login">
     <a-button
+      v-if="!hideButton"
       :size="size"
       :type="type"
       :ghost="ghost"
@@ -49,6 +50,12 @@ const props = defineProps({
   type: { type: String, default: 'primary' },
   ghost: { type: Boolean, default: true },
   label: { type: String, default: '登录 Temu' },
+  /**
+   * 只当“进度浮窗 + 编程式入口”用，不渲染按钮。
+   * 场景：登录在竞品里是**行操作**（工具栏没有登录按钮），但我们仍需要那个浮窗与
+   * `start()` 给行操作复用 —— 不然 session 过期后就没有任何登录入口了。
+   */
+  hideButton: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['logged-in', 'failed']);
@@ -72,6 +79,32 @@ const loginTitle = computed(() => {
   if (login.value.exitCode === null) return 'Temu 登录';
   return 'Temu 登录失败';
 });
+
+/**
+ * 由父级提供一个「启动登录」的函数（返回 `{started, reason}`），组件负责浮窗与轮询。
+ *
+ * 为什么不让组件自己调具体接口：TemuLogin 只该管“按钮 + 进度浮窗 + 轮询”，
+ * 至于“用当前店铺登录”还是“用某个账号的账密登录”，那是调用方的事（不重复两份 UI）。
+ */
+async function startWith(starter) {
+  open.value = true;
+  try {
+    const r = await starter();
+    if (!r || r.started === false) {
+      message.warning(r?.reason ?? '未能启动登录');
+      open.value = false;
+      return false;
+    }
+  } catch (e) {
+    message.error(e.message);
+    open.value = false;
+    return false;
+  }
+  login.value = { running: true, exitCode: null, log: ['已启动登录窗口…'] };
+  clearTimeout(pollTimer);
+  poll();
+  return true;
+}
 
 async function start() {
   open.value = true;
@@ -122,8 +155,9 @@ function poll() {
 
 onBeforeUnmount(() => { clearTimeout(pollTimer); clearTimeout(hideTimer); });
 
-// 供父级（如账号页行操作的「登录」）复用同一个实例，从而共享进度浮窗
-defineExpose({ start });
+// 供父级复用同一个实例：`start()` = 登录当前店铺；`startWith(fn)` = 由父级指定怎么启动
+// （账号页行操作走的就是后者 —— 用该行的账号密码）。
+defineExpose({ start, startWith });
 </script>
 
 <style scoped>

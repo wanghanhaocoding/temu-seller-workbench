@@ -20,7 +20,7 @@ import { checkThrottle, recordCollect, markBanned, throttleStatus, clearBan } fr
 import { SOURCES, getSource, buildUrl, EXTRACT_ITEMS, isThrottled } from './sources.mjs';
 import { parseSales, parsePrice } from './num.mjs';
 import { fullAnalytics } from './analytics-api.mjs';
-import { createSessionClient } from './session-manager.mjs';
+import { createSessionClient, readSession } from './session-manager.mjs';
 import { startLogin, loginStatus, openShop, profileDirFor, verifyProxyExit } from './temu-browser.mjs';
 import { queryProducts, categoryStats, productStats, exportProducts, setRemoveStatus, lookupProduct, mapLiveRow, distribution, SALE_STATUS_VALUES, queryViolations, violationStats } from './product-db.mjs';
 import { runSync } from './product-sync-core.mjs';
@@ -61,7 +61,7 @@ import { probeProxyQuality } from './proxy-quality.mjs';
 import {
   ACCOUNT_ONLINE_STATES,
   listAccounts, getAccount, createAccount, updateAccount, deleteAccounts,
-  bindMall, unbindMall, recordAccountCheck,
+  bindMall, unbindMall, recordAccountCheck, getAccountCredential,
 } from './account-db.mjs';
 import {
   POINTS_PER_YUAN, POINTS_PER_IP_MONTH, PLAN_CYCLES, MAX_PURCHASE_QTY,
@@ -422,6 +422,25 @@ function withDbErrors(fn) {
     return fn();
   } catch (e) {
     throw mapDbError(e);
+  }
+}
+
+/**
+ * 当前会话属于哪个账号（手机号）。
+ *
+ * 来源优先级：登录时写进 `session.profile.loginName` 的实测值 → 旧会话回退读全局凭据文件的 loginName。
+ * 两者都没有 = **未知**（此时不能断言会话属于谁）。
+ */
+function currentSessionLoginName() {
+  try {
+    const s = readSession();
+    if (s?.profile?.loginName) return String(s.profile.loginName);
+  } catch { /* 会话读不到就当未知 */ }
+  try {
+    const cred = JSON.parse(fs.readFileSync(path.join('data', 'credentials.json'), 'utf8'));
+    return cred?.loginName ? String(cred.loginName) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -2220,6 +2239,41 @@ const routes = {
 
   async 'POST /api/accounts/:id/bind-mall'(url, params, body) {
     return bindMall(params.id, { mallId: body?.mallId, mallName: body?.mallName });
+  },
+
+  /**
+   * 用**该账号自己的账号/密码**登录。
+   *
+   * ⚠ 期 1 的边界（刻意 fail-closed）：后端只服务一个店铺（MALL_ID），登录用的浏览器 profile
+   * 也是按那个**店铺**分的（`userData/<mallId>`）。如果拿**另一个账号**的凭据登进去，会出现
+   * 「B 的登录态写进 A 的 profile，请求带着 B 的身份走 A 的代理与指纹」—— 正是防关联设计最怕的
+   * 串店。所以登录前先校验「这一行就是当前会话的账号」，不匹配直接拒绝并把原因说清楚。
+   * 跨账号切换属于期 2（会话按账号存 + 解除 MALL_ID 硬编码）。
+   */
+  async 'POST /api/accounts/:id/login'(url, params) {
+    const acc = getAccount(params.id);
+    if (!acc) throw new ApiError(404, `账号不存在：${params.id}`);
+    if (!acc.hasPassword) {
+      throw new ApiError(400, `账号 #${acc.id} 还没存密码，无法用它登录。请先「修改」把密码填上。`);
+    }
+
+    const current = currentSessionLoginName();
+    if (current && String(current) !== String(acc.account)) {
+      throw new ApiError(409,
+        `当前会话的账号是 ${current}，而这一行是 ${acc.account}。期 1 的后端只服务一个店铺，`
+        + '用另一个账号登录会把它的登录态写进本店铺的 profile，并让请求带着它的身份走本店铺的代理与指纹'
+        + '（这就是串店）。已阻止 —— 跨账号登录需要期 2（会话按账号存 + 解除 MALL_ID 硬编码）。');
+    }
+
+    const cred = getAccountCredential(acc.id);
+    if (!cred.password) throw new ApiError(400, `账号 #${acc.id} 的密码为空，无法用它登录`);
+
+    const r = await startLogin({
+      mallId: MALL_ID,
+      credentials: { loginName: cred.account, password: cred.password },
+    });
+    // 不回显任何凭据；只告诉调用方“用的哪个账号”与“登录前会话属于谁”（null = 未知）
+    return { ...r, loginAs: cred.account, sessionAccountBefore: current };
   },
 
   async 'POST /api/accounts/unbind-mall'(url, params, body) {

@@ -461,4 +461,19 @@ export function recordAccountCheck(id, result = {}) {
   return getAccount(n);
 }
 
+/**
+ * 取某账号的**可用登录凭据**（仅给登录流程用）。
+ *
+ * ⚠ 这是全仓唯一会把凭据原文交出去的出口，两条纪律：
+ *   1) **绝不经路由返回给前端**（路由只回 `hasPassword` / `hasCookie`）；
+ *   2) 调用方用完即弃 —— 不打印、不落日志、不写进任何产物。
+ * 没有它就无法实现「用这一行的账号密码登录」。
+ */
+export function getAccountCredential(id) {
+  const n = requirePositiveIntId(id);
+  const r = db.prepare('SELECT account, password FROM accounts WHERE id = ?').get(n);
+  if (!r) throw notFound(`[account] 账号不存在：${n}`);
+  return { account: r.account, password: r.password ?? null };
+}
+
 export { db as accountDb, DB_PATH as ACCOUNT_DB_PATH };
