@@ -76,6 +76,8 @@ import {
   PictureOutlined,
   AppstoreOutlined,
   ExperimentOutlined,
+  InboxOutlined,
+  BarChartOutlined,
 } from '@ant-design/icons-vue';
 
 const userName = 'wanghanhao';
@@ -103,7 +105,9 @@ function onTopClick({ key }) {
 
 /** 侧栏切换 */
 function onSideClick({ key }) {
-  if (key === 'account') router.push('/temu/accounts');
+  if (key === 'collectBox') router.push('/collect');
+  else if (key === 'collectAnalytics') router.push('/collect/analytics');
+  else if (key === 'account') router.push('/temu/accounts');
   else if (key === 'price') router.push('/price');
   else if (key === 'mall') router.push('/temu/mall');
   else if (key === 'products') router.push('/temu/products');
@@ -121,7 +125,9 @@ watch(
     else if (p.startsWith('/pod')) topSelected.value = ['aiDraw'];
     else if (p.startsWith('/temu') || p.startsWith('/price')) topSelected.value = ['temu'];
 
-    if (p.startsWith('/pod/sensenova')) sideSelected.value = ['sensenova'];
+    if (p.startsWith('/collect/analytics')) sideSelected.value = ['collectAnalytics'];
+    else if (p.startsWith('/collect')) sideSelected.value = ['collectBox'];
+    else if (p.startsWith('/pod/sensenova')) sideSelected.value = ['sensenova'];
     else if (p.startsWith('/pod')) sideSelected.value = ['pod'];
     else if (p.startsWith('/price')) sideSelected.value = ['price'];
     else if (p.startsWith('/temu/accounts')) sideSelected.value = ['account'];
@@ -134,6 +140,14 @@ watch(
 );
 
 const sideMenuItems = computed(() => {
+  // 采集商品也是自己一块（本地采集库，不依赖 Temu 登录态）：侧栏给「采集箱 / 选品分析」。
+  // 竞品这一页的左栏就是单项「采集箱」，此前这里没有分支，结果挂着 Temu 那组菜单。
+  if (topSelected.value.includes('collect')) {
+    return [
+      { key: 'collectBox', icon: () => h(InboxOutlined), label: '采集箱' },
+      { key: 'collectAnalytics', icon: () => h(BarChartOutlined), label: '选品分析' },
+    ];
+  }
   // AI设计是自己一块：它不碰 Temu 平台（不依赖登录态），侧栏就不该混进店铺/商品那几项
   if (topSelected.value.includes('aiDraw')) {
     return [

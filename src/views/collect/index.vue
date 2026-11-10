@@ -139,6 +139,18 @@
       <!-- ══ ② 状态页签 + 工具栏 + 表格 ══ -->
       <a-card :bordered="false">
         <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
+          <!-- 页签区右侧：对齐竞品的「共 N 条 … 采集插件」。
+               竞品那句是「缓存 5 分钟，数量可能延迟」—— 本页**没有**缓存（每次按当前筛选实拉），
+               所以只写真实情况；不照抄那句。--> 
+          <template #rightExtra>
+            <div class="tabs-extra">
+              <span>共 <b>{{ total }}</b> 条</span>
+              <a-divider type="vertical" />
+              <span>实时值（本页不缓存数字）</span>
+              <a-divider type="vertical" />
+              <a @click="pluginOpen = true">采集插件</a>
+            </div>
+          </template>
           <a-tab-pane v-for="t in STATUS_TABS" :key="t.key">
             <template #tab>
               <a-tooltip :title="t.tip">{{ tabLabel(t) }}</a-tooltip>
@@ -158,9 +170,9 @@
           </span>
         </div>
 
-        <!-- 工具栏：对齐竞品 8 个按钮；安全控制（演练|真执行）与「批量发布」并排 -->
+        <!-- 工具栏：对齐竞品按钮集；安全控制（演练|真执行）与「批量发布」并排。
+             竞品这一行没有文字标签，故去掉「批量操作」前缀；右侧图标组只放真的能用的（刷新）。 -->
         <div class="toolbar">
-          <span class="toolbar-label">批量操作</span>
           <a-space wrap>
             <a-button :disabled="!selectedIds.length" @click="openTplModal(selectedRows)">引用模板</a-button>
             <a-button :disabled="!selectedIds.length" @click="openMallModal(selectedRows)">选择店铺</a-button>
@@ -182,6 +194,11 @@
             </a-button>
             <a-button type="primary" ghost @click="openTemplateManage">商品模板管理</a-button>
           </a-space>
+          <span class="toolbar-icons">
+            <a-tooltip title="刷新列表与发布状态">
+              <a-button type="text" @click="handleRefresh"><ReloadOutlined /></a-button>
+            </a-tooltip>
+          </span>
         </div>
 
         <!-- 表格：列集对齐竞品（复选框 / ID / 商品信息 / 侵权状态 / 销量 /
@@ -379,6 +396,41 @@
             : '这条没有采到轮播图'"
         />
       </a-spin>
+    </a-modal>
+
+    <!-- ── 弹窗：采集插件（安装引导；对齐竞品页签区右侧的「采集插件」入口）──
+         内容全部取自 extension/collect-assistant/README.md。**不写扩展 ID**：那个值在
+         api-server.mjs 里已有一份（CORS 白名单用），这里再写一份必然漂。 -->
+    <a-modal v-model:open="pluginOpen" title="采集插件（自有采集箱）" :footer="null" width="640">
+      <p>
+        采集走本机浏览器扩展 <code>extension/collect-assistant</code>（MV3）：在 Temu 商品页读页面已加载的
+        <code>window.rawData</code>，把详情发到<b>本机后端</b>（<code>127.0.0.1:8787</code>）—— 不经过任何第三方服务器。
+      </p>
+      <a-steps direction="vertical" size="small">
+        <a-step
+          title="打开扩展管理页"
+          description="Chrome：地址栏输入 chrome://extensions（Edge 是 edge://extensions）"
+        />
+        <a-step title="打开右上角「开发者模式」" />
+        <a-step
+          title="点「加载已解压的扩展程序」"
+          description="选本工具目录下的 extension/collect-assistant（整个文件夹，里面直接就有 manifest.json，别只选到它的子目录）"
+        />
+        <a-step
+          title="打开一个 Temu 商品页"
+          description="页面右上角出现可拖拽面板，标题即扩展名，点「采集」即可"
+        />
+      </a-steps>
+      <a-alert
+        type="info"
+        show-icon
+        style="margin-top: 8px"
+        message="平台侧限流"
+        description="最小间隔 3 分钟 / 每小时 6 次 / 每天 30 次。重复采同一条会显示「已在采集箱，已跳过」（本地预检，不消耗次数）。"
+      />
+      <div class="hint" style="margin-top: 8px">
+        面板没出现时：回 <code>chrome://extensions</code> 点该扩展的「刷新」—— 改了扩展代码必须刷新才生效。
+      </div>
     </a-modal>
 
     <!-- ── 弹窗：批量编辑（W7 重做）──────────────────────────────
@@ -848,6 +900,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
+import { ReloadOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
 import {
   fetchCollectedGoods,
@@ -1017,6 +1070,14 @@ const rowSelection = computed(() => ({
 }));
 
 const columns = [
+  {
+    title: '序号',
+    dataIndex: 'seq',
+    key: 'seq',
+    width: 90,
+    // 本机行号，不是 Temu 的东西 —— 表头 hover 说明，免得被当成平台 ID
+    customHeaderCell: () => ({ title: '本机库内行号（rowid）：只在这台机器上有意义，与 Temu 无关' }),
+  },
   { title: 'ID', dataIndex: 'goodsId', key: 'goodsId', width: 150 },
   { title: '商品信息', key: 'goods', width: 380 },
   { title: '侵权状态', key: 'infringement', width: 110 },
@@ -1195,6 +1256,14 @@ const emptyText = computed(() => {
   const n = statusIndex.value?.counts?.[activeTab.value];
   return `「${t?.label ?? activeTab.value}」当前无数据（合并态计数 ${n == null ? '未取到' : n}）`;
 });
+
+/** 采集插件安装引导弹窗（页签区右侧入口）*/
+const pluginOpen = ref(false);
+
+/** 表格右上「刷新」：与切页签同一条路径（合并态先刷，再按合并态取数），但不重置页码 */
+function handleRefresh() {
+  loadPublishStates().finally(loadData);
+}
 
 function onTabChange(key) {
   activeTab.value = key;
@@ -2557,9 +2626,20 @@ onUnmounted(() => {
   margin-bottom: 12px;
 }
 
-.toolbar-label {
-  font-weight: 600;
-  color: #262626;
+/* 按钮集靠左，图标组靠右（对齐竞品：工具栏右侧那组小图标）*/
+.toolbar > .ant-space { flex: 1; min-width: 0; }
+
+.toolbar-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 页签行右侧：共 N 条 · 实时值 · 采集插件 */
+.tabs-extra {
+  padding-right: 4px;
+  font-size: 13px;
+  color: #595959;
 }
 
 .toolbar-mode {

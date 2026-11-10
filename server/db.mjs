@@ -1177,6 +1177,9 @@ function mapCollectedRow(r) {
     firstSeen: r.first_seen,
     lastSeen: r.last_seen,
     hasDetail: r.detail_json != null,
+    // 本地行号（rowid）：只是「本机库里的第几行」，与 Temu 无关；删过行会不连续。
+    // 用途：列表首列显示短序号（对齐竞品观感）—— 15 位 goods_id 一眼分不清。
+    seq: r.seq ?? null,
     // 采集箱扩展列（T1 新增字段；旧字段与语义一字未改，老调用方不受影响）
     refTemplateId: r.ref_template_id ?? null,
     groupId: r.group_id ?? null,
@@ -1323,8 +1326,10 @@ export function queryGoods(opts = {}) {
 
   const total = db.prepare(`SELECT COUNT(*) AS n FROM collected_goods ${whereSql}`).get(params).n;
 
+  // rowid 当作「序号」一并带出（前端那列表头显示本地行号）：不改表结构、不动写入路径、
+  // 也不需要回填 —— 本库没有自增主键（主键就是 goods_id），rowid 是本机现成的行号。
   const rows = db.prepare(`
-    SELECT * FROM collected_goods ${whereSql} ${orderSql} LIMIT @limit OFFSET @offset
+    SELECT *, rowid AS seq FROM collected_goods ${whereSql} ${orderSql} LIMIT @limit OFFSET @offset
   `).all({ ...params, limit: size, offset: (page - 1) * size });
 
   return {
