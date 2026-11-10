@@ -296,6 +296,7 @@ import { ref, reactive, computed, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { InboxOutlined } from '@ant-design/icons-vue';
 import * as api from '@/api/proxy';
+import { createLatestGuard } from '@/utils/latest';
 import ProxyPurchaseModal from '@/components/ProxyPurchaseModal.vue';
 
 const props = defineProps({
@@ -449,7 +450,11 @@ function rangeParams(range, fromKey, toKey) {
   return out;
 }
 
+/** 列表加载的竞态守卫（见 src/utils/latest.js）：切 tab / 改筛选 / 点查询并发时旧响应不许覆盖新选择 */
+const loadGuard = createLatestGuard();
+
 async function reload(toPage) {
+  const seq = loadGuard.begin();
   if (toPage) page.value = toPage;
   loading.value = true;
   try {
@@ -465,6 +470,7 @@ async function reload(toPage) {
       page: page.value,
       size: size.value,
     });
+    if (!loadGuard.isLatest(seq)) return; // 期间又 reload 了 → 这批作废，不写任何状态
     rows.value = res.records ?? [];
     total.value = res.total ?? 0;
     stats.value = res.stats ?? stats.value;
@@ -474,9 +480,10 @@ async function reload(toPage) {
     const alive = new Set(rows.value.map((r) => r.id));
     selected.value = selected.value.filter((id) => alive.has(id));
   } catch (e) {
+    if (!loadGuard.isLatest(seq)) return;
     message.error(e?.message || '加载代理列表失败');
   } finally {
-    loading.value = false;
+    if (loadGuard.isLatest(seq)) loading.value = false;
   }
 }
 

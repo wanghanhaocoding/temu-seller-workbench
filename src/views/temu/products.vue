@@ -432,6 +432,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { createLatestGuard } from '@/utils/latest';
 import { Modal, message } from 'ant-design-vue';
 import TaskProgress from '@/components/TaskProgress.vue';
 import {
@@ -444,6 +445,8 @@ import {
 
 const route = useRoute();
 const loading = ref(false);
+/** 列表加载的竞态守卫（见 src/utils/latest.js）*/
+const loadGuard = createLatestGuard();
 const exporting = ref(false);
 const offlining = ref(false);
 const batchOpen = ref(false);
@@ -660,6 +663,7 @@ async function loadMeta() {
 }
 
 async function loadData() {
+  const seq = loadGuard.begin(); // 竞态守卫：旧响应不许覆盖新选择（见 src/utils/latest.js）
   loading.value = true;
   try {
     const r = await fetchProducts({
@@ -667,14 +671,16 @@ async function loadData() {
       size: pagination.size,
       ...currentParams(),
     });
+    if (!loadGuard.isLatest(seq)) return;
     items.value = r.items ?? [];
     total.value = r.total ?? 0;
   } catch (e) {
+    if (!loadGuard.isLatest(seq)) return;
     message.error('加载失败: ' + e.message);
     items.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (loadGuard.isLatest(seq)) loading.value = false;
   }
 }
 

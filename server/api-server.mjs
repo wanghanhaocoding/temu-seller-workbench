@@ -2553,6 +2553,9 @@ const server = http.createServer(async (req, res) => {
       ACCOUNT_NOT_FOUND: 404, ACCOUNT_ID_TAKEN: 409,
       // collect-carousel（轮播图编辑）：商品/详情缺失 404，入参不合法 400，图片过大 413
       CAROUSEL_NOT_FOUND: 404, CAROUSEL_INVALID: 400, IMAGE_TOO_LARGE: 413,
+      // throttle：限流状态文件损坏/结构不对 —— 409（自己的状态需要人来处理，不是服务端 bug），
+      // 映射成非 500 才能把「该删哪个文件」的原文透出（500 会被掩成「内部错误」）
+      THROTTLE_STATE_CORRUPT: 409,
     };
     const status = (e instanceof ApiError || e instanceof WorkbenchError || e instanceof SensenovaError)
       ? e.status

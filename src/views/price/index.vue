@@ -98,6 +98,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { fetchPriceCompare, fetchPriceCompareTabs, fetchPriceCompareDetail } from '@/api/temu';
+import { createLatestGuard } from '@/utils/latest';
 
 const loading = ref(false);
 const items = ref([]);
@@ -165,17 +166,23 @@ async function loadTabs() {
   }
 }
 
+/** 列表加载的竞态守卫（见 src/utils/latest.js）：切标签 + 翻页并发时旧响应不许覆盖新选择 */
+const loadGuard = createLatestGuard();
+
 async function loadData() {
+  const seq = loadGuard.begin();
   loading.value = true;
   try {
     const r = await fetchPriceCompare({ tab: currentTab.value, page: page.value, size: size.value });
+    if (!loadGuard.isLatest(seq)) return;
     items.value = r.items ?? [];
     if (r.tabs?.length) tabs.value = r.tabs;
   } catch (e) {
+    if (!loadGuard.isLatest(seq)) return;
     message.error('加载失败: ' + e.message);
     items.value = [];
   } finally {
-    loading.value = false;
+    if (loadGuard.isLatest(seq)) loading.value = false;
   }
 }
 

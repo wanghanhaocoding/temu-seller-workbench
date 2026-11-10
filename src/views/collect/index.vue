@@ -1058,6 +1058,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { ReloadOutlined, SettingOutlined, SwapOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
+import { createLatestGuard } from '@/utils/latest';
 import {
   fetchCollectedGoods,
   fetchCollectStats,
@@ -1404,6 +1405,8 @@ async function loadPublishStates() {
 }
 /** 状态集签名（只比态字符串与条数，用于「是否需重建索引」；不用于展示） */
 let publishStatesSig = '';
+/** 列表加载的竞态守卫（见 src/utils/latest.js）*/
+const loadGuard = createLatestGuard();
 /** 发布后延迟刷新的定时器句柄（卸载时要清，否则会在已卸载组件上回写状态）*/
 let statusRefreshTimer = null;
 function statesSignature(map) {
@@ -1602,33 +1605,42 @@ async function loadPendingRows(idx) {
 }
 
 async function loadData() {
+  // 竞态守卫：连续切页签 / 刷新 + 翻页时，**旧响应不许覆盖新选择**（否则会出现
+  // 「页签显示 A、表格内容是 B」，而且先完成者会把 loading 提前解除）。
+  const seq = loadGuard.begin();
   loading.value = true;
   try {
     if (activeTab.value === 'all') {
       const r = await fetchCollectedGoods(buildParams({ page: pagination.page, size: pagination.size }));
+      if (!loadGuard.isLatest(seq)) return;
       items.value = r.items ?? [];
       total.value = r.total ?? 0;
     } else {
       const idx = await buildStatusIndex();
+      if (!loadGuard.isLatest(seq)) return;
       const start = (pagination.page - 1) * pagination.size;
       if (activeTab.value === 'pending') {
         const rows = await loadPendingRows(idx);
+        if (!loadGuard.isLatest(seq)) return;
         items.value = rows.slice(start, start + pagination.size);
         // 行数 = 实际载入数（上限截断时页签计数仍是合并态真值，见页头上限提示），分页与行集一致
         total.value = rows.length;
       } else {
         const ids = idx.idsByTab[activeTab.value] ?? [];
         total.value = ids.length;
-        items.value = await fetchRowsByIds(ids.slice(start, start + pagination.size));
+        const rows = await fetchRowsByIds(ids.slice(start, start + pagination.size));
+        if (!loadGuard.isLatest(seq)) return;
+        items.value = rows;
       }
     }
     selectedIds.value = [];
   } catch (e) {
+    if (!loadGuard.isLatest(seq)) return; // 旧的失败也不许盖掉新请求的结果
     message.error('加载失败: ' + e.message, 8);
     items.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (loadGuard.isLatest(seq)) loading.value = false;
   }
 }
 

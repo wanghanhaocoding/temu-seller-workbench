@@ -194,6 +194,23 @@ node docs/audit/tools/check-contract-details.mjs   # → docs/audit/out/contract
 | `querySuggestSkcColorImage`（第 4 个网络端点） | 代码里出现但**未生成 `colorImageUrl`** | `server/publish-template-merge.mjs` 的 `manifest.warnings`（显式登记 deferred） |
 | `sizespec → createSizeSpec` 克隆 | 未做，`sizeTemplateIds` 沿用模板商品 | 同上 |
 
+### 5-D ⚠️ `publish-template-merge` 的 SKC/SKU 投影**双份真相**（**待你裁定**，本轮只登记不修）
+
+来源：本轮全量代码审查的 `ARCH-001`，且是**同一缺陷类第二次出现**（上一次见 2026-10-30 的采集发布 Run 评审）。
+
+**现象**：`publish-template-merge.mjs:754-755` 先 `for (const k of Object.keys(skcReq)) delete skcReq[k];` 把 builder 产出的 SKC 条目**删光**，再 `Object.assign(skcReq, {...})` 写自己那一套；而 `publish-builder.mjs:99-137` **仍在产出** `productSkcSpecList / productSkcCarouselImageI18nVOList / productSkcWhExtAttr / productSkuThumbUrlI18nVOList / productSkuSaleExtAttrReq` —— 后者的读值是 0。
+
+所以文件头声称的「builder 的详情侧 VO 键已被取代、不再是第二份真相」**在代码层不成立**：两家定义并存，唯一护栏是「长度相等 + 下标同序」（即 builder 与模板 `productSkcList` 的一维顺序映射这一**位置假设**）。builder 侧改投影或加过滤，本层不会感知（至多被长度门禁碰到一半）。
+
+**为什么不能只补注释**：第一次出现时就是靠注释声明「单一真相」的，第二次出现说明注释不构成约束。
+
+**两个候选方案（二选一，需设计决策）**：
+
+1. **builder 不再产出 SKC/SKU 投影** —— 单一真相落在 merge 侧，builder 只留顶层键。
+2. **merge 只读不改** —— 消费 builder 的骨架、只覆盖「肉」派生的值（即注释里原本声称的做法）。
+
+影响面：发布体是**真写平台**的（draft/save），错配会静默把某模板的规格/价格/图挂到别的商品上。配套的 `CORR-002`（模板/采集 SKU 靠位置对应）**已修**：现在按 id 或规格值元组显式匹配、匹配不上或歧义一律 throw。
+
 ---
 
 ## 6. 我方自建 / 替代（不在竞品里）

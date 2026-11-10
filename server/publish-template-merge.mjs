@@ -220,6 +220,12 @@ export function meatFromDetailJson(envelope, row = {}) {
     })),
     extCode: { value: envelope.extCode?.value ?? null, source: envelope.extCode?.source ?? null },
     dimensionsStatus: dw._status ?? null,
+    // 真实 fetchStatus 必须**带出来**：任务模块的第 2 道闸门（R-03 纵深防御，防注入实现绕过）
+    // 与写入清单的 manifest.fetchStatus 都读它。此前没带，于是那个字段在生产路径上恒为 null，
+    // 第 2 道闸门从不生效，而审计物（写入清单，每次真写前的唯一凭据）展示一个恒 null 的假值。
+    // 注意：envelope.provenance 的形状是 {readFrom, pathsUsed, notAvailable}，**不含** fetchStatus ——
+    // 不能拿它顶替。
+    fetchStatus: envelope.fetchStatus ?? null,
     provenance: envelope.provenance ?? {},
   };
 }
@@ -492,7 +498,7 @@ export async function buildMergedPayload({
   const manifest = {
     goodsId: meat.goodsId ?? null,
     templateProductId: templateProductId ?? null,
-    fetchStatus: meat.provenance?.fetchStatus ?? null,
+    fetchStatus: meat.fetchStatus ?? meat.provenance?.fetchStatus ?? null,
     lastCatId: null,
     mallType: Number(mallType) || 0,
     skeletonSource: 'template',

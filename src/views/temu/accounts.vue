@@ -230,6 +230,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import { fetchSession } from '@/api/temu';
+import { createLatestGuard } from '@/utils/latest';
 import {
   accountMeta, listAccounts, createAccount, updateAccount, deleteAccounts,
   checkAccount, bindAccountMall, unbindAccountMall, loginAccount,
@@ -301,16 +302,22 @@ function params() {
   };
 }
 
+/** 列表加载的竞态守卫（见 src/utils/latest.js）*/
+const loadGuard = createLatestGuard();
+
 async function load() {
+  const seq = loadGuard.begin();
   loading.value = true;
   try {
     const r = await listAccounts(params());
+    if (!loadGuard.isLatest(seq)) return; // 旧响应不许覆盖新选择
     rows.value = r.records ?? [];
     total.value = r.total ?? 0;
   } catch (e) {
+    if (!loadGuard.isLatest(seq)) return;
     message.error('账号列表加载失败：' + e.message);
   } finally {
-    loading.value = false;
+    if (loadGuard.isLatest(seq)) loading.value = false;
   }
 }
 

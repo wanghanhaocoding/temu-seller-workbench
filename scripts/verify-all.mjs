@@ -64,6 +64,8 @@ const REQUIRED_MANIFEST = [
   'verify-security-boundary.mjs',
   'verify-accounts.mjs',
   'verify-collect-carousel.mjs',
+  'verify-throttle.mjs',
+  'verify-publish-meat.mjs',
 ];
 
 /** 六份证据产物（AC-DOD-03）：前五份缺失即失败；desktop 那份只告警 */

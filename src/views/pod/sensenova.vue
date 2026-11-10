@@ -235,6 +235,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import WarpExtract from '@/components/WarpExtract.vue';
+import { createLatestGuard } from '@/utils/latest';
 import {
   fetchSensenovaGallery, fetchSensenovaImage, fetchSensenovaRefs, fetchSensenovaRefImage,
   fetchSensenovaSettings, generateSensenova, removeSensenovaRef, saveSensenovaSettings,
@@ -508,17 +509,51 @@ function reuse(f) {
   message.success('提示词与尺寸已填回表单');
 }
 
+/**
+ * 预览**自建**的那把 objectURL（不在 galleryUrls 字典里，字典那套管不到它）。
+ * 不记下来就会每点一次凌漏一张 2K PNG（数 MB），可无限累积 —— 下面的
+ *「不在字典里就新建一把」分支就是泄漏源（本次结果区刚出图还没进字典、超过 galleryLimit 的、
+ * 重拉图库失败时字典为空都会走到）。
+ */
+let ownedPreviewUrl = '';
+/** 快速连点不同图时，先发起那次回来后已经没人要了 —— 用共享守卫把它作废（与列表竞态同一机制）*/
+const previewGuard = createLatestGuard();
+
+/** 释放预览自建的 objectURL。字典持有的那把**不能**在这里 revoke（由图库那套统一管理）*/
+function releaseOwnedPreview() {
+  if (!ownedPreviewUrl) return;
+  const u = ownedPreviewUrl;
+  ownedPreviewUrl = '';
+  if (Object.values(galleryUrls.value).includes(u)) return; // 双保险：真不该发生
+  URL.revokeObjectURL(u);
+}
+
 async function openPreview(name) {
+  const seq = previewGuard.begin();
+  releaseOwnedPreview(); // 先释放上一张（自建的那把）
   previewName.value = name;
+  previewUrl.value = ''; // 失败时不要留着上一张的 src
   try {
     // 图库里已有的直接复用那把 URL，不再多拉一份 blob
-    previewUrl.value = galleryUrls.value[name] ?? URL.createObjectURL(await fetchSensenovaImage(name));
+    const shared = galleryUrls.value[name];
+    if (shared) {
+      previewUrl.value = shared;
+      return;
+    }
+    const url = URL.createObjectURL(await fetchSensenovaImage(name));
+    if (!previewGuard.isLatest(seq)) {
+      URL.revokeObjectURL(url); // 期间又点了别的图：这把没人用，当场释放
+      return;
+    }
+    ownedPreviewUrl = url;
+    previewUrl.value = url;
   } catch (e) {
-    message.error('读图失败：' + e.message);
+    if (previewGuard.isLatest(seq)) message.error('读图失败：' + e.message);
   }
 }
 
 function closePreview() {
+  releaseOwnedPreview();
   previewName.value = '';
   previewUrl.value = '';
 }
@@ -539,6 +574,7 @@ onBeforeUnmount(() => {
   clearInterval(elapsedTimer);
   window.removeEventListener('dragover', stopStrayDrop);
   window.removeEventListener('drop', stopStrayDrop);
+  releaseOwnedPreview(); // 预览自建的那把也要释放（之前只释放了两个字典）
   revoke(galleryUrls.value);
   revoke(refUrls.value);
 });
