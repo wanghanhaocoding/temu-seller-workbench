@@ -69,6 +69,15 @@ export function unassignProxies(ids) {
   return http.post('/api/proxy/unassign', { ids });
 }
 
+/**
+ * 一键分配店铺IP：给这些店铺各挑一条空闲可用代理绑上。
+ * 回 `{assigned:[{mallId,proxyId,host,port}], skipped:[{mallId,reason}]}` ——
+ * 逐店结果分开回（有的成有的不成是常态，常见原因是池里空了）。
+ */
+export function autoAssignProxies(mallIds) {
+  return http.post('/api/proxy/auto-assign', { mallIds });
+}
+
 /** 一键续费（以「当前过期时间与今天的较晚者」为基准累加） */
 export function renewProxies(ids, days) {
   return http.post('/api/proxy/renew', { ids, days });

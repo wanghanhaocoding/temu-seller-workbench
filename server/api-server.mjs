@@ -55,7 +55,7 @@ import {
   listProxies, getProxy, createProxy, updateProxy, renewProxies,
   assignProxies, unassignProxies, deleteProxies, subnetUsage, proxyStats,
   proxyForMall, proxyAssignment, proxyUrlOf, createPendingProxies, fulfillProxy, isPending,
-  getProxyRow, recordProxyHealth, listCheckableProxies, groupUsage,
+  getProxyRow, recordProxyHealth, listCheckableProxies, groupUsage, autoAssignProxies,
 } from './proxy-db.mjs';
 import { probeProxyQuality } from './proxy-quality.mjs';
 import {
@@ -219,6 +219,9 @@ function sessionPayload(info) {
       mallId: m.mallId,
       mallName: m.mallName,
       mallStatus: m.mallStatus,
+      // 托管类型：0=全托管 / 1=半托管（用实测字段名 managedType；契约里叫 mallType）——
+      // 「绑定店铺」弹窗那个绿标签靠它。拿不到就 null，不猜。
+      managedType: m.managedType ?? null,
     })),
   };
 }
@@ -1988,6 +1991,15 @@ const routes = {
   async 'POST /api/proxy/unassign'(url, params, body) {
     if (!Array.isArray(body.ids) || !body.ids.length) throw new ApiError(400, '缺少 ids');
     return unassignProxies(body.ids);
+  },
+
+  /**
+   * 一键分配店铺IP：给每个还没有可用代理的店铺从池里挑一条空闲代理绑上。
+   * 逐店结果分开回（`assigned` / `skipped`）—— 有的成有的不成是常态（常见原因：池里没空闲了），
+   * 不能因为一个店失败就把整批回 500。
+   */
+  async 'POST /api/proxy/auto-assign'(url, params, body) {
+    return autoAssignProxies(body?.mallIds);
   },
 
   /** 一键续费 */

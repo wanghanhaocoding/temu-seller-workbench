@@ -152,44 +152,63 @@
       </a-form>
     </a-modal>
 
-    <!-- ── 绑定店铺 ──────────────────────────────── -->
+    <!-- ── 绑定店铺（对齐竞品：勾选列表 + 标签 + 行内「分配IP」+ 顶部「一键分配店铺IP」）── -->
     <a-modal
       v-model:open="bindOpen"
       :title="`绑定店铺 · 账号 #${bindTarget?.id ?? ''}`"
       :confirm-loading="saving"
-      width="560px"
+      width="760px"
       ok-text="确定"
       cancel-text="取消"
       @ok="doBind"
     >
-      <a-alert
-        type="warning"
-        show-icon
-        style="margin-bottom: 12px"
-        message="一个店铺同时只能属于一个账号 —— 换绑会自动把它从原账号移走。"
-      />
-      <a-form layout="vertical">
-        <a-form-item label="选择店铺（来自当前会话；未登录时可能为空）">
-          <a-select
-            v-model:value="bindMallId"
-            allow-clear
-            placeholder="选择或直接在下面手填"
-            :options="mallOptions"
-            :loading="mallsLoading"
+      <a-alert type="info" show-icon style="margin-bottom: 12px">
+        <template #message>选择需要绑定的店铺</template>
+        <template #description>
+          <div class="bind-tip">
+            <span>
+              勾选店铺后点击「确定」进行绑定。一个店铺同时只属于一个账号（换绑会自动从原账号移走）。
+            </span>
+            <a-button size="small" type="primary" :loading="autoAssigning" @click="doAutoAssign">
+              一键分配店铺IP
+            </a-button>
+          </div>
+        </template>
+      </a-alert>
+
+      <a-spin :spinning="mallsLoading">
+        <div v-if="!bindShops.length" class="field-hint">
+          没有拿到店铺列表（会话未返回店铺；可能未登录）。
+        </div>
+        <div v-for="s in bindShops" :key="s.mallId" class="bind-row">
+          <a-checkbox
+            :checked="bindSelected.includes(s.mallId)"
+            @change="(e) => toggleBind(s.mallId, e.target.checked)"
           />
-        </a-form-item>
-        <a-form-item label="店铺 ID">
-          <a-input v-model:value="bindMallId" placeholder="如 634418231468795" />
-        </a-form-item>
-        <a-form-item label="店铺名（可选）">
-          <a-input v-model:value="bindMallName" placeholder="如 Hearth Wares" />
-        </a-form-item>
-        <a-divider style="margin: 8px 0">已绑定</a-divider>
-        <a-tag v-for="m in bindTarget?.malls ?? []" :key="m.mallId" color="blue" closable @close="doUnbind(m)">
-          {{ m.mallName || m.mallId }}
-        </a-tag>
-        <span v-if="!(bindTarget?.malls ?? []).length" class="field-hint">还没有绑定任何店铺。</span>
-      </a-form>
+          <div class="bind-main">
+            <div class="bind-title">
+              <span class="bind-name">{{ s.mallName || '(未命名店铺)' }}</span>
+              <a-tag v-if="s.managedLabel" :color="s.managedColor">{{ s.managedLabel }}</a-tag>
+              <a-tag v-if="s.bound" color="red">已绑定</a-tag>
+              <a-tag :color="s.proxy ? 'default' : 'orange'">
+                {{ s.proxy ? '已分配IP' : '未分配IP' }}
+              </a-tag>
+            </div>
+            <div class="bind-meta">
+              店铺ID: {{ s.mallId }}
+              <template v-if="s.proxy">
+                　代理: {{ s.proxy.protocol }}://{{ s.proxy.host }}:{{ s.proxy.port }}
+              </template>
+            </div>
+          </div>
+          <div class="bind-ops">
+            <a @click="openProxyForMall(s)">分配IP</a>
+            <a v-if="s.bound" class="d-fail" @click="doUnbind(s)">解绑</a>
+          </div>
+        </div>
+      </a-spin>
+
+      <div class="bind-footer">已选择 {{ bindSelected.length }} 个店铺</div>
     </a-modal>
 
     <!-- 登录：工具栏**不放按钮**（竞品的工具栏也没有 —— 登录是行操作）。
@@ -202,7 +221,7 @@
       v-model:open="proxyOpen"
       :mall-id="proxyMallId"
       :malls="proxyMalls"
-      @changed="load()"
+      @changed="onProxyChanged"
     />
   </div>
 </template>
@@ -217,6 +236,7 @@ import {
 } from '@/api/accounts';
 import ProxyIsolationModal from '@/components/ProxyIsolationModal.vue';
 import TemuLogin from '@/components/TemuLogin.vue';
+import { listProxies, autoAssignProxies } from '@/api/proxy';
 
 const meta = reactive({ onlineStates: ['online', 'offline', 'unknown'], activeMallId: null });
 
@@ -419,43 +439,73 @@ function doLogin(record) {
 // ── 绑定店铺 ────────────────────────────────────────────
 const bindOpen = ref(false);
 const bindTarget = ref(null);
-const bindMallId = ref('');
-const bindMallName = ref('');
-const mallOptions = ref([]);
+const bindShops = ref([]);
+const bindSelected = ref([]);
 const mallsLoading = ref(false);
+const autoAssigning = ref(false);
 
-async function openBind(record) {
-  bindTarget.value = record;
-  bindMallId.value = '';
-  bindMallName.value = '';
-  bindOpen.value = true;
+/** 托管类型：0=全托管 / 1=半托管（实测字段名 `managedType`）；取不到就不显示标签，不猜 */
+const MANAGE_TAG = { 0: { label: '全托管', color: 'green' }, 1: { label: '半托管', color: 'blue' } };
+
+/**
+ * 弹窗要用的三份数据，合一次：
+ *   ① 会话里的店铺列表（含托管类型）　② 该账号已绑哪些店　③ 代理池里哪些店已分配
+ * 三者不在同一个接口里；任一项拿不到都不挡弹窗打开（拿不到的维度就不显示那个标签）。
+ */
+async function loadBindShops(record) {
   mallsLoading.value = true;
   try {
-    const s = await fetchSession();
-    mallOptions.value = (s?.malls ?? []).map((m) => ({
-      value: String(m.mallId),
-      label: `${m.mallName || '(未命名店铺)'} · ${m.mallId}`,
-    }));
-  } catch {
-    mallOptions.value = []; // 会话不可用不该挡住手填 mallId
+    const [s, pool] = await Promise.all([
+      fetchSession().catch(() => null),
+      listProxies({ page: 1, size: 200 }).catch(() => null),
+    ]);
+    const boundIds = new Set((record?.malls ?? []).map((m) => String(m.mallId)));
+    const proxyByMall = new Map();
+    for (const p of pool?.records ?? []) {
+      if (p.assignedMallId) proxyByMall.set(String(p.assignedMallId), p);
+    }
+    bindShops.value = (s?.malls ?? []).map((m) => {
+      const tag = MANAGE_TAG[m.managedType] ?? null;
+      return {
+        mallId: String(m.mallId),
+        mallName: m.mallName ?? '',
+        bound: boundIds.has(String(m.mallId)),
+        proxy: proxyByMall.get(String(m.mallId)) ?? null,
+        managedLabel: tag?.label ?? '',
+        managedColor: tag?.color ?? 'default',
+      };
+    });
   } finally {
     mallsLoading.value = false;
   }
 }
 
+async function openBind(record) {
+  bindTarget.value = record;
+  bindSelected.value = [];
+  bindShops.value = [];
+  bindOpen.value = true;
+  await loadBindShops(record);
+}
+
+function toggleBind(mallId, checked) {
+  const rest = bindSelected.value.filter((x) => x !== mallId);
+  bindSelected.value = checked ? [...rest, mallId] : rest;
+}
+
 async function doBind() {
-  if (!bindMallId.value) { message.warning('请选择或填写店铺 ID'); return; }
+  const ids = [...bindSelected.value];
+  if (!ids.length) { message.warning('请先勾选要绑定的店铺'); return; }
   saving.value = true;
   try {
-    const r = await bindAccountMall(bindTarget.value.id, {
-      mallId: bindMallId.value,
-      mallName: bindMallName.value || undefined,
-    });
-    bindTarget.value = r;
-    bindMallId.value = '';
-    bindMallName.value = '';
-    message.success('已绑定');
+    for (const mallId of ids) {
+      const shop = bindShops.value.find((x) => x.mallId === mallId);
+      await bindAccountMall(bindTarget.value.id, { mallId, mallName: shop?.mallName || undefined });
+    }
+    message.success(`已绑定 ${ids.length} 个店铺`);
+    bindSelected.value = [];
     load();
+    await loadBindShops(bindTarget.value);
   } catch (e) {
     message.error(e.message);
   } finally {
@@ -463,16 +513,66 @@ async function doBind() {
   }
 }
 
-async function doUnbind(m) {
+/**
+ * 一键分配店铺IP：作用于**勾选的**店铺；一个都没勾时作用于**该账号已绑定的**店铺。
+ * 不碰既没勾也没绑的店 —— 那等于擅自替别的账号配代理。
+ * 逐店结果分开回（`assigned` / `skipped`），跳过的原因如实列出来，不静默。
+ */
+async function doAutoAssign() {
+  const bound = bindShops.value.filter((s) => s.bound).map((s) => s.mallId);
+  const ids = bindSelected.value.length ? [...bindSelected.value] : bound;
+  if (!ids.length) { message.warning('请先勾选店铺（或先把店铺绑到这个账号）'); return; }
+  autoAssigning.value = true;
   try {
-    await unbindAccountMall(bindTarget.value.id, m.mallId);
-    const r = await listAccounts({ id: bindTarget.value.id });
-    bindTarget.value = r.records?.[0] ?? bindTarget.value;
-    message.success('已解绑');
+    const r = await autoAssignProxies(ids);
+    const ok = r?.assigned?.length ?? 0;
+    const skip = r?.skipped ?? [];
+    if (ok) message.success(`已给 ${ok} 个店铺分配了代理`);
+    if (skip.length) {
+      Modal.info({
+        title: `${skip.length} 个店铺没能分配`,
+        content: skip.map((s) => `${s.mallId}：${s.reason}`).join('；'),
+      });
+    } else if (!ok) {
+      message.warning('没有可分配的店铺');
+    }
+    // 「未体检过」的代理按现有口径算可用，但**体检没过会 fail-closed** —— 所以这里明确提醒，
+    // 不然用户会莫名其妙地发现“刚配好代理，工具反而用不了了”。
+    const unchecked = (r?.assigned ?? []).filter((a) => a.lastCheckedAt == null);
+    if (unchecked.length) {
+      message.warning(`其中 ${unchecked.length} 条从没体检过 —— 建议先在 IP 隔离弹窗点「体检全部」确认可用`, 6);
+    }
+    await loadBindShops(bindTarget.value);
     load();
   } catch (e) {
     message.error(e.message);
+  } finally {
+    autoAssigning.value = false;
   }
+}
+
+async function doUnbind(shop) {
+  try {
+    await unbindAccountMall(bindTarget.value.id, shop.mallId);
+    message.success('已解绑');
+    load();
+    await loadBindShops(bindTarget.value);
+  } catch (e) {
+    message.error(e.message);
+  }
+}
+
+/** 行内「分配IP」= 复用既有的 IP 隔离弹窗，作用域就只有这一个店铺 */
+function openProxyForMall(shop) {
+  proxyMallId.value = String(shop.mallId);
+  proxyMalls.value = [{ tag: 'shop', ID: String(shop.mallId), mallName: shop.mallName || shop.mallId }];
+  proxyOpen.value = true;
+}
+
+/** IP 隔离弹窗里改完代理 → 账号列表与（若开着）绑定弹窗都要重拉，否则标签是旧的 */
+async function onProxyChanged() {
+  load();
+  if (bindOpen.value && bindTarget.value) await loadBindShops(bindTarget.value);
 }
 
 // ── 删除 ────────────────────────────────────────────────
@@ -575,5 +675,49 @@ onMounted(async () => {
 }
 .d-fail {
   color: #cf1322;
+}
+
+/* 绑定店铺弹窗（对齐竞品的勾选列表）*/
+.bind-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bind-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #f0f0f0;
+}
+.bind-main {
+  flex: 1;
+  min-width: 0;
+}
+.bind-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bind-name {
+  font-weight: 600;
+}
+.bind-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #8c8c8c;
+}
+.bind-ops {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+.bind-footer {
+  margin-top: 12px;
+  text-align: right;
+  color: #8c8c8c;
+  font-size: 12px;
 }
 </style>

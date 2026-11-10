@@ -801,6 +801,72 @@ export function unassignProxies(ids) {
 }
 
 /** 删除 */
+/**
+ * 池里**空闲且可用**的代理（供「一键分配店铺IP」用）。
+ *
+ * 「可用」的判定与 `proxyForMall` **逐条对齐**（enabled / 未过期 / 非占位 / 体检未挂）——
+ * 否则会出现「自动挑了一条体检失败的绑上去」而调用方还以为成功了。
+ * 排序用 id ASC（老资源先用）：不按延迟排，因为延迟只有体检过才有，会变成「体检过的优先」。
+ */
+export function listFreeProxies(limit = 200) {
+  const nowIso = new Date().toISOString();
+  return db.prepare(
+    `SELECT * FROM proxy
+     WHERE assigned_mall_id IS NULL AND enabled = 1
+       AND host != ? AND port > 0
+       AND (expire_at IS NULL OR expire_at > ?)
+       AND (last_check_ok IS NULL OR last_check_ok = 1)
+     ORDER BY id ASC LIMIT ?`
+  ).all(PENDING_HOST, nowIso, Math.max(1, Number(limit) || 200)).map(mapRow);
+}
+
+/**
+ * 一键分配：给每个还没有可用代理的店铺，从池里挑一条空闲代理绑上。
+ *
+ * 为什么放在库层：分配规则（一店一 IP、/24 上限）全在 `assignProxies` 里，
+ * 这里只决定“挑谁”，规则不能绕 —— 所以仍然逐店调 `assignProxies`，
+ * 它抛什么（如 SUBNET_OVERFLOW）就如实记进 `skipped`，**不静默跳过也不整批失败**。
+ */
+export function autoAssignProxies(mallIds) {
+  const targets = (Array.isArray(mallIds) ? mallIds : [])
+    .map((m) => String(m ?? '').trim()).filter(Boolean);
+  if (!targets.length) throw invalidInput('[proxy] 缺少 mallIds');
+
+  const assigned = [];
+  const skipped = [];
+
+  for (const mallId of targets) {
+    if (proxyForMall(mallId)) { skipped.push({ mallId, reason: '该店铺已有可用代理' }); continue; }
+    // 已绑定但不可用（停用/过期/占位/体检挂）不能当“没配过”——否则会再绑一条，
+    // 旧的那条永远留在库里没人管，而“一店一 IP”也被绕过。
+    const existing = proxyAssignment(mallId);
+    if (existing.state === 'unavailable') {
+      skipped.push({ mallId, reason: '已绑定但不可用：' + existing.reason });
+      continue;
+    }
+
+    const free = listFreeProxies(1)[0];
+    if (!free) { skipped.push({ mallId, reason: '池里没有空闲可用代理' }); continue; }
+
+    try {
+      assignProxies([free.id], mallId);
+      // 带上体检状态：
+      // 「未体检过」的代理按现有口径**算可用**（否则新买的永远启用不了），但让「一键分配」
+      // 能把它报出来 —— 否则用户会莫名其妙地发现“配了代理就不能用了”（体检没过会 fail-closed）。
+      assigned.push({
+        mallId, proxyId: free.id, host: free.host, port: free.port, protocol: free.protocol,
+        lastCheckOk: free.lastCheckOk ?? null, lastCheckedAt: free.lastCheckedAt ?? null,
+      });
+    } catch (e) {
+      skipped.push({ mallId, reason: String(e?.message ?? e) });
+    }
+  }
+
+  console.log('[write-manifest] 一键分配店铺IP：assigned=' + assigned.length + ' skipped=' + skipped.length
+    + ' @ ' + DB_PATH);
+  return { assigned, skipped };
+}
+
 export function deleteProxies(ids) {
   const list = normalizeIds(ids);
   console.log('[write-manifest] DELETE FROM proxy WHERE id IN (' + list.join(',') + ') @ ' + db.name);

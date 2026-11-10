@@ -228,6 +228,9 @@
 > 因为拿另一个账号的凭据登进去会造成「B 的登录态写进 A 的 profile，请求带着 B 的身份走 A 的代理与指纹」
 > （串店）。**跨账号登录需要期 2**（会话按账号存 + 解除 `MALL_ID` 硬编码）。
 - **一账号多店铺**，但**一个店铺同时只属于一个账号**（换绑即从旧账号移走 —— 排他做在库里）
+- **绑定店铺弹窗**是竞品那套**勾选列表**（不是手填 ID）：每行带 `全托管/半托管`（平台 `managedType`）、
+  `已绑定`、`未分配IP/已分配IP` 三个标签 + 行内「分配IP」「解绑」，顶部有「一键分配店铺IP」；
+  底部显示「已选择 N 个店铺」。其中「一键分配」走 `POST /api/proxy/auto-assign`（见 §4）
 - 持久层 `server/account-db.mjs`：`accounts` + `account_mall` 两张表，落在 `data/temu.db`
 
 **「是否在线」是三态**：`在线` / `离线` / `未检测`。`null`（从未检测，或本次也判不出来）
@@ -265,7 +268,7 @@
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/handshake` | 换取访问令牌 |
-| GET | `/api/session` | 登录状态 + 店铺列表 |
+| GET | `/api/session` | 登录状态 + 店铺列表。`malls[]` 每条：`mallId` / `mallName` / `mallStatus` / **`managedType`**（托管类型：0=全托管、1=半托管，�实测字段名；拿不到给 `null` 不猜 —— 绑定店铺弹窗那个标签用它） |
 | POST | `/api/login` | 启动登录 |
 | GET | `/api/login/status` | 登录进度 |
 | POST | `/api/session/refresh` | 强制刷新会话 |
@@ -364,6 +367,7 @@
 | POST | `/api/proxy/:id/update` | IP 隔离·修改（只改显式传入的字段；`password` 留空 = 不改，避免「打开编辑框一保存就把密码清空」）；无字段可改 → 400 |
 | POST | `/api/proxy/assign` | IP 隔离·一键分配。body `{ids:[…], mallId}`。三条规则：① 同一店铺只保留 1 个代理（自动解绑旧的）；② 同一 **/24 网段**活跃代理数 ≤ `maxPerSubnet`（默认 3）——超限返回 **409** 并指出是哪几段（硬阻塞）；③ **ASN 同源只提示不阻塞**（写进响应 `warnings`）——云厂商常成段分配，不同 /24 但同一 ASN 仍可能被归到一起，但 ASN 没有可引用的行业阈值，且「同一供应商给几个不同 /24」是常见采购方式，所以不自创一个数字去拦；`allowSubnetOverflow:true` 可显式绕过②（前端会弹二次确认，不静默）。依赖体检结果：未体检的代理没有 ASN，也就不参与③ |
 | POST | `/api/proxy/unassign` | IP 隔离·解绑/移回池。body `{ids:[…]}`；回 `{released,ids}` |
+| POST | `/api/proxy/auto-assign` | IP 隔离·**一键分配店铺IP**（对应「绑定店铺」弹窗顶部那个按钮）。body `{mallIds:[…]}`。逐店：已有可用代理 → 跳过；已绑定但不可用（停用/过期/占位/体检挂） → **跳过**（不重绑一条，否则旧的那条永远没人管，“一店一 IP”也被绕过）；否则从池里取一条**空闲且可用**的（口径与 `proxyForMall` 逐条对齐）并调 `assignProxies` —— 所以 /24 上限等规则照样生效。回 `{assigned:[{mallId,proxyId,host,port,protocol,lastCheckOk,lastCheckedAt}], skipped:[{mallId,reason}]}`。**逐店结果分开回**：有的成有的不成是常态（典型原因：池里没空闲了），不因为一个店失败就整批 500。`lastCheckedAt` 为 null = 该代理从未体检（按现有口径仍算可用，但体检没过会 fail-closed，前端会就此提醒） |
 | POST | `/api/proxy/renew` | IP 隔离·一键续费。body `{ids:[…], days}`；以「当前过期时间与今天的**较晚者**」为基准累加（避免「已过期很久 + 续 30 天」比「今天过期 + 续 30 天」更早） |
 | POST | `/api/proxy/delete` | IP 隔离·删除。body `{ids:[…]}`；回 `{deleted,ids}` |
 | POST | `/api/proxy/health` | IP 隔离·**健康巡检**。body `{ids?: number[], timeoutMs?}`；不传 `ids` = 测所有「可体检」的（`enabled=1` 且已回填；**占位/未启用一律不测** —— 测了必然失败，徒增噪声）。串行探测（并发打多个代理易被供应商当滥用）；结果写回池子（`exit_ip`/`asn`/`ip_type`/`latency_ms`/`last_checked_at`/`last_check_ok`/`last_check_error`），回 `{checked, ok, failed, results[]}`。**`country` 只在原本为空时用实测值回填 —— 绝不覆盖用户显式选择**（国家决定指纹时区/语言，不能替用户改）。失败也写回（`last_check_ok=0` + 原因），**不会静默当通过**。手动触发，**无后台定时**（发真实外网请求的频率是使用者的决定） |
