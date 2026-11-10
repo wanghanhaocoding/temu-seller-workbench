@@ -352,8 +352,8 @@
 | GET | `/api/categories/:catId` | 类目模板 |
 | POST | `/api/drafts` | 创建商品草稿 |
 | GET | `/api/certificates` | 资质列表 |
-| GET | `/api/proxy/meta` | IP 隔离·枚举与阈值（`sources`/`protocols`/`maxPerSubnet`/`statuses`）。前端下拉与上限提示的唯一来源，不在前端再写一份枚举 |
-| GET | `/api/proxy/list` | IP 隔离·列表 + `stats` + `subnet` 占用 + `groups` 双维度占用（一次拿全，避免前端连发三个请求）。query：`source`（manual/bit）/`status`（normal/expired/disabled）/`keyword`（ID 或 IP）/`mallId`/`createdBy`/`expireFrom`/`expireTo`/`createdFrom`/`createdTo`/`page`/`size`。记录带体检字段：`asn`/`ipType`/`exitIp`/`latencyMs`/`lastCheckedAt`/`lastCheckOk`/`lastCheckError`；**`lastCheckOk === null` 表示从未体检（不是 false）**。`groups` = `{ maxPerSubnet, subnets[], asns[], asnUnknown }`，未体检的已分配代理计入 `asnUnknown`（不归入任何 ASN 组，也不当「无风险」） |
+| GET | `/api/proxy/meta` | IP 隔离·枚举与阈值（`sources`/`protocols`/`maxPerSubnet`/`statuses`/`pendingHost`）。前端下拉与上限提示的唯一来源，不在前端再写一份枚举。`pendingHost` = 「待回填」占位值，列表里「回填」链接的可见性靠它判断 |
+| GET | `/api/proxy/list` | IP 隔离·列表 + `stats` + `subnet` 占用 + `groups` 双维度占用（一次拿全，避免前端连发三个请求）。**`stats` 与列表同一套筛选**（否则筛出空列表时状态标签还显示全池数字，看着像坏了）；`subnet`/`groups` **故意保持全池** —— 它们表达的是分配上限（同一 /24 ≤ `maxPerSubnet`）与归属维度，本就该跨筛选成立。query：`source`（manual/bit）/`status`（normal/expired/disabled）/`keyword`（ID 或 IP）/`mallId`/`createdBy`/`expireFrom`/`expireTo`/`createdFrom`/`createdTo`/`page`/`size`。记录带体检字段：`asn`/`ipType`/`exitIp`/`latencyMs`/`lastCheckedAt`/`lastCheckOk`/`lastCheckError`；**`lastCheckOk === null` 表示从未体检（不是 false）**。`groups` = `{ maxPerSubnet, subnets[], asns[], asnUnknown }`，未体检的已分配代理计入 `asnUnknown`（不归入任何 ASN 组，也不当「无风险」） |
 | GET | `/api/proxy/:id` | IP 隔离·单条代理 |
 | POST | `/api/proxy/create` | IP 隔离·添加代理（截图那个「购买IP」在本工具里换成语义等价的「添加IP」）。body `{source,host,port,protocol?,username?,password?,bitProfileId?,expireAt?,note?}`；`source=bit` 必须带 `bitProfileId`；缺 host / port 越界 / 非法 protocol 或 source / 有 user 无 pass / expireAt 不可解析 → **400**。**密码不回传明文**（读出口只给 `hasAuth`） |
 | POST | `/api/proxy/:id/update` | IP 隔离·修改（只改显式传入的字段；`password` 留空 = 不改，避免「打开编辑框一保存就把密码清空」）；无字段可改 → 400 |

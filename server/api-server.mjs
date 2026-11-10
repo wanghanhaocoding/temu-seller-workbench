@@ -1911,6 +1911,8 @@ const routes = {
       protocols: PROXY_PROTOCOLS,
       maxPerSubnet: MAX_PER_SUBNET,
       statuses: ['normal', 'expired', 'disabled'],
+      // 待回填占位值下发给前端 —— 「回填」链接的可见性靠它判断，前端不重复写一份常量
+      pendingHost: PENDING_HOST,
       // 国家选项由指纹模块提供 —— 时区/语言跟着它派生，前端不重复写一份
       countries: Object.entries(GEO_PROFILES).map(([code, g]) => ({ value: code, label: g.label })),
     };
@@ -1919,23 +1921,24 @@ const routes = {
   /** 列表 + 统计 + 网段占用（一次拿全，避免前端连发三个请求） */
   async 'GET /api/proxy/list'(url) {
     const p = url.searchParams;
+    const filters = {
+      source: p.get('source') || undefined,
+      status: p.get('status') || undefined,
+      keyword: p.get('keyword') || undefined,
+      mallId: p.get('mallId') || undefined,
+      createdBy: p.get('createdBy') || undefined,
+      country: p.get('country') || undefined,
+      expireFrom: p.get('expireFrom') || undefined,
+      expireTo: p.get('expireTo') || undefined,
+      createdFrom: p.get('createdFrom') || undefined,
+      createdTo: p.get('createdTo') || undefined,
+    };
     return {
-      ...listProxies({
-        source: p.get('source') || undefined,
-        status: p.get('status') || undefined,
-        keyword: p.get('keyword') || undefined,
-        mallId: p.get('mallId') || undefined,
-        createdBy: p.get('createdBy') || undefined,
-        expireFrom: p.get('expireFrom') || undefined,
-        expireTo: p.get('expireTo') || undefined,
-        createdFrom: p.get('createdFrom') || undefined,
-        createdTo: p.get('createdTo') || undefined,
-        page: Number(p.get('page') ?? 1),
-        size: Number(p.get('size') ?? 20),
-      }),
-      stats: proxyStats(),
+      ...listProxies({ ...filters, page: Number(p.get('page') ?? 1), size: Number(p.get('size') ?? 20) }),
+      // stats 与列表**同一套筛选**（否则筛出空列表时标签还显示全池数字，看着像坏了）；
+      // subnet / groups 保持全池 —— 它们表达的是分配上限与归属维度，本就该跨筛选成立。
+      stats: proxyStats(filters),
       subnet: subnetUsage(),
-      // 归属维度占用（/24 与 ASN 双维度；未体检的已分配代理计入 asnUnknown）
       groups: groupUsage(),
     };
   },

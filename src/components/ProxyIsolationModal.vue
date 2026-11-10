@@ -317,7 +317,65 @@ function onClose() {
 }
 
 /* ── 元数据（从后端取，前端不重复写枚举）── */
-const meta = reactive({ sources: ['manual', 'bit'], protocols: ['socks5h'], maxPerSubnet: 3, statuses: [], countries: [] });
+const meta = reactive({ sources: ['manual', 'bit'], protocols: ['socks5h'], maxPerSubnet: 3, statuses: [], countries: [], pendingHost: '<pending>' });
+
+/* ── 购买 IP / 回填 ──
+ * 修的是既有缺陷：模板里引用了 `buyOpen` / `fulfillOpen` / `fulfillForm` / `openFulfill` /
+ * `doFulfill` / `isPending` 六个名字，但**一个都没定义** —— 也就是「购买IP → 回填」整条链路
+ * （`/api/proxy/purchase`、`/:id/fulfill`、积分扣费）根本没有可用的前端入口。
+ * 事件处理器未定义不报错，只静默失效，所以一直没人发现。 */
+const buyOpen = ref(false);
+const fulfillOpen = ref(false);
+const fulfillingId = ref(null);
+const fulfillForm = reactive({ host: '', port: null, protocol: 'socks5h', username: '', password: '' });
+
+/** 占位（待回填）判定：占位 host 由后端 meta 下发，前端不硬编码 */
+function isPending(rec) {
+  return !!meta.pendingHost && rec?.host === meta.pendingHost;
+}
+
+function openFulfill(rec) {
+  fulfillingId.value = rec.id;
+  Object.assign(fulfillForm, {
+    host: '', port: null, protocol: rec.protocol ?? 'socks5h', username: '', password: '',
+  });
+  fulfillOpen.value = true;
+}
+
+async function doFulfill() {
+  if (!fulfillForm.host || !fulfillForm.port) { message.warning('主机与端口必填'); return; }
+  saving.value = true;
+  try {
+    await api.fulfillProxy(fulfillingId.value, {
+      host: fulfillForm.host,
+      port: Number(fulfillForm.port),
+      protocol: fulfillForm.protocol,
+      username: fulfillForm.username || undefined,
+      password: fulfillForm.password || undefined,
+    });
+    message.success('已回填，该代理已启用');
+    fulfillOpen.value = false;
+    await reload();
+    emit('changed');
+  } catch (e) {
+    message.error(e?.message || '回填失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+/* ── 顶部那行积分余额（购买 IP 用）──
+ * 修的是既有缺陷：模板一直渲染 `wallet.balance`，但 `wallet` 从未定义 ——
+ * 弹窗一打开 render 就抛 `Property "wallet" was accessed during render but is not defined`，
+ * 整个 IP隔离 弹窗（含店铺管理页的「IP管理」入口）实际是坏的。
+ * 补上状态 + 加载；拿不到余额不能挡住代理管理本身。 */
+const wallet = reactive({ balance: 0, pointsPerYuan: 1000 });
+
+async function loadWallet() {
+  try {
+    Object.assign(wallet, (await api.walletMeta()) ?? {});
+  } catch { /* 余额失败不阻断列表 */ }
+}
 const tabDefs = [
   { key: 'manual', label: '自带代理' },
   { key: 'bit', label: '比特IP' },
@@ -735,6 +793,15 @@ async function syncFromBit() {
   }
 }
 
+/* ── 购买/回填成功后的收尾 ── */
+/* 既有缺陷修复：模板里 `@purchased="onPurchased"` 引用了一个**从未定义**的处理器。
+ * 事件处理器未定义不会报错，只会静默失效 —— 买完 IP 后列表与余额都不刷新，
+ 看起来就像「买了个寂寞」。这里把它补上，并顺手刷新余额（购买会扣积分）。 */
+async function onPurchased() {
+  await Promise.all([reload(), loadWallet()]);
+  emit('changed');
+}
+
 /* ── 打开时加载 ── */
 watch(
   () => props.open,
@@ -745,6 +812,7 @@ watch(
       Object.assign(meta, m);
       if (props.mallId) q.mallId = props.mallId;
     } catch { /* 元数据失败不阻断列表 */ }
+    await loadWallet();
     selected.value = [];
     reload(1);
   },

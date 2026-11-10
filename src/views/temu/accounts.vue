@@ -37,7 +37,12 @@
         <a-space wrap>
           <a-button type="primary" @click="openCreate">+ 创建</a-button>
           <a-button :disabled="!selectedRowKeys.length" @click="doBatchDelete">删除</a-button>
-          <a-button :disabled="!selectedRowKeys.length" @click="openBatchProxy">IP隔离</a-button>
+          <!-- 常亮：未勾选行时作用于**当前正在使用的店铺**（与「登录 Temu」同一语义）。
+               之前「未勾选即禁用」会让人以为这个功能不在 —— 按钮灰着等于没有。 -->
+          <a-button
+            title="未勾选行时，作用于当前正在使用的店铺；勾选后作用于选中账号的店铺"
+            @click="openBatchProxy"
+          >IP隔离</a-button>
           <a-button :loading="loading" @click="reload()">刷新</a-button>
           <!-- 登录从顶栏搬到这里：它登的是「当前正在使用的店铺」，与上面账目记录无关，
                所以不能只靠行操作的「登录」（那个有期 1 限制，且 accounts 表可能是空的）。 -->
@@ -515,10 +520,22 @@ function openProxyFor(record) {
   proxyOpen.value = true;
 }
 
+/**
+ * IP隔离（工具栏）：未勾选行时作用于**当前正在使用的店铺**（与「登录 Temu」同一语义），
+ * 勾选后作用于选中账号的店铺。
+ *
+ * 为什么不再「未勾选即禁用」：按钮灰着等于没有 —— 实测反馈就是「很明显少了一个 IP 隔离的按钮」。
+ * 而这个动作本来就有一个合理默认对象（当前店铺），没必要把它藏在一个前提条件后面。
+ */
 function openBatchProxy() {
-  const first = rows.value.find((r) => selectedRowKeys.value.includes(r.id) && (r.malls ?? []).length);
-  if (!first) { message.warning('选中的账号都没有绑定店铺'); return; }
-  openProxyFor(first);
+  const picked = rows.value.filter((r) => selectedRowKeys.value.includes(r.id) && (r.malls ?? []).length);
+  if (picked.length) { openProxyFor(picked[0]); return; }
+
+  // 没勾选（或勾选的账号都没绑店）→ 退回当前活跃店铺；malls 不传，让弹窗自己按 mallId 兜底标签
+  if (!meta.activeMallId) { message.warning('还没有店铺信息（未登录？），无法做 IP 隔离'); return; }
+  proxyMallId.value = String(meta.activeMallId);
+  proxyMalls.value = [];
+  proxyOpen.value = true;
 }
 
 onMounted(async () => {

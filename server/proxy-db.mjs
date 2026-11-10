@@ -344,7 +344,14 @@ export function proxyUrlOf(row) {
  * @param {number} [q.page=1]
  * @param {number} [q.size=20]
  */
-export function listProxies(q = {}) {
+/**
+ * 代理筛选条件的**唯一**定义处：列表与统计共用。
+ *
+ * 为什么要抽出来：曾经列表自己拼 WHERE、统计（`proxyStats`）不带任何条件。
+ * 于是按「已分配账号=某店」筛出空列表时，上方标签仍显示「正常 2 / 共 2」——
+ * 用户看到的是「说有 2 条却一条都不显示」，跟坏了一样。
+ */
+function buildProxyWhere(q = {}) {
   const where = [];
   const args = [];
 
@@ -403,9 +410,13 @@ export function listProxies(q = {}) {
     throw invalidInput('[proxy] status 非法（需 normal / expired / disabled）：' + JSON.stringify(q.status));
   }
 
+  return { tail: where.length ? ' WHERE ' + where.join(' AND ') : '', args };
+}
+
+export function listProxies(q = {}) {
+  const { tail, args } = buildProxyWhere(q);
   const page = Math.max(1, Number(q.page ?? 1) || 1);
   const size = Math.min(200, Math.max(1, Number(q.size ?? 20) || 20));
-  const tail = where.length ? ' WHERE ' + where.join(' AND ') : '';
 
   const total = db.prepare('SELECT COUNT(*) AS n FROM proxy' + tail).get(...args).n;
   const rows = db.prepare(
@@ -968,18 +979,34 @@ export function recordProxyHealth(id, result = {}) {
 }
 
 /** 统计（前端 tab 上的数字） */
-export function proxyStats() {
+/**
+ * 池子统计（
+ * @param {object} [q] 与 `listProxies` **同一套筛选**。
+ *
+ * 为什么必须带筛选：这些数字是「**当前视图**的汇总」，跟列表一起显示。
+ * 曾经它们是全池口径，于是按「已分配账号=某店」筛出空列表时，
+ * 标签还显示「正常 2 / 共 2」—— 用户看到的是「说有 2 条却一条都不显示」，跟坏了一样。
+ *
+ * 注：`subnetUsage()` / `groupUsage()` **故意保持全池口径** —— 它们表达的是分配上限
+ *     （同一 /24 活跃代理数 ≤ MAX_PER_SUBNET）与归属维度，本就该跨筛选成立。
+ */
+export function proxyStats(q = {}) {
+  const { tail, args } = buildProxyWhere(q);
   const nowIso = new Date().toISOString();
-  const one = (sql, ...a) => db.prepare(sql).get(...a).n;
+  /** 在筛选条件之上再叠一个条件（extra 为空就是纯筛选口径） */
+  const one = (extra = null, ...extraArgs) => {
+    const clause = extra ? (tail ? tail + ' AND ' + extra : ' WHERE ' + extra) : tail;
+    return db.prepare('SELECT COUNT(*) AS n FROM proxy' + clause).get(...args, ...extraArgs).n;
+  };
   return {
-    total: one('SELECT COUNT(*) AS n FROM proxy'),
-    normal: one("SELECT COUNT(*) AS n FROM proxy WHERE enabled = 1 AND (expire_at IS NULL OR expire_at > ?)", nowIso),
-    expired: one('SELECT COUNT(*) AS n FROM proxy WHERE expire_at IS NOT NULL AND expire_at <= ?', nowIso),
-    disabled: one('SELECT COUNT(*) AS n FROM proxy WHERE enabled = 0'),
-    assigned: one('SELECT COUNT(*) AS n FROM proxy WHERE assigned_mall_id IS NOT NULL'),
+    total: one(),
+    normal: one('enabled = 1 AND (expire_at IS NULL OR expire_at > ?)', nowIso),
+    expired: one('expire_at IS NOT NULL AND expire_at <= ?', nowIso),
+    disabled: one('enabled = 0'),
+    assigned: one('assigned_mall_id IS NOT NULL'),
     bySource: {
-      manual: one("SELECT COUNT(*) AS n FROM proxy WHERE source = 'manual'"),
-      bit: one("SELECT COUNT(*) AS n FROM proxy WHERE source = 'bit'"),
+      manual: one("source = 'manual'"),
+      bit: one("source = 'bit'"),
     },
   };
 }
