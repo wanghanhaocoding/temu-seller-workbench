@@ -209,13 +209,32 @@
             <a-tooltip title="刷新列表与发布状态">
               <a-button type="text" @click="handleRefresh"><ReloadOutlined /></a-button>
             </a-tooltip>
+            <a-popover placement="bottomRight" trigger="click" :overlay-style="{ width: '240px' }">
+              <template #content>
+                <div class="colset">
+                  <div class="colset-title">显示哪些列</div>
+                  <a-checkbox-group
+                    :value="checkedColKeys"
+                    :options="COLUMN_TOGGLES.map((c) => ({ label: c.label, value: c.key }))"
+                    @change="(v) => setHiddenCols(COLUMN_TOGGLES.map((c) => c.key).filter((k) => !v.includes(k)))"
+                  />
+                  <div class="hint colset-hint">
+                    「商品信息」「操作」固定显示（关掉表格就没法看了）。设置存<b>浏览器本地</b>（localStorage key
+                    <code>{{ COLUMN_TOGGLE_KEY }}</code>）：不写后端、不随账号同步。
+                  </div>
+                </div>
+              </template>
+              <a-tooltip title="列设置">
+                <a-button type="text"><SettingOutlined /></a-button>
+              </a-tooltip>
+            </a-popover>
           </span>
         </div>
 
         <!-- 表格：列集对齐竞品（复选框 / ID / 商品信息 / 侵权状态 / 销量 /
              预发布店铺 / 商品模板 / 采集时间 / 操作） -->
         <a-table
-          :columns="columns"
+          :columns="visibleColumns"
           :data-source="items"
           :loading="loading"
           :pagination="false"
@@ -911,7 +930,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
-import { ReloadOutlined } from '@ant-design/icons-vue';
+import { ReloadOutlined, SettingOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
 import {
   fetchCollectedGoods,
@@ -1098,6 +1117,52 @@ const columns = [
   { title: '采集时间', dataIndex: 'firstSeen', key: 'firstSeen', width: 150 },
   { title: '操作', key: 'action', width: 250, fixed: 'right' },
 ];
+
+/* ── 列设置（工具栏右侧 ⚙）：真做列显隐 + 存浏览器本地 ─────────────────
+ * 竞品工具栏右侧是一组图标（↻ T ⚙ ⛶），其中只有这个是真有用的功能 ——
+ * 按列勾选显示/隐藏。持久化口径照「标题参数模板」那一套（localStorage，浏览器
+ * 本地，不写后端、不随账号同步，UI 里写明），不新造机制。
+ * 「商品信息」「操作」不给关：关掉表格就没法看了/没地方点操作。
+ */
+const COLUMN_TOGGLE_KEY = 'temu.collect.hiddenColumns.v1';
+/** 可切换的列（key 与上面 columns 一一对应；没列进这里的（商品信息/操作）就是锁定的）*/
+const COLUMN_TOGGLES = [
+  { key: 'seq', label: '序号' },
+  { key: 'goodsId', label: 'ID' },
+  { key: 'infringement', label: '侵权状态' },
+  { key: 'sales', label: '销量' },
+  { key: 'mall', label: '预发布店铺' },
+  { key: 'template', label: '商品模板' },
+  { key: 'firstSeen', label: '采集时间' },
+];
+
+/** 读本地配置：坏数据 / 无痕模式 / JSON 不合法 → 一律当「全显示」，不抛、不阻断页面 */
+function loadHiddenCols() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLUMN_TOGGLE_KEY) ?? '[]');
+    // 白名单过滤：只认当前存在的列 key（列改名/删列后，旧配置不会导致某列永久消失）
+    return Array.isArray(raw) ? raw.filter((k) => COLUMN_TOGGLES.some((c) => c.key === k)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const hiddenCols = ref(loadHiddenCols());
+
+function setHiddenCols(keys) {
+  hiddenCols.value = keys;
+  try {
+    localStorage.setItem(COLUMN_TOGGLE_KEY, JSON.stringify(keys));
+  } catch {
+    // 存不进去（无痕 / 配额满）就只影响本次会话：不报错、不丢页面
+  }
+}
+
+/** 当前打勾的列（= 可切换列 减 被关掉的）*/
+const checkedColKeys = computed(() => COLUMN_TOGGLES.map((c) => c.key).filter((k) => !hiddenCols.value.includes(k)));
+
+/** 实际渲染的列 */
+const visibleColumns = computed(() => columns.filter((c) => !hiddenCols.value.includes(c.key)));
 
 /* ── 发布状态（**合并态**：唯一优先级实现在后端 W2；本页只消费，绝不重算）──────
  * 三种取数出口（全部只读、全在既有 X-API-Token + 127.0.0.1 + CORS 白名单 链内）：
@@ -2644,6 +2709,19 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.colset-title {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: #262626;
+}
+
+.colset-hint {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 12px;
 }
 
 /* 页签行右侧：共 N 条 · 实时值 · 采集插件 */
