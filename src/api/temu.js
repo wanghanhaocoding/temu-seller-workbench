@@ -190,6 +190,19 @@ export function fetchCollectStats() {
   return http.get('/api/collect/stats');
 }
 
+/**
+ * 采集商品**详情**（GET /api/collect/goods/:goodsId/detail）。
+ *
+ * 回 `{ goodsId, fetchStatus, detailBytes, detail }`，其中 `detail.carousel.bannerList` 是轮播图。
+ * ⚠ 注意层级：轮播图在第二层的 `detail` 里，不在最外层（外层只有索引进信息）。
+ *
+ * **纯只读**：只给「轮播图」查看弹窗用，不参与任何写入，也不碰 `image` 列的后端白名单
+ * （image 由采集链路写入、不可手改 —— 但“看图”跟“改图”是两件事）。
+ */
+export function fetchCollectDetail(goodsId) {
+  return http.get(`/api/collect/goods/${encodeURIComponent(goodsId)}/detail`);
+}
+
 /** 发布状态（只读聚合 task_log：按 goodsId 回最新一次发布结果；params 支持 { taskType, limit }）
  * 注：这是「task_log 派生态」的单独出口（五态里没有 published）。页签与行内标签改用下面那条
  *     **合并态**出口（fetchCollectPublishStates）；本函数保留给只关心自动路径日志的调用方。 */

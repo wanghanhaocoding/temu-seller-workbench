@@ -203,7 +203,16 @@
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'goods'">
               <div class="goods-cell">
-                <img v-if="record.image" :src="record.image" class="goods-img" loading="lazy" />
+                <!-- 首图可点 → 打开「轮播图」查看抽屉（只读）。列表里只有首图，
+                     轮播图存在 detail_json 里，得现拉 —— 所以只给入口，不在列里塞张数。 -->
+                <img
+                  v-if="record.image"
+                  :src="record.image"
+                  class="goods-img goods-img-clickable"
+                  loading="lazy"
+                  title="查看轮播图"
+                  @click="openBanners(record)"
+                />
                 <div v-else class="goods-img goods-img-empty">无图</div>
                 <div class="goods-info">
                   <div class="goods-title">{{ record.title || '（无标题）' }}</div>
@@ -263,6 +272,8 @@
               <div class="action-lines">
                 <a-space>
                   <a @click="openEditModal(record)">编辑</a>
+                  <a-divider type="vertical" />
+                  <a @click="openBanners(record)">轮播图</a>
                   <a-divider type="vertical" />
                   <a class="danger-link" @click="handleDeleteOne(record)">删除</a>
                   <a-divider type="vertical" />
@@ -341,11 +352,42 @@
       </a-form>
     </a-modal>
 
+    <!-- ── 弹窗：轮播图（只读查看；结构对齐商品页的「全量轮播图」）━━━━━━
+         数据源：GET /api/collect/goods/:goodsId/detail → detail.carousel.bannerList。
+         纯只读，不产生任何写入；没有图片时给出原因（详情未采到 / 本来就没有），不编造。 -->
+    <a-modal v-model:open="galleryOpen" :title="galleryTitle" width="900" :footer="null">
+      <a-spin :spinning="galleryLoading">
+        <div v-if="galleryImages.length" class="gallery-tip">
+          共 {{ galleryImages.length }} 张轮播图 · 点图可放大与左右翻页<template
+            v-if="galleryMeta.detailBytes"
+          > · 详情 {{ Math.round(galleryMeta.detailBytes / 1024) }} KB</template>
+          <a class="gallery-copy" @click="copyAllGallery">复制全部 URL</a>
+        </div>
+        <a-image-preview-group>
+          <div class="gallery-grid">
+            <div v-for="(url, i) in galleryImages" :key="url" class="gallery-item">
+              <a-image :src="url" :width="152" :height="152" style="object-fit: cover; border-radius: 4px" />
+              <div class="gallery-idx">{{ i + 1 }}</div>
+              <a :href="url" target="_blank" rel="noreferrer" class="gallery-orig">原图</a>
+            </div>
+          </div>
+        </a-image-preview-group>
+        <a-empty
+          v-if="!galleryLoading && !galleryImages.length"
+          :description="galleryMeta.fetchStatus && galleryMeta.fetchStatus !== 'ok'
+            ? `这条的详情状态是 ${galleryMeta.fetchStatus}，没有轮播图可看`
+            : '这条没有采到轮播图'"
+        />
+      </a-spin>
+    </a-modal>
+
     <!-- ── 弹窗：批量编辑（W7 重做）──────────────────────────────
          结构对齐竞品：① 左侧类目导航 ②「商品标题」= 参数设置 + 逐行 before/after 预览表
          ③「价格・销量・标签・关键词」= 旧的扁平批量写（降级保留，不丢能力）。
          未接入项（主货号 / SKU货号 / 轮播图 / 预览图 / 标题英译 / AI生成标题）只给提示、
-         不切换页签、不产生任何数据；预览表无数据时留空态，不用假数据填充。 -->
+         不切换页签、不产生任何数据；预览表无数据时留空态，不用假数据填充。
+         注：这里列的是**改图**（上传/替换）—— 轮播图/预览图的**查看**已在列表页单独接入
+         （点首图或操作列「轮播图」→ 只读弹窗），不在这里。 -->
     <a-modal
       v-model:open="batchEditOpen"
       title="批量编辑"
@@ -824,6 +866,7 @@ import {
   setCollectedGroup,
   editCollectedFields,
   fetchCollectPublishStates,
+  fetchCollectDetail,
   confirmCollectedPublished,
   unconfirmCollectedPublished,
   fetchExport,
@@ -1531,13 +1574,15 @@ const BATCH_EDIT_CATEGORIES = [
     key: 'carousel',
     label: '轮播图',
     enabled: false,
-    reason: '图片列被后端白名单明确拒绝（image: 图片由采集链路写入，不可手改），且本工具没有图片上传/素材化入口 → 待接入。',
+    reason: '这里待接入的是**改图**（上传/替换）：image 列被后端白名单明确拒绝（图片由采集链路写入，不可手改），'
+      + '且本工具没有图片上传/素材化入口。**看**轮播图已接入：列表页点首图或操作列「轮播图」→ 只读弹窗。',
   },
   {
     key: 'preview',
     label: '预览图',
     enabled: false,
-    reason: '同上：只有采集到的图片 URL（collected_goods.image），无上传/素材化入口，image 也不在可编辑白名单 → 待接入。',
+    reason: '同上：**看**走列表页的只读轮播图弹窗（列里只显示首图 collected_goods.image）；'
+      + '**换成别的图**待接入 —— 无上传/素材化入口，image 也不在可编辑白名单。',
   },
   { group: '白名单字段（降级保留）' },
   { key: 'legacy', label: '价格・销量・标签・关键词', enabled: true },
@@ -1602,6 +1647,50 @@ function applyTitleParams(source, params) {
     out = params.keepSide === 'tail' ? out.slice(-limit) : out.slice(0, limit);
   }
   return out;
+}
+
+/* ── 轮播图查看（只读）───────────────────────────────────────
+ * 商品页早有「全量轮播图」，采集页此前**没有入口** —— 列表列里只有**首图**
+ * （`collected_goods.image`），而轮播图存在 `detail_json.carousel.bannerList` 里，
+ * 得现拉详情才拿得到；因此这里只给「点开看」，不在列里塞张数（那得把 25k 行 detail_json 全解析一遍）。
+ * **纯只读**：不碰 image 列的后端白名单 —— 改图仍是待接入，跟「看图」是两件事。
+ * 结构 / 类名与 `views/temu/products.vue` 的轮播图弹窗一致。
+ */
+const galleryOpen = ref(false);
+const galleryLoading = ref(false);
+const galleryImages = ref([]);
+const galleryTitle = ref('');
+const galleryMeta = reactive({ goodsId: '', fetchStatus: '', detailBytes: 0 });
+
+async function openBanners(record) {
+  galleryOpen.value = true;
+  galleryLoading.value = true;
+  galleryTitle.value = `采集商品轮播图 · ${record.goodsId}`;
+  galleryImages.value = [];
+  galleryMeta.goodsId = record.goodsId;
+  galleryMeta.fetchStatus = '';
+  galleryMeta.detailBytes = 0;
+  try {
+    const d = await fetchCollectDetail(record.goodsId);
+    // ⚠ 轮播图在**第二层** detail 里（外层只有 goodsId / fetchStatus / detailBytes）
+    const banners = d?.detail?.carousel?.bannerList ?? [];
+    galleryImages.value = [...new Set(banners.map((b) => b.url).filter(Boolean))];
+    galleryMeta.fetchStatus = d?.fetchStatus ?? '';
+    galleryMeta.detailBytes = d?.detailBytes ?? 0;
+  } catch (e) {
+    message.error('轮播图加载失败：' + e.message);
+  } finally {
+    galleryLoading.value = false;
+  }
+}
+
+async function copyAllGallery() {
+  try {
+    await navigator.clipboard.writeText(galleryImages.value.join('\n'));
+    message.success(`${galleryImages.value.length} 条 URL 已复制`);
+  } catch {
+    message.error('复制失败（浏览器未授予剪贴板权限）');
+  }
 }
 
 /* ── 预览表状态 ─────────────────────────────────────────── */
@@ -2500,6 +2589,52 @@ onUnmounted(() => {
   justify-content: center;
   color: #bfbfbf;
   font-size: 12px;
+}
+
+/* 首图可点 → 打开轮播图弹窗（只读）*/
+.goods-img-clickable { cursor: pointer; }
+.goods-img-clickable:hover { border: 1px solid #1677ff; }
+
+/* 轮播图弹窗（与商品页保持同一套观感）*/
+.gallery-tip { margin-bottom: 12px; font-size: 13px; color: #595959; }
+
+.gallery-copy {
+  margin-left: 8px;
+  font-size: 13px;
+}
+
+.gallery-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.gallery-item { position: relative; }
+
+.gallery-idx {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 20px;
+  padding: 0 5px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #fff;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 10px;
+}
+
+.gallery-orig {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 10px;
 }
 
 .goods-info {
