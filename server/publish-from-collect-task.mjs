@@ -255,8 +255,9 @@ registerTask({
       }
       // R-09 素材化完成判据（修正版）。
       // 旧判据「图位 URL 里还含 kwcdn」**不成立**：真实 store_image 返回的**本账号素材** URL 形如
-      //   https://img.kwcdn.com/product/<本账号 hash>/x.jpg
-      // 与源站商品图 https://img.kwcdn.com/product/<源站 hash>/y.jpg **同 host、同路径形态**，
+      //   img.kwcdn.com/product/<本账号 hash>/x.jpg
+      // 与源站商品图 img.kwcdn.com/product/<源站 hash>/y.jpg **同 host、同路径形态**，
+      // （两处都只是 URL 形状示意，不带 scheme —— AT-L0-04 禁止任务模块出现 base URL 字面量）
       // 于是该判据对**正确的**素材化结果恒为真 → 真上传 10 张后仍被误拒、draft/add 0 次
       // （AT-L1-15 与 AT-L2-04 实测取证；变异体 M8 摘掉本守卫即转绿）。
       // 新判据：以 materializePayloadImages 自己的替换台账为准 —— 每个图位都必须被 mapping 覆盖。

@@ -23,15 +23,20 @@ await import('../../server/tasks-all.mjs');
 
 console.log('=== L0 静态 / 不变量 ===');
 
-// AT-L0-01 注册表计数与状态分布
+// AT-L0-01 注册表计数与状态分布（变更探测器）
 //   2026-10-30 演进：publish 由占位转为真任务（克隆发布）；adsCreate / taotu 从任务中心下线。
-//   故现在是 19 个任务全部 ready、零占位（历史：21 = 18 ready + 3 占位）。
+//   2026-11-12 修正基线：实际是 20 个全 ready。旧值 19 是**写错的**（不是代码回归）——
+//     tasks-all.mjs 是目录扫描（`*-task(s).mjs`），而初始提交 da08919 就已有
+//     infringement-detect-task.mjs 同时注册 infringementDetection 与
+//     collectProductInfringementDetection 两个，所以该断言自初始提交起一直红。
+//   复核口径（任务集合变动时必须同步这一行）：
+//     TEMU_DB_PATH=/tmp/x.db node -e "import('./server/tasks-all.mjs').then(async()=>console.log((await import('./server/task-runner.mjs')).listTaskTypes().length))"
 {
   const t = listTaskTypes();
   const ready = t.filter((x) => x.interfaceStatus === 'ready');
   const todo = t.filter((x) => x.interfaceStatus !== 'ready');
-  const ok = t.length === 19 && ready.length === 19 && todo.length === 0;
-  C.check('AT-L0-01', '任务注册表：总数 19 = 19 ready + 0 占位', ok,
+  const ok = t.length === 20 && ready.length === 20 && todo.length === 0;
+  C.check('AT-L0-01', '任务注册表：总数 20 = 20 ready + 0 占位', ok,
     `total=${t.length} ready=${ready.length} todo=${todo.map((x) => x.id).sort().join(',') || '(空)'}`,
     'TASK-008 / TASK-011');
 }
@@ -71,13 +76,39 @@ console.log('=== L0 静态 / 不变量 ===');
 }
 
 // AT-L0-05 AI 判定通道不照抄竞品服务端
+//   2026-11-12 修正：原断言「ai-judge / infringement-detect 零 https:// 字面量」与 fbd7078
+//   引入的**外部 VLM 判定通道**直接冲突 —— 该通道的设计就是「预置 stepfun / openai 的
+//   baseUrl，可用 VLM_BASE_URL / data/ai-config.json 覆盖」（见 server/ai-judge.mjs 的
+//   VLM_PRESETS 注释），把「出现 https://」当违规等于把正式特性判成 bug。
+//   改成守它真正要守的两件事（比原 grep 更强，不是更松）：
+//     ① 不许照抄竞品服务端：零 /temu/task_ai/ + 零竞品 host 字面量；
+//     ② 预置 baseUrl 必须真的能被环境变量覆盖（行为断言，而不是数 https 个数）。
 {
   const a = grepCount('server/ai-judge.mjs', /\/temu\/task_ai\//);
   const b = grepCount('server/infringement-detect-task.mjs', /\/temu\/task_ai\//);
-  const c = grepCount('server/ai-judge.mjs', /https:\/\//);
-  const d = grepCount('server/infringement-detect-task.mjs', /https:\/\//);
-  C.check('AT-L0-05', 'ai-judge / infringement-detect 无 /temu/task_ai/ 与 https:// 残留',
-    a + b + c + d === 0, `task_ai=${a + b} https=${c + d}`, 'TASK-005');
+  const rival = /taojinchuhai\.com|agentseller\.temu\.com|seller\.kuajingmaihuo\.com|ads\.temu\.com/;
+  const c = grepCount('server/ai-judge.mjs', rival);
+  const d = grepCount('server/infringement-detect-task.mjs', rival);
+
+  let overrideOk = false;
+  let overrideDetail = '';
+  const oldBase = process.env.VLM_BASE_URL;
+  try {
+    process.env.VLM_BASE_URL = 'https://probe.invalid/v1';
+    const { resolveVlmConfig } = await import('../../server/ai-judge.mjs');
+    const cfg = resolveVlmConfig();
+    overrideOk = cfg.baseUrl === 'https://probe.invalid/v1';
+    overrideDetail = `VLM_BASE_URL 覆盖后 baseUrl=${cfg.baseUrl}`;
+  } catch (e) {
+    overrideDetail = '取配置异常：' + (e?.message ?? e);
+  } finally {
+    if (oldBase === undefined) delete process.env.VLM_BASE_URL; else process.env.VLM_BASE_URL = oldBase;
+  }
+
+  C.check('AT-L0-05', 'AI 判定通道：零 /temu/task_ai/ + 零竞品 host + 预置 baseUrl 可被 VLM_BASE_URL 覆盖',
+    a + b + c + d === 0 && overrideOk,
+    `task_ai=${a + b} 竞品host=${c + d} ${overrideDetail}`,
+    'TASK-005');
 }
 
 // AT-L0-06 51–60 落侵权档这一实测差异被原样保留（可判别注释字面量）
@@ -168,16 +199,24 @@ console.log('=== L0 静态 / 不变量 ===');
     `可选链死判据=${dead} helpers=${helpers} helper内name腿=${nameLegs}`, 'CORR-3');
 }
 
-// AT-L0-11 npm test 入口未被本套件改变：自发现集合仍为 9 个 verify-*.mjs
+// AT-L0-11 npm test 入口未被本套件改变
+//   2026-11-12 修正：原断言把「自发现集合仍为 9 个」写成了魔数 —— 但 verify-all.mjs
+//   自发现的是 scripts/verify-*.mjs **全集**（无需维护第二份清单），初始提交 da08919 时
+//   磁盘上就已 12 个（现 19 个），所以那个 9 自建立起就不成立、断言从未绿过。
+//   改回它真正的不变量（比魔数更能防回归）：
+//     （a）--list 正常退出；（b）列出的集合与磁盘 verify-*.mjs 逐字相等；
+//     （c）本套件目录里不得有任何文件命中 verify-*.mjs 命名（这套 business-test 不得
+//         把自己塞进 npm test 的自发现集合）。
 {
   const r = spawnSync(process.execPath, ['scripts/verify-all.mjs', '--list'], { cwd: ROOT, encoding: 'utf8' });
   const listed = (r.stdout ?? '').split('\n').map((s) => s.trim()).filter(Boolean).sort();
   const onDisk = fs.readdirSync(path.join(ROOT, 'scripts'))
     .filter((f) => /^verify-.*\.mjs$/.test(f) && f !== 'verify-all.mjs').sort();
-  C.check('AT-L0-11', 'npm test 自发现集合仍为 9 个（本套件未新增 verify-*.mjs，计数不变）',
-    r.status === 0 && listed.length === 9 && listed.join(',') === onDisk.join(','),
-    `verify-all --list=${listed.length} on-disk=${onDisk.length} exit=${r.status}`,
-    '硬约束：npm test 仍 9/9');
+  const mixedIn = fs.readdirSync(path.join(ROOT, 'scripts', 'autotest')).filter((f) => /^verify-.*\.mjs$/.test(f));
+  C.check('AT-L0-11', 'npm test 自发现集合 = 磁盘 verify-*.mjs 全集，且本套件未混入其中',
+    r.status === 0 && listed.length === onDisk.length && listed.join(',') === onDisk.join(',') && mixedIn.length === 0,
+    `verify-all --list=${listed.length} on-disk=${onDisk.length} autotest混入=[${mixedIn.join(',')}] exit=${r.status}`,
+    '硬约束：npm test 口径不被本套件改变');
 }
 
 // AT-L0-12 语法检查：本轮触及的源码 + 本套件
