@@ -73,6 +73,9 @@ const IDS_PER_QUERY = 100;
  * 竞品没有轮次上限；这里加一个保险，避免平台异常时死循环（超出即抛错，不静默）。
  */
 const MAX_SAME_PAGE_ROUNDS = 50;
+/** 响应缺 total 时的翻页硬上限（仅防「服务端忽略 page 参数 → 同一页永不空」的死循环；
+ *  有有效 total 时不用它，行为与有 total 时逐字一致） */
+const MAX_PAGES_WITHOUT_TOTAL = 200;
 
 // ── 7 个真实 path（R-07：前缀一律不改写；base URL 只允许出现在 server/temu-base-url.mjs）──
 const PATH_NEW_QUERY_LIST = '/themis/seller/suit_property/new_query_list';
@@ -524,11 +527,18 @@ export const TASK_DEF = {
       if (stopped()) return stoppedResult;
       const listRes = await req(PATH_NEW_QUERY_LIST, buildNewQueryBody({ page, pageSize: PAGE_SIZE, isCustomsSuit }));
       const rows = Array.isArray(listRes?.items) ? listRes.items : [];
-      const total = Number(listRes?.total ?? 0) || 0;
-      const totalPage = Math.ceil(total / PAGE_SIZE);
+      // 坑（CORR-4）：实测有的响应**没有 total**。此前写法是 `Number(listRes?.total ?? 0) || 0`
+      // → totalPage = 0 → 第一页就 break，候题从未进入三重匹配，任务静默空跑。
+      // 现在：total 有效才拿它做页数上限；缺失/非法则按「无限页」处理，停止条件退回「本页为空」。
+      const totalNum = Number(listRes?.total);
+      const totalPage = Number.isFinite(totalNum) && totalNum > 0 ? Math.ceil(totalNum / PAGE_SIZE) : Infinity;
       candidateCount += rows.length;
       // ④ 停止条件：本页为空 或 页码越过总页数 → break
       if (rows.length === 0 || page > totalPage) break;
+      // 无 total 时加一道硬护栏：服务端如果忽略 page 参数，就永远不会出现「本页为空」
+      if (totalPage === Infinity && page > MAX_PAGES_WITHOUT_TOTAL) {
+        throw new Error(`${PATH_NEW_QUERY_LIST} 响应未给 total 且已翻到第 ${page} 页仍不空，可能存在分页死循环，已中止`);
+      }
 
       const candidateMap = await loadProductRows(req, rows.map((r) => r?.productId));
       let processed = 0;

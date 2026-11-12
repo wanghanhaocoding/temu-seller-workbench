@@ -60,6 +60,19 @@ const PATH_COMPLIANCE_EDIT = '/ms/bg-flux-ms/compliance_property/edit_compliance
 /** 实拍图确认类型（竞品固定 4） */
 export const LIVE_PHOTO_CONFIRM_TYPE = 4;
 
+/**
+ * 实拍图位置索引：**契约写死的 [0,1]**，不是「按 position_detail 长度展开」。
+ *
+ * 依据：解码源码 `productLivePhoto.updateByTemplate(spu)` 里是
+ *   `real_picture_info_list: [0,1].map(i => ({ position: i+1, is_same_sku: spu.position_detail?.[i]?.is_same_sku, … }))`
+ * （本文件头注释 L20-26 逐字记录），全程用可选链访问 → 位置不足时照样产出 2 条（字段为 undefined）。
+ *
+ * ⚠ 取舍（CORR-5，2026-11-12 由「已登记偏离」转为按契约实现）：
+ *   若平台回传 3 个及以上的 position，第 3 条起**按契约不发**（与竞品行为一致）。
+ *   改回 `positions.map(...)` 会让本断言又变成偏离，请先重新裁定契约再动。
+ */
+const LIVE_PHOTO_POSITION_INDEXES = Object.freeze([0, 1]);
+
 const YN = [{ value: true, label: '是' }, { value: false, label: '否' }];
 
 /** 只读：查商品的实拍图信息 */
@@ -81,17 +94,19 @@ export function buildLivePhotoBody({ spu }) {
   if (!spu || spu.spu_id === undefined || spu.goods_id === undefined) return null;
   const skuInfo = Array.isArray(spu.sku_info) ? spu.sku_info : [];
   const positions = Array.isArray(spu.position_detail) ? spu.position_detail : [];
+  // 守卫：一个位置都没有 = 没有实拍图信息可提交，不发请求（竞品的可选链会产出 2 条空记录，
+  // 但那是「无意义的写」；本守卫是本工具的有意加固，不改契约可见形状）
   if (!skuInfo.length || !positions.length) return null;
   return {
     confirm_type: LIVE_PHOTO_CONFIRM_TYPE,
     spu_id: spu.spu_id,
     goods_id: spu.goods_id,
-    real_picture_info_list: positions.map((pos, i) => ({
+    real_picture_info_list: LIVE_PHOTO_POSITION_INDEXES.map((i) => ({
       position: i + 1,
-      is_same_sku: pos?.is_same_sku,
+      is_same_sku: spu.position_detail?.[i]?.is_same_sku,
       sku_photo_info_list: skuInfo.map((s) => ({
         sku_id: s?.sku_id,
-        image_list: pos?.sku_photo_info_list?.[0]?.image_list,
+        image_list: spu.position_detail?.[i]?.sku_photo_info_list?.[0]?.image_list,
       })),
     })),
   };

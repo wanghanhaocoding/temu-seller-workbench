@@ -3,9 +3,11 @@
  * L1 · 单元 / 接口契约层（纯函数 + 任务 def.runItem 直驱桩 client；无网络、无登录态）
  *
  * 覆盖：base URL 解析、两套分档边界、判定文本解析、资质 payload 形状、CORR-3 判据助手、
- * propertyTodo 的精确请求体与调用顺序、suitProperty 的 path/轮询/演练隔离、orderCompliance 报文形状。
- * 另含 2 条 **deviation probe**（kind=deviation_probe）：如实记录 CORR-4 / CORR-5 两条未修偏离的
- * 当前行为 —— 断言的是「现状」（不伪造「已对齐」），并在 report 的 known_deviations 里单列。
+ * propertyTodo 的精确请求体与调用顺序、suitProperty 的 path/轮询/演练隔离/分页（含 CORR-4）、
+ * orderCompliance 报文形状（含 CORR-5 的固定 [0,1]）。
+ * ⚠ 历史：本层曾有 2 条 **deviation probe**（kind=deviation_probe）如实记录 CORR-4/CORR-5 两条未修偏离；
+ * 两条已于 2026-11-12 按契约修正，断言随之改为正向断言（不再带 kind=deviation_probe）。
+ * 机制保留：以后出现「已知但本轮不修」的偏离，仍用 kind=deviation_probe 登记、不计入通过率。
  *
  * 运行：node scripts/autotest/l1-contract.mjs
  */
@@ -364,21 +366,36 @@ console.log('=== L1 单元 / 接口契约 ===');
       /维护属性失败/.test(msg), msg.slice(0, 50), 'TASK-004');
   }
 
-  // deviation probe：CORR-4（响应缺 total → 第一页即 break，静默空跑）
+  // CORR-4 回归（2026-11-12 由「偏离探针」转正）：new_query_list 响应缺 total 时
+  //   也必须继续翻页 —— 旧行为是 `Number(total ?? 0)` → totalPage=0 → 第一页就 break，
+  //   候选从未进入三重匹配（静默空跑）。这里第 1 页给一个 catId 不匹配的候选、
+  //   第 2 页给真能匹配上的候选，且**全程不给 total**，证明它真的翻到了第 2 页。
   {
     const m = makeClient();
+    const OFFSPU = 7101; const OFFKU = 8101;
+    const offRow = { productId: OFFSPU, leafCat: { catId: 999 }, productSkuSummaries: [{ productSkuId: OFFKU, properties: spec }] };
+    const pages = [];
     const c3 = {
       async globalReq(p, body = {}) {
-        if (p === stake.PATHS.skcPageQuery) return { pageItems: [templateRow], total: 1 };
-        if (p === stake.PATHS.newQueryList) return { items: [{ productId: CSPU, productSkuId: CSKU, maintainStatus: 1 }] }; // 缺 total
+        if (p === stake.PATHS.skcPageQuery) {
+          const ids = body.productIds ?? [];
+          if (ids.includes(OFFSPU)) return { pageItems: [offRow], total: 1 };
+          return m.client.globalReq(p, body);
+        }
+        if (p === stake.PATHS.newQueryList) {
+          pages.push(Number(body.page));
+          if (Number(body.page) === 1) return { items: [{ productId: OFFSPU, productSkuId: OFFKU, maintainStatus: 1 }] };  // 缺 total，且不匹配
+          if (Number(body.page) === 2) return { items: [{ productId: CSPU, productSkuId: CSKU, maintainStatus: 1 }] };   // 缺 total，且能匹配
+          return { items: [] };
+        }
         return m.client.globalReq(p, body);
       },
     };
     const res3 = await stake.TASK_DEF.runItem({ client: c3, item, options: opts, dryRun: true, engine: eng });
-    C.check('AT-L1-12h', '⚠deviation probe（CORR-4 未修）：new_query_list 响应缺 total → 第一页即 break，候选从未进入三重匹配',
-      res3?.skipped === true && /无三重匹配/.test(String(res3?.message ?? '')),
-      `msg=${String(res3?.message).slice(0, 70)}`, 'CORR-4（medium，裁定B 本轮未修）');
-    C.checks[C.checks.length - 1].kind = 'deviation_probe';
+    C.check('AT-L1-12h', 'CORR-4 回归：new_query_list 缺 total 仍继续翻页（第 1 页不匹配 → 翻到第 2 页匹配上）',
+      pages.includes(1) && pages.includes(2) && res3?.ok === true,
+      `请求页码=[${pages.join(',')}] ok=${res3?.ok} msg=${String(res3?.message).slice(0, 60)}`,
+      'CORR-4（medium，本轮已修）');
   }
 }
 
@@ -417,19 +434,25 @@ console.log('=== L1 单元 / 接口契约 ===');
     okFields && r?.skipped === true && r.message === '三个开关都是否，无事可做',
     `fields=${fields.length} msg=${String(r?.message)}`, 'TASK-006');
 
-  // deviation probe：CORR-5（position 数量取响应长度，而非同文件记录的固定 [0,1]）
+  // CORR-5 回归（2026-11-12 由「偏离探针」转正）：real_picture_info_list 恒为契约写死的 2 条
+  //   （对应 position 1/2），与 position_detail 实际长度无关；且两条确实取到 [0]/[1] 的字段。
   const mk = (n) => oc.buildLivePhotoBody({
     spu: {
       spu_id: 1, goods_id: 2,
-      position_detail: Array.from({ length: n }, (_, i) => ({ is_same_sku: i === 0, sku_photo_info_list: [{ image_list: ['u'] }] })),
+      position_detail: Array.from({ length: n }, (_, i) => ({ is_same_sku: i === 0, sku_photo_info_list: [{ image_list: [`u${i}`] }] })),
       sku_info: [{ sku_id: 10 }],
     },
   });
-  C.check('AT-L1-14b', '⚠deviation probe（CORR-5 未修）：buildLivePhotoBody 的 real_picture_info_list 长度 = position_detail 长度（非契约记录的固定 [0,1]）',
-    mk(1).real_picture_info_list.length === 1 && mk(3).real_picture_info_list.length === 3,
-    `len(1)=${mk(1).real_picture_info_list.length} len(3)=${mk(3).real_picture_info_list.length}`,
-    'CORR-5（medium，裁定B 本轮未修）');
-  C.checks[C.checks.length - 1].kind = 'deviation_probe';
+  const b1 = mk(1); const b3 = mk(3); const b5 = mk(5);
+  const fixedTwo = (b) => b.real_picture_info_list.length === 2;
+  C.check('AT-L1-14b', 'CORR-5 回归：buildLivePhotoBody 的 real_picture_info_list 恒为契约固定 [0,1]（count 1/3/5 均 2 条）',
+    fixedTwo(b1) && fixedTwo(b3) && fixedTwo(b5)
+      && b5.real_picture_info_list[0].position === 1 && b5.real_picture_info_list[1].position === 2
+      && b5.real_picture_info_list[0].is_same_sku === true && b5.real_picture_info_list[1].is_same_sku === false
+      && b5.real_picture_info_list[0].sku_photo_info_list[0].image_list[0] === 'u0'
+      && b5.real_picture_info_list[1].sku_photo_info_list[0].image_list[0] === 'u1',
+    `len(1)=${b1.real_picture_info_list.length} len(3)=${b3.real_picture_info_list.length} len(5)=${b5.real_picture_info_list.length} pos=${b5.real_picture_info_list.map((x) => x.position).join('/')} img=${b5.real_picture_info_list.map((x) => x.sku_photo_info_list[0].image_list[0]).join('/')}`,
+    'CORR-5（medium，本轮已修）');
 }
 
 C.emit({ db_isolation: 'TEMU_DB_PATH → tmpdir', tmp_dir: tmp });

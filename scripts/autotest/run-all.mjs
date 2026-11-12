@@ -17,8 +17,10 @@
  * fix 步 5b-fix-test-evidence 三处修复（不扩范围）：
  *   ① 库完整性时序：真实库 data/my-products.db 的 sha1 现在在 **L0–L3 全部跑完后**再取一次并与运行前
  *      对比（real_db_integrity）；库不存在时显式记 `skipped`，不再以 `realSha===null` 自动判真。
- *   ② 口径：未修偏离探针（kind=deviation_probe，AT-L1-12h/AT-L1-14b）**不计入** passed/total 与
+ *   ② 口径：偏离探针（kind=deviation_probe）**不计入** passed/total 与
  *      requirement_coverage 通过率，单列 deviation_probes；通过率与置信度按排除探针后的新分母重算。
+ *      （2026-11-12：原先的 CORR-4/CORR-5 两条探针已按契约修正并转为普通断言 → deviation_probes
+ *       现为 0；机制保留，供后续「已知但本轮不修」的偏离登记。）
  *   ③ 表述：边界收窄为「零 Temu 网络请求 + 不写真实商品库」，取代旧「不设 allowFixtureRealWrite /
  *      不碰 data/」措辞（L2 的 AT-L2-09/AT-L2-10 确实以 opt-in 落盘 tmpdir；L3 会打开 data/temu.db）。
  *

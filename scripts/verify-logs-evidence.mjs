@@ -3,8 +3,14 @@
  * TASK-012 · 运行日志三方对照证据生成器（app-*.log / app-core-*.log / app-error-*.log）
  *
  * 产物（**由本脚本生成，禁止手写**）：
- *   · docs/contracts/logs-comparison.md     人读对照表
+ *   · data/evidence/logs-comparison.md      人读对照表（**每次运行都刷新**；data/ 不入库）
  *   · data/evidence/logs-comparison.json    机器可读对照证据（键排序 + 2 空格缩进 + 无时间戳 → 连续两次 sha1 相同）
+ *   · docs/contracts/logs-comparison.md     同一份人读对照表的**入库快照**，只在显式 `--write-doc` 时重写
+ *
+ * 为什么入库快照要按需刷新：这张表里的计数来自**外部活语料**（常驻竞品客户端的日志，只增不减），
+ * 每次 `npm test` 都重写它 = 每次跑完测试工作区必脏（实测：文件数/行数每跑必变）。
+ * 门禁判定不受影响 —— 锚点与容差全部在内存里算，JSON 才是机器可读权威；
+ * 提交前刷新一次快照即可：`node scripts/verify-logs-evidence.mjs --write-doc`。
  *
  * 四条硬约束（写进脚本注释，也写进产物字段）：
  *   R-03  日志无记录 ≠ 不存在：log 侧是**采样下界**，只能与 static 求并集，不能反证「接口不存在」。
@@ -41,6 +47,10 @@ const ENDPOINTS_DOC = path.join('docs', 'contracts', 'endpoints.md');
 const MD_PATH = path.join('docs', 'contracts', 'logs-comparison.md');
 const JSON_PATH = path.join('data', 'evidence', 'logs-comparison.json');
 const EVIDENCE_DIR = path.join('data', 'evidence');
+/** 每次运行都刷新的实时报告；入库快照（MD_PATH）只在 --write-doc 时重写 */
+const MD_LIVE_PATH = path.join(EVIDENCE_DIR, 'logs-comparison.md');
+/** 是否重写入库快照 docs/contracts/logs-comparison.md（默认不写 → 跑完测试工作区不动） */
+const WRITE_DOC = process.argv.includes('--write-doc');
 const SERVER_DIR = 'server';
 
 // ───────────────────────── 22 个路径前缀族 + L2 接口 ─────────────────────────
@@ -662,6 +672,8 @@ function buildProducts(ctx) {
   md.push('> **本文件由 `node scripts/verify-logs-evidence.mjs` 生成，禁止手写。**');
   md.push('> 任务：TASK-012（session `20261029-ralph-temu-client-clone`）。');
   md.push(`> 机器可读同源产物：\`${JSON_PATH.split(path.sep).join('/')}\`（sha1 = \`${jsonSha1}\`）。`);
+  md.push(`> 实时报告（每次运行刷新）：\`${MD_LIVE_PATH.split(path.sep).join('/')}\`。`);
+  md.push('> 入库快照：`docs/contracts/logs-comparison.md`，**只在显式 `--write-doc` 时重写**（否则每次 `npm test` 都会改工作区）。两份内容一致：快照里的计数对应上面那个 json sha1。');
   md.push('');
   md.push('**口径声明（不得放宽）**');
   md.push('');
@@ -901,8 +913,11 @@ if (gate.hits > 0 || gate.rawLogLineHits > 0) {
 }
 
 fs.mkdirSync(EVIDENCE_DIR, { recursive: true }); // 该目录当前可能不存在，直写会 ENOENT
-fs.writeFileSync(MD_PATH, built.mdText, 'utf8');
+fs.writeFileSync(MD_LIVE_PATH, built.mdText, 'utf8');
 fs.writeFileSync(JSON_PATH, built.jsonText, 'utf8');
+// 入库快照按需重写：默认不写，这样 `npm test` 跑完工作区保持干净
+// （否则每次跑测试都会改 docs/contracts/logs-comparison.md：它的计数来自外部活语料，每跑必变）
+if (WRITE_DOC) fs.writeFileSync(MD_PATH, built.mdText, 'utf8');
 
 for (const a of structural.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${a.measured} != ${a.expected}`);
 for (const a of counted.filter((x) => !x.pass)) console.log(`✗ ${a.item} ${a.measured} != ${a.baseline}`);
@@ -932,6 +947,6 @@ if (failures > 0 && !REBASELINE && shrunk.length) {
 console.log(`日志目录：${logStats.dir}  三序列 app=${logStats.seriesCounts.app}/core=${logStats.seriesCounts.core}/error=${logStats.seriesCounts.error}（合计 ${logStats.measuredTotal}）`);
 console.log(`解析到的日志行数：${logStats.linesParsed.total}  type 成员 ${Object.keys(logStats.types).length}  action 注册 ${logStats.actionRegistered.length}  versions ${logStats.versions.length}`);
 console.log(`重新基线：enabled=${rebaselineInfo.enabled} rewritten=[${rebaselineInfo.rewritten.join(', ')}]  容差项 ${tolerance.length} 条（超差 ${tolerance.filter((t) => !t.within).length}）`);
-console.log(`产物：${MD_PATH} + ${JSON_PATH}  json sha1=${built.jsonSha1}`);
+console.log(`产物：${MD_PATH}${WRITE_DOC ? '（已按 --write-doc 重写）' : '（未重写；要刷新快照加 --write-doc）'} + ${MD_LIVE_PATH} + ${JSON_PATH}  json sha1=${built.jsonSha1}`);
 console.log(`日志对照：硬锚点 ${passed}/14 一致，${failures} 条失败`);
 process.exit(failures === 0 ? 0 : 1);
