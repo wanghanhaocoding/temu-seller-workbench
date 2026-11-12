@@ -39,6 +39,10 @@
  */
 
 import { db } from './product-db.mjs';
+import { createLogger } from './logger.mjs';
+
+/** 任务引擎的运行诊断日志（与下面写进 task_log 表的 `log(row)` 互补：那个喂 UI，这个排查用） */
+const diag = createLogger('task');
 
 const registry = new Map();
 const MAX_TRACKED_FAILURES = 500;
@@ -257,6 +261,7 @@ export function getTaskStatus() {
 
 export function stopTask() {
   if (!state.running) return { stopped: false, reason: '当前没有正在跑的任务' };
+  diag.warn(`收到停止请求 ${state.taskType} batch=${state.batchId} 已完成 ${state.done}/${state.total}`);
   state.stopRequested = true;
   return { stopped: true, note: '已请求停止，当前项处理完后退出（可用 resume 续跑）' };
 }
@@ -450,6 +455,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
       if (def.needsTemu === false) {
         client = null;
       } else {
+        diag.error(`批次中止 ${def.id} batch=${batchId}：取客户端失败`);
         state.error = `取客户端失败：${e.message}`;
         state.status = 'error';
         state.running = false;
@@ -462,9 +468,11 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     async function backoffForThrottle() {
       throttleStrikes++;
       const wait = Math.min(30000, 3000 * throttleStrikes);
+      diag.warn(`触发限流，已自动放慢：等待 ${Math.round(wait / 1000)} 秒（连续第 ${throttleStrikes} 次）batch=${batchId}`);
       state.note = `触发限流，已自动放慢：等待 ${Math.round(wait / 1000)} 秒（连续第 ${throttleStrikes} 次）`;
       await sleep(wait);
       if (throttleStrikes >= 5) {
+        diag.warn(`限流严重，暂停 60 秒后继续 batch=${batchId}`);
         state.note = '限流严重，暂停 60 秒后继续';
         await sleep(60000);
         throttleStrikes = 0;
@@ -479,6 +487,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
       try {
         preloaded = await def.beforeRun({ client, items, options, dryRun, engine });
       } catch (e) {
+        diag.error(`批次中止 ${def.id} batch=${batchId}：预处理（beforeRun）失败：${e.message}`);
         state.error = `预处理失败：${String(e.message).slice(0, 200)}`;
         state.status = 'error';
         state.running = false;
@@ -494,6 +503,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     async function runOne(item) {
       state.current = item.label ?? item.key;
       let fatal = false;
+      const itemTag = `${item.key}${item.label ? `(${item.label})` : ''}`;
 
       try {
         // runItem 内部对可重试错误自己重试；引擎负责计数与退避
@@ -501,6 +511,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         let lastErr = null;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           try {
+            diag.debug(`执行项 ${itemTag} 第 ${attempt}/${maxAttempts} 次 ${dryRun ? '[演练]' : '[真执行]'}`);
             res = await def.runItem({ client, item, options, dryRun, preloaded, engine });
             break;
           } catch (e) {
@@ -508,12 +519,13 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
             // 契约 §0.2：任何带 errorCode 的错误、以及 UnRetryError，都不重试直接抛
             if (e?.errorCode != null || e?.name === 'UnRetryError') break;
             if (!isRetryable(e.message)) break;
+            diag.warn(`项 ${itemTag} 第 ${attempt} 次失败，将重试：${e.message}`);
             state.note = `第 ${attempt} 次重试中…`;
             await sleep(intervalMs != null ? Number(intervalMs) : 3000 * attempt);
           }
         }
         if (!res) throw lastErr;
-
+        diag.debug(`项 ${itemTag} 结果 ${res.skipped ? 'skipped' : res.ok ? 'ok' : 'fail'}：${res.message ?? ''}`);
         if (res.skipped) {
           state.skipped++;
           log({ batch_id: batchId, task_type: def.id, item_key: String(item.key), item_label: item.label ?? '', ok: 0, skipped: 1, message: res.message ?? '跳过', dry_run: dryRun ? 1 : 0, at: new Date().toISOString() });
@@ -529,10 +541,12 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         }
       } catch (e) {
         const raw = String(e.message).slice(0, 200);
+        diag.warn(`项 ${itemTag} 失败：${raw}`);
         pushFailure(item.key, item.label, raw);
         log({ batch_id: batchId, task_type: def.id, item_key: String(item.key), item_label: item.label ?? '', ok: 0, skipped: 0, message: raw, dry_run: dryRun ? 1 : 0, at: new Date().toISOString() });
         if (isThrottle(raw)) await backoffForThrottle(); else throttleStrikes = 0;
         if (/Invalid Login State|登录已失效/i.test(raw)) {
+          diag.error(`登录态失效，任务中止（可用 resume 续跑）batch=${batchId} 项=${itemTag}：${raw}`);
           state.error = '登录态失效，任务中止（可用 resume 续跑）';
           fatal = true;      // 此项收尾后不再等间隔
           fatalStop = true;  // 不再启动新项（在飞的跑完）
@@ -569,6 +583,8 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     state.finishedAt = new Date().toISOString();
     state.status = state.error ? 'error' : state.stopRequested ? 'stopped' : 'done';
     updateJob(batchId, { status: state.status });
+    const done = Math.round((Date.now() - Date.parse(state.startedAt)) / 1000);
+    diag.info(`批次结束 ${def.id} batch=${batchId} status=${state.status} 共${state.total}项 ok=${state.ok} skipped=${state.skipped} failed=${state.failed} 耗时${done}s${state.error ? ` 错误=${state.error}` : ''}`);
   })();
 }
 
@@ -586,9 +602,15 @@ export async function startTask({
   taskId, getClient, items, options = {}, dryRun = true, confirm = '',
   batchSize, delayMs, batchPauseMs,
 } = {}) {
-  if (state.running) return { started: false, reason: '已有任务在跑，请等它结束或先停止' };
+  if (state.running) {
+    diag.warn(`拒绝启动 ${taskId}：已有任务在跑（${state.batchId}）`);
+    return { started: false, reason: '已有任务在跑，请等它结束或先停止' };
+  }
   const def = registry.get(taskId);
-  if (!def) return { started: false, reason: `未注册的任务类型：${taskId}` };
+  if (!def) {
+    diag.warn(`拒绝启动：未注册的任务类型 ${taskId}`);
+    return { started: false, reason: `未注册的任务类型：${taskId}` };
+  }
 
   let list = (items ?? []).filter((it) => it && it.key != null);
   // 待办项留空 + 任务声明了 autoLoadCandidates → 先只读拉平台待办，再跑
@@ -608,23 +630,34 @@ export async function startTask({
       const fetched = await def.listCandidates({ client, limit: def.maxReal ?? 500, options: options ?? {} });
       list = (fetched ?? []).filter((it) => it && it.key != null).slice(0, def.maxReal ?? 500);
     } catch (e) {
+      diag.warn(`自动载入待办失败 ${def.id}：${e.message}`);
       return { started: false, reason: `自动载入待办失败：${String(e.message).slice(0, 200)}` };
     }
-    if (!list.length) return { started: false, reason: `${def.label}：没有可处理项（候选为空）` };
+    if (!list.length) {
+      diag.warn(`未启动 ${def.id}：候选为空`);
+      return { started: false, reason: `${def.label}：没有可处理项（候选为空）` };
+    }
   }
-  if (!list.length) return { started: false, reason: '待处理项为空' };
+  if (!list.length) {
+    diag.warn(`未启动 ${def.id}：待处理项为空`);
+    return { started: false, reason: '待处理项为空' };
+  }
 
   const isDry = dryRun !== false;
   if (!isDry) {
     if (def.confirmToken && String(confirm ?? '') !== def.confirmToken) {
+      diag.warn(`拒绝 ${def.id} 真执行：confirm 不符`);
       return { started: false, reason: `${def.label}的真执行必须带 confirm="${def.confirmToken}"（防误触/被调用）` };
     }
     if (def.maxReal && list.length > def.maxReal) {
+      diag.warn(`拒绝 ${def.id} 真执行：${list.length} 项超出上限 ${def.maxReal}`);
       return { started: false, reason: `${def.label}单次最多 ${def.maxReal} 项，当前 ${list.length} 项，请分批` };
     }
   }
 
   const batchId = `${taskId}-${Date.now()}`;
+  // 只记选项的键名，不记值：选项里可能有密钥类字段，排查时段名就够定位了
+  diag.info(`批次开始 ${def.id} batch=${batchId} 共${list.length}项 ${isDry ? '演练' : `真执行(上限${def.maxReal ?? '无'})`} 并发=${def.concurrency ?? 1} 选项键=[${Object.keys(options ?? {}).join(',')}]`);
   const now = new Date().toISOString();
   saveJob({
     batch_id: batchId,
@@ -666,11 +699,20 @@ export async function startTask({
  * 续跑：mode='failed' 只重试失败项；mode='remaining' 继续未完成项
  */
 export async function resumeTask({ batchId, mode = 'failed', confirm = '', getClient } = {}) {
-  if (state.running) return { started: false, reason: '已有任务在跑，请等它结束或先停止' };
+  if (state.running) {
+    diag.warn(`拒绝续跑 ${batchId}：已有任务在跑（${state.batchId}）`);
+    return { started: false, reason: '已有任务在跑，请等它结束或先停止' };
+  }
   const job = db.prepare('SELECT * FROM task_job WHERE batch_id = ?').get(batchId);
-  if (!job) return { started: false, reason: '找不到该任务' };
+  if (!job) {
+    diag.warn(`续跑失败：找不到批次 ${batchId}`);
+    return { started: false, reason: '找不到该任务' };
+  }
   const def = registry.get(job.task_type);
-  if (!def) return { started: false, reason: `任务类型未注册：${job.task_type}` };
+  if (!def) {
+    diag.warn(`续跑失败：任务类型未注册 ${job.task_type}`);
+    return { started: false, reason: `任务类型未注册：${job.task_type}` };
+  }
 
   const items = parseItems(job.items);
   const { doneOk, failed } = handledItems(batchId);
@@ -680,19 +722,23 @@ export async function resumeTask({ batchId, mode = 'failed', confirm = '', getCl
 
   if (!target.length) {
     updateJob(batchId, { status: 'done' });
+    diag.info(`续跑无待处理项 ${def.id} batch=${batchId} mode=${mode}`);
     return { started: false, reason: mode === 'remaining' ? '该任务没有待处理项' : '该任务没有失败项' };
   }
 
   const isDry = job.dry_run === 1;
   if (!isDry) {
     if (def.confirmToken && String(confirm ?? '') !== def.confirmToken) {
+      diag.warn(`拒绝续跑真执行 ${def.id} batch=${batchId}：confirm 不符`);
       return { started: false, reason: `${def.label}的真执行必须带 confirm="${def.confirmToken}"` };
     }
     if (def.maxReal && target.length > def.maxReal) {
+      diag.warn(`拒绝续跑真执行 ${def.id} batch=${batchId}：${target.length} 项超出上限 ${def.maxReal}`);
       return { started: false, reason: `真执行单次最多 ${def.maxReal} 项，本次待处理 ${target.length} 项，请分批` };
     }
   }
 
+  diag.info(`续跑开始 ${def.id} batch=${batchId} mode=${mode} 共${target.length}项 ${isDry ? '演练' : '真执行'}`);
   updateJob(batchId, { status: 'running' });
   await runQueue({
     def,

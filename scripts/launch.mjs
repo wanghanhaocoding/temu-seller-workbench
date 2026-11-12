@@ -26,8 +26,12 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 启动器日志单独一个前缀（launcher-*.log），否则会与后端进程写进同一个 app-*.log。
+import { installLogger, logConfig, currentLogFile } from '../server/logger.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const log = installLogger({ name: 'launcher' });
 
 const API_PORT = Number(process.env.LAUNCH_API_PORT ?? 8787);
 const WEB_PORT = Number(process.env.LAUNCH_WEB_PORT ?? 5173);
@@ -104,6 +108,8 @@ function openBrowser() {
 async function main() {
   console.log('Temu 卖家工作台 · 启动器');
   console.log(`仓库根目录：${ROOT}\n`);
+  log.info(`启动器开始 · node ${process.version} pid=${process.pid} 参数=${process.argv.slice(2).join(' ') || '(无)'}`);
+  log.info(`端口：后端 ${API_PORT} · 前端 ${WEB_PORT} · 日志：${logConfig().dir}`);
 
   const [apiUp, webUp] = await Promise.all([
     anyListening(API_PORT, API_HOSTS),
@@ -112,6 +118,7 @@ async function main() {
 
   console.log(`后端 127.0.0.1:${API_PORT}   ${apiUp ? '✓ 已在运行' : '✗ 未启动'}`);
   console.log(`前端 localhost:${WEB_PORT}   ${webUp ? '✓ 已在运行' : '✗ 未启动'}\n`);
+  log.info(`探测结果：后端(127.0.0.1:${API_PORT})=${apiUp ? '在运行' : '未启动'} 前端(localhost:${WEB_PORT})=${webUp ? '在运行' : '未启动'}`);
 
   if (checkOnly) {
     process.exit(apiUp && webUp ? 0 : 1);
@@ -133,9 +140,11 @@ async function main() {
 
   if (plan) {
     console.log(`→ 启动${plan.label}（新窗口：${plan.windowTitle}）`);
+    log.info(`执行：${plan.commandLine}（窗口：${plan.windowTitle}）`);
     spawnWindow(plan.windowTitle, plan.commandLine);
   } else {
     console.log('→ 两个服务都已就绪，无需启动。');
+    log.info('两个服务都已就绪，无需启动');
   }
 
   let ready = apiUp && webUp;
@@ -159,10 +168,13 @@ async function main() {
     console.error('  请查看刚打开的服务窗口里的报错，常见原因：');
     console.error('    · 端口被别的进程占用（后端 8787 / 前端 5173）');
     console.error('    · 依赖没装：在仓库根目录执行 npm install');
+    log.error(`等待超时（${WAIT_TIMEOUT_MS / 1000}s）：后端=${plan ? '本次由启动器拉起' : '本就运行中'} 仍不就绪，详见服务窗口与后端 app-*.log`);
+    console.error(`  日志：${currentLogFile()}`);
     process.exit(1);
   }
 
   console.log(`\n✓ 服务已就绪：${WEB_URL}`);
+  log.info(`服务已就绪：${WEB_URL}`);
 
   if (!noOpen) {
     openBrowser();
@@ -170,9 +182,16 @@ async function main() {
   } else {
     console.log('  （--no-open：未自动打开浏览器）');
   }
+
+  // 日志位置主动告知：出问题时用户不需要去猜文件在哪
+  console.log(`\n日志：${logConfig().dir}`);
+  console.log('  启动器  launcher-YYYYMMDD.log');
+  console.log('  后端    app-YYYYMMDD.log（报错看 app-error-YYYYMMDD.log）');
+  log.info('启动器完成');
 }
 
 main().catch((e) => {
   console.error('启动器异常：', e?.message ?? e);
+  log.error(`启动器异常：${e?.stack ?? e}`);
   process.exit(1);
 });

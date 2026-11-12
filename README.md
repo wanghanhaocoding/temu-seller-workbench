@@ -55,6 +55,26 @@ npm run stop:app  -- --dry-run
 > 只想看状态不想启动：`启动.cmd --check`（退出码 0 = 两个都已就绪）。
 > 只想看会执行什么：`启动.cmd --dry-run`。
 
+### 运行日志（出问题先看这里）
+
+启动、每个 HTTP 请求、任务引擎的每一次重试/限流退避、未捕获异常，都会同时打印到控制台并写到仓库根目录的 `logs/`：
+
+| 文件 | 内容 |
+|---|---|
+| `logs/app-YYYYMMDD.log` | 后端全量日志（含逐请求进出与耗时） |
+| `logs/app-error-YYYYMMDD.log` | **只看这个就能定位大部分故障**：仅 WARN/ERROR，含堆栈 |
+| `logs/launcher-YYYYMMDD.log` | 启动器（点了启动后倒底起了什么、探测到哪个进程在跑） |
+
+行格式 `YYYY-MM-DD HH:mm:ss,mmm LEVEL pid [tag] message`；默认保留 7 天；日志写不进去时只提示一次，不影响主流程。常用开关：
+
+```bash
+TEMU_LOG_LEVEL=info  npm run dev:all   # 默认 debug；嫌日志太详细就用 info
+TEMU_LOG_CONSOLE=0   npm run dev:api   # 只落盘、不往控制台打
+TEMU_LOG_DIR=D:/tmp/logs npm run dev:all
+```
+
+> 🔒 令牌 / cookie / Authorization 一律在落盘前脱敏（`server/logger.mjs` 的 `redact()`），别把这些字段直接写进业务日志。
+
 ---
 
 ## 功能

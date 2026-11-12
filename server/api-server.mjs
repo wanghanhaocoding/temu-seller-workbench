@@ -7,6 +7,9 @@
  * 端口：8787
  */
 
+// ⚠ 必须排第一个：本模块的 import 副作用会接管 console，排在业务模块之前
+// 才能把它们的 import 期输出（建表/迁移提示）也一并落盘。
+import { installLogger, createLogger, logConfig } from './logger.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -69,6 +72,11 @@ import {
   getBalance, topUp, listLedger, quotePurchase, chargePurchase,
 } from './wallet.mjs';
 
+const log = installLogger({ name: 'app' });
+/** HTTP 访问日志（TEMU_LOG_HTTP=0 可关） */
+const httpLog = createLogger('http');
+const LOG = logConfig();
+
 const PORT = Number(process.env.PORT ?? 8787);
 const MALL_ID = process.env.TEMU_MALL_ID ?? '634418231468795';
 // profile 目录不再硬编码：与浏览器层共用同一个 profileDirFor(MALL_ID)，
@@ -127,6 +135,8 @@ async function getClient({ force = false } = {}) {
     }
   }
   if (!clientPromise || force) {
+    // 登录态问题是本工具最高频的故障源，重建时机必须留痕
+    log.info(`重建 Temu 客户端${force ? '（force：会话失效换票 / 显式要求）' : '（缓存为空或已过期）'} · mallId=${MALL_ID}`);
     clientPromise = buildClient().catch((e) => {
       clientPromise = null;
       clientExpiry = 0;
@@ -2483,6 +2493,17 @@ const HEALTH_MAX_IDS = 100;
 const HEALTH_BUDGET_MS = 5 * 60 * 1000;
 
 const server = http.createServer(async (req, res) => {
+  // 访问日志：所有出口（200 / 401 / 403 / 404 / 500、以及流式图片响应）最后都会触发 res 的
+  // finish 事件，所以只在这里挂一次即可，不必在每个 return 前手写 —— 也就不可能漏掉某个分支。
+  if (LOG.http) {
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      const line = `${req.method} ${req.url ?? '/'} → ${res.statusCode} ${Date.now() - startedAt}ms`;
+      if (res.statusCode >= 500) httpLog.error(line);
+      else if (res.statusCode >= 400) httpLog.warn(line);
+      else httpLog.debug(line);
+    });
+  }
   // 整个处理体都在 try 内：任何未预期异常都不能让进程退出（曾因畸形 URL 崩溃过）
   //
   // `cors` 提到 try 外：**错误分支也要带上白名单里的 ACAO**。否则浏览器把 500 当成 CORS 失败，
@@ -2580,4 +2601,8 @@ server.listen(PORT, HOST, () => {
   console.log(`API server: http://${HOST}:${PORT}（仅本机可访问）`);
   console.log(`profile: ${PROFILE}`);
   console.log(`mallId: ${MALL_ID}`);
+  // 上面三行是既有对外口径（文档/自检都在用），一字未改；下面只补排查用的环境信息
+  log.info(`启动完成 · node ${process.version} pid=${process.pid}`);
+  log.info(`cwd=${process.cwd()} db=${process.env.TEMU_DB_PATH ?? '(默认 data/temu.db)'}`);
+  log.info(`日志：${LOG.dir} 级别=${LOG.level} HTTP访问日志=${LOG.http ? '开' : '关'} 保留=${LOG.keepDays}天`);
 });
