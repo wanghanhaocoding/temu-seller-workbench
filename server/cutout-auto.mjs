@@ -31,7 +31,8 @@ export const AUTO_MAX_PER_CYCLE_LIMIT = 200;
 /** 两轮之间的最小间隔（毫秒）——避免刚跑完立刻又跑 */
 export const AUTO_COOLDOWN_MS = 60_000;
 
-const DEFAULTS = { enabled: true, maxPerCycle: AUTO_DEFAULT_MAX_PER_CYCLE };
+// 默认关闭：真执行依赖豆包网页版自动化，当前未打通（会失败/空跑）——需要时在页面上显式打开。
+const DEFAULTS = { enabled: false, maxPerCycle: AUTO_DEFAULT_MAX_PER_CYCLE };
 const state = { running: false, lastRunAt: null, lastResult: null, lastError: null };
 
 function configPath() { return AUTO_CONFIG_FILE; }
@@ -142,10 +143,17 @@ export async function runAutoCut({ reason = 'schedule', onProgress, inputDir, ou
       promptDir: promptDir ?? DEFAULT_PROMPT_DIR,
       skipExisting: 'skip',
     };
-    step(`演练 ${items.length} 张（出提示词）…`);
-    await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'codex' }, dryRun: true });
-    step(`真执行 ${items.length} 张（复用提示词）…`);
-    const r = await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'reuse' }, dryRun: false });
+    // 单步真执行（promptMode:'codex' 同时出提示词与图）。
+    // 刻意**不做「先演练再真执行」两步**：两批之间引擎可能还没清掉 running，
+    // 第二步会被拒（已有任务在跑）—— 那就会变成「只演练不出图」的空转（实测踩过：43 次演练 / 0 张产物）。
+    step(`真执行 ${items.length} 张（出提示词 + 出图）…`);
+    const r = await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'codex' }, dryRun: false });
+    if (r?.started !== true) {
+      state.lastRunAt = new Date().toISOString();
+      state.lastError = `启动失败：${r?.reason ?? '未知原因'}`;
+      persist();
+      return { ok: false, error: state.lastError };
+    }
     // startTask 只回「启动了」；计数要看引擎状态
     const finalSt = getTaskStatus();
     const result = {

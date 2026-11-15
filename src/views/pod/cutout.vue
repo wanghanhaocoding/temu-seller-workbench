@@ -126,10 +126,10 @@
         <a-divider type="vertical" />
         <a-button size="small" :loading="loading" @click="poll">立即检查</a-button>
         <a-button size="small" :loading="starting" :disabled="!hasWork" @click="runAll(true)">
-          演练（只出提示词）
+          演练（出提示词·推荐）
         </a-button>
         <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll(false)">
-          开始抠图（免费通道）
+          真执行（豆包自动出图·未打通）
         </a-button>
         <span v-if="lastChecked" class="hint">上次巡检 {{ lastChecked }}</span>
       </a-space>
@@ -150,7 +150,7 @@
           <span class="hint">
             <template v-if="auto.lastError">{{ auto.lastError }}</template>
             <template v-else-if="auto.lastResult">上次自动：{{ (auto.lastResult.at || '').slice(11, 19) }} 完成 {{ auto.lastResult.count }} 张（成功 {{ auto.lastResult.ok }}，失败 {{ auto.lastResult.failed }}）</template>
-            <template v-else>页面关着也会跑（先演练出提示词，再真执行复用）</template>
+            <template v-else>默认关（真执行未打通）；用「演练」拿提示词最稳</template>
           </span>
         </a-space>
       </div>
@@ -388,6 +388,7 @@ async function poll() {
  */
 async function autoProcess(fresh) {
   if (arming) return;
+  if (auto.enabled) return;                   // 服务端自动抠图开着时，页面不抢：避免两边同时起（会 409/双跑）
   if (task.value?.running) return;          // 有任务在跑：不登记，等它结束后再当新图处理
   if (!doubao.loggedIn) {
     message.warning(`发现 ${fresh.length} 张新图，但豆包未登录——点「打开豆包窗口登录一次」，登录后会自动处理`);
@@ -396,8 +397,11 @@ async function autoProcess(fresh) {
   arming = true;
   const payload = fresh.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
   try {
-    await startTask('cutout', { items: payload, options: taskOptions('codex'), dryRun: true }, { timeout: START_TIMEOUT_MS });
-    await startTask('cutout', { items: payload, options: taskOptions('reuse'), dryRun: false }, { timeout: START_TIMEOUT_MS });
+    const dry = await startTask('cutout', { items: payload, options: taskOptions('codex'), dryRun: true }, { timeout: START_TIMEOUT_MS });
+    if (dry?.started === false) { message.warning('演练没启动：' + (dry.reason ?? '已有任务在跑')); return; }
+    const real = await startTask('cutout', { items: payload, options: taskOptions('reuse'), dryRun: false }, { timeout: START_TIMEOUT_MS });
+    // 只有真执行**确实启动**了才登记；否则这批图下轮还要当新图（否则就永久漏掉）
+    if (real?.started === false) { message.warning('真执行没启动（' + (real.reason ?? '已有任务在跑') + '），下轮会重试'); return; }
     for (const i of fresh) processedNames.add(i.name);
     message.success(`已抠图 ${fresh.length} 张（免费通道）`);
     laterPoll();
@@ -429,9 +433,10 @@ async function runAll(dryRun) {
   starting.value = true;
   try {
     const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
-    await startTask('cutout', {
+    const res = await startTask('cutout', {
       items: payload, options: taskOptions(dryRun ? 'codex' : 'reuse'), dryRun,
     }, { timeout: START_TIMEOUT_MS });
+    if (res?.started === false) { message.warning('没启动：' + (res.reason ?? '已有任务在跑，等它跑完')); return; }
     if (!dryRun) for (const i of targets) processedNames.add(i.name);
     message.success(`${dryRun ? '演练' : '已开始抠图'} ${payload.length} 张${dryRun ? '（只出提示词，不花钱）' : '（免费通道）'}`);
     laterPoll();
@@ -604,7 +609,7 @@ async function onAutoCutChange(v) {
   try {
     await saveCutoutAutoSettings({ enabled: v });
     auto.enabled = v;
-    message.success(v ? '已开启服务端自动抠图（页面关着也会跑）' : '已关闭服务端自动抠图（仍可手动/页面触发）');
+    message.success(v ? '已开启服务端自动抠图（注意：真执行未打通）' : '已关闭服务端自动抠图');
   } catch (e) {
     message.error('保存设置失败：' + e.message);
     auto.enabled = !v;

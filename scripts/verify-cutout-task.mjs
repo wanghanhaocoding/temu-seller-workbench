@@ -256,7 +256,7 @@ const AUTO_PROMPTS = path.join(TMP, 'auto-prompts');
 for (const d of [AUTO_IN, AUTO_OUT, AUTO_PROMPTS]) fs.mkdirSync(d, { recursive: true });
 for (const n of ['p1.png', 'p2.png', 'p3.png']) fs.writeFileSync(path.join(AUTO_IN, n), PNG_1PX);
 const autoDirs = { inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS };
-assertOk('默认：开启自动抠图 + 每轮 20 张', autoMod.loadAutoConfig().enabled === true && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
+assertOk('默认：自动抠图关闭（真执行未打通，避免空跑烧调用）+ 每轮 20 张', autoMod.loadAutoConfig().enabled === false && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
 assertOk('待处理识别：无产物的图算待处理', autoMod.pendingImages(autoDirs).length === 3, String(autoMod.pendingImages(autoDirs).length));
 fs.writeFileSync(path.join(AUTO_OUT, 'p1.png'), PNG_1PX);
 assertOk('已有产物的图不再算待处理', autoMod.pendingImages(autoDirs).length === 2, String(autoMod.pendingImages(autoDirs).length));
