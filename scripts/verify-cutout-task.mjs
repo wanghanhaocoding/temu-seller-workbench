@@ -1,0 +1,388 @@
+#!/usr/bin/env node
+/**
+ * 自动抠图任务 · 确定性验证（桩，不联网、不调 Codex/豆包、不花钱）
+ *
+ *   node scripts/verify-cutout-task.mjs
+ *
+ * 覆盖：
+ *   T1 注册形状与默认值（provider 默认免费通道、maxReal、needsTemu:false、不声明 sleepMs、retry 关闭、导出面）
+ *   T2 模板与提示词拼装（正向/负向口径、DETAIL 注入、空描述收残渣、背景口径二选一）
+ *   T3 演练隔离：dryRun 绝不调出图通道（桩计数 0），**不写产物**但写提示词留档（供 reuse）
+ *   T4 真执行：桩恰好被调 1 次，实参完整（outDir/basename/onStep），消息带真实通道
+ *   T5 skipExisting：skip 跳过不调通道；redo 照样重抠
+ *   T6 候选：扫收件目录（只读）+ 扩展名白名单 + 同主干冲突明确报错
+ *   T7 背景口径证据派生：有证据按证据，无证据默认白底
+ *   T8 GET /api/cutout/state（临时 cwd 起 api-server 子进程）：
+ *      空目录/非空清单/pending/done+缩略/失败态+失败信息去绝对路径/
+ *      thumb 200/404、**真诱饵路径穿越**、无令牌 401
+ *
+ * 环境隔离（先例 verify-sensenova-image.mjs）：顶部先设 TEMU_DB_PATH / AI_CONFIG_PATH 到临时目录，
+ * 再动态 import —— 否则直跑会打开并写**真实库**（task_job/task_log）与真实 ai-config。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+/* ── 0) 环境隔离（必须在任何 server 模块 import 之前）──────────────── */
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cutout-verify-'));
+process.env.TEMU_DB_PATH = path.join(TMP, 'verify.db');
+process.env.AI_CONFIG_PATH = path.join(TMP, 'ai-config.json');
+process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
+// 死端口：让淘金出海的 CDP 探测必然失败 —— 验证脚本绝不能碰到真实窗口/真实接口
+process.env.TAOJIN_CDP_PORT = '19999';
+process.env.DOUBAO_CDP_PORT = '19998';
+process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
+delete process.env.ARK_API_KEY;
+fs.writeFileSync(process.env.AI_CONFIG_PATH, '{}\n');
+
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let bad = 0;
+const assertOk = (label, cond, extra = '') => {
+  if (!cond) bad += 1;
+  console.log(`  ${cond ? '✅' : '❌'} ${label}${extra ? `  ${extra}` : ''}`);
+};
+
+/** 1×1 RGBA PNG（colorType 6）——输入/产物占位 */
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+const { startTask, getTaskStatus, getTaskDef, listTaskLog } = await import('../server/task-runner.mjs');
+await import('../server/cutout-task.mjs');
+const {
+  generators, buildCutoutPrompt, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
+  resolveOptions, backgroundFromEvidence, IMAGE_EXTS, REAL_MAX, PROBE_EVIDENCE,
+} = await import('../server/cutout-task.mjs');
+const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
+
+const IN_DIR = path.join(TMP, 'in');
+const OUT_DIR = path.join(TMP, 'out');
+const PROMPT_DIR = path.join(TMP, 'prompts');
+fs.mkdirSync(IN_DIR, { recursive: true });
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.mkdirSync(PROMPT_DIR, { recursive: true });
+fs.writeFileSync(path.join(IN_DIR, 'a.png'), PNG_1PX);
+fs.writeFileSync(path.join(IN_DIR, 'b.png'), PNG_1PX);
+
+const FAST = { batchSize: 10, delayMs: 5, batchPauseMs: 10 };
+const OPTS = {
+  provider: 'doubao-web', inputDir: IN_DIR, outDir: OUT_DIR, promptDir: PROMPT_DIR,
+  promptMode: 'template', background: 'transparent', skipExisting: 'skip',
+};
+const itemsOf = (names) => names.map((n) => ({ key: n, label: n, payload: { file: n } }));
+
+async function waitDone(timeoutMs = 20000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const st = getTaskStatus();
+    if (!st.running) return st;
+    await sleep(30);
+  }
+  throw new Error('任务未在超时内结束');
+}
+
+/* ── T1 注册形状与默认值 ─────────────────────────── */
+/* ── T0 探针解析器：反滤波回归（旧版 bug：全不透明图被判成有透明像素）── */
+console.log('=== T0 探针 PNG 解析器（反滤波回归）===');
+const sc = selfCheckParser();
+assertOk('解析器自检通过（5 种行滤波往返）', sc.ok === true, JSON.stringify(sc.results));
+const w4 = 4; const h2 = 2;
+const opaquePx = Buffer.alloc(w4 * h2 * 4);
+for (let i = 0; i < w4 * h2; i += 1) { opaquePx[i * 4] = 200; opaquePx[i * 4 + 3] = 255; }
+let allZero = true;
+for (const filter of [0, 1, 2, 3, 4]) {
+  const info = inspectPngAlpha(encodePng({ width: w4, height: h2, rgba: opaquePx, filter }));
+  if ((info.transparentPixelCount ?? -1) !== 0) allZero = false;
+}
+assertOk('全不透明 PNG 在 5 种滤波下都报 0 个透明像素（旧版误报 40+）', allZero);
+
+console.log('=== T1 注册形状与默认值 ===');
+const def = getTaskDef('cutout');
+assertOk('已注册且 ready', !!def && def.interfaceStatus === 'ready');
+assertOk('id/label 正确', def.id === 'cutout' && def.label === '自动抠图');
+assertOk('needsTemu:false（不碰 Temu 登录态）', def.needsTemu === false);
+assertOk('maxReal === 200（上限护栏，不是弱化的 >0）', def.maxReal === REAL_MAX && REAL_MAX === 200, String(def.maxReal));
+assertOk('retry 已关闭（maxRetry:0，不重试轰炸免费额度）', def.retry?.maxRetry === 0, JSON.stringify(def.retry));
+assertOk('声明 autoLoadCandidates + candidatesLabel', def.autoLoadCandidates === true && !!def.candidatesLabel, def.candidatesLabel);
+assertOk('hasCandidates（前端「载入待办」按钮）', typeof def.listCandidates === 'function');
+assertOk('不声明 sleepMs（D-EXEC-2）', def.sleepMs === 0, String(def.sleepMs));
+const fieldOf = (n) => (def.fields ?? []).find((f) => f.name === n);
+assertOk('provider 默认 = doubao-web（免费通道）', fieldOf('provider')?.default === 'doubao-web', String(fieldOf('provider')?.default));
+assertOk('inputDir 带 check:\'dir\'（前端「校验目录」按钮）', fieldOf('inputDir')?.check === 'dir');
+assertOk('promptMode 三态含 reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
+assertOk('导出面齐全（计划点名要求值级断言可执行）', [
+  ['resolveOptions', typeof resolveOptions],
+  ['CUTOUT_TEMPLATE', typeof CUTOUT_TEMPLATE],
+  ['IMAGE_EXTS', IMAGE_EXTS instanceof Set],
+  ['backgroundFromEvidence', typeof backgroundFromEvidence],
+  ['buildCutoutPrompt', typeof buildCutoutPrompt],
+].every(([, t]) => (typeof t === 'string' ? t !== 'undefined' : t === true)), 'resolveOptions=' + typeof resolveOptions + ' CUTOUT_TEMPLATE=' + typeof CUTOUT_TEMPLATE);
+
+/* ── T2 模板与提示词拼装 ─────────────────────────── */
+console.log('\n=== T2 模板与提示词拼装 ===');
+const templateText = fs.readFileSync(TEMPLATE_FILE, 'utf8');
+assertOk('模板含正向口径「商品主体」', templateText.includes('商品主体'));
+assertOk('模板/话术不含反向口径「只保留图案本身」', !templateText.includes('只保留图案本身') && !ASK_FOR_CUTOUT.includes('只保留图案本身'));
+assertOk('模板含「无白边」措辞', /无白边|无白色描边/.test(templateText));
+assertOk('抠图话术要求「绝不要描述背景」', ASK_FOR_CUTOUT.includes('不要描述背景'));
+const built = buildCutoutPrompt({ detail: '一个白色陶瓷马克杯', background: 'transparent' });
+assertOk('拼装结果含主体描述（DETAIL 真被注入）', built.includes('白色陶瓷马克杯'));
+assertOk('透明底口径进入提示词', built.includes('背景完全透明'));
+assertOk('白底口径进入提示词', buildCutoutPrompt({ detail: 'x', background: 'white' }).includes('纯白背景'));
+assertOk('拼装结果为连续一段（无换行）', !built.includes('\n'));
+const noDetail = buildCutoutPrompt({ detail: '', background: 'white' });
+assertOk('空描述时不留「：；」残渣', !/：\s*[；。]/.test(noDetail), noDetail.slice(0, 60));
+assertOk('resolveOptions 非法通道夹回免费通道', resolveOptions({ provider: 'ark2' }).provider === 'doubao-web' && resolveOptions({ provider: 'ark' }).provider === 'ark');
+assertOk('resolveOptions 非法 promptMode 夹回 codex', resolveOptions({ promptMode: 'x' }).promptMode === 'codex');
+
+/* ── T7 背景口径证据派生 ─────────────────────────── */
+console.log('\n=== T7 背景口径证据派生 ===');
+const evOk = path.join(TMP, 'ev-ok.json');
+const evWhite = path.join(TMP, 'ev-white.json');
+fs.writeFileSync(evOk, JSON.stringify({ ok: true, fallback: null }));
+fs.writeFileSync(evWhite, JSON.stringify({ ok: false, fallback: 'white-bg' }));
+assertOk('有证据 ok=true → transparent', backgroundFromEvidence(evOk).background === 'transparent');
+assertOk('有证据 fallback=white-bg → white', backgroundFromEvidence(evWhite).background === 'white');
+assertOk('无证据 → 默认 white（不无证据宣称透明底）', backgroundFromEvidence(path.join(TMP, 'nope.json')).background === 'white');
+assertOk('默认口径来源标注清楚', backgroundFromEvidence(path.join(TMP, 'nope.json')).source === 'no-evidence');
+assertOk('PROBE_EVIDENCE 指向约定路径', String(PROBE_EVIDENCE).endsWith('cutout-probe.json'), PROBE_EVIDENCE);
+assertOk('未指定 background → 取证据派生默认值（不硬编码）', resolveOptions({}).background === backgroundFromEvidence().background, `resolve=${resolveOptions({}).background} evidence=${backgroundFromEvidence().background}`);
+
+/* ── T3 演练隔离：桩计数 0 + 不写产物 + 写提示词留档 ───────── */
+console.log('\n=== T3 演练：绝不调出图通道、不写产物 ===');
+let calls = [];
+const realDoubao = generators['doubao-web'];
+generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
+
+const outBefore = fs.readdirSync(OUT_DIR).length;
+let clientCalled = false;
+let r = await startTask({
+  taskId: 'cutout',
+  getClient: () => { clientCalled = true; throw new Error('没有 Temu 登录态'); },
+  items: itemsOf(['a.png', 'b.png']),
+  options: { ...OPTS },          // template 模式：离线确定性（codex 反推由探针/T4 的 reuse 覆盖）
+  dryRun: true,
+  ...FAST,
+});
+assertOk('启动成功且为演练', r.started === true && r.dryRun === true, r.reason ?? '');
+let st = await waitDone();
+assertOk('出图通道调用数 = 0（演练隔离）', calls.length === 0, `实际 ${calls.length}`);
+assertOk('needsTemu:false：取不到客户端也能跑（不静默中止）', clientCalled === true && st.status === 'done', `clientCalled=${clientCalled} status=${st.status}`);
+assertOk('演练不写产物目录（out 里没有新文件）', fs.readdirSync(OUT_DIR).length === outBefore, `before=${outBefore} after=${fs.readdirSync(OUT_DIR).length}`);
+assertOk('演练写了提示词留档（供真执行 reuse）', fs.existsSync(path.join(PROMPT_DIR, 'a.prompt.txt')), PROMPT_DIR);
+assertOk('2 项全成功且计数自洽', st.ok === 2 && st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
+
+/* ── T4 真执行：桩恰好 1 次 + 实参完整 ─────────────── */
+console.log('\n=== T4 真执行：桩恰好 1 次 ===');
+calls = [];
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'reuse' }, dryRun: false, ...FAST,
+});
+assertOk('启动成功', r.started === true, r.reason ?? '');
+st = await waitDone();
+assertOk('出图通道恰好被调 1 次', calls.length === 1, `实际 ${calls.length}`);
+const arg = calls[0] ?? {};
+assertOk('实参 imagePath 指向收件目录原图', String(arg.imagePath ?? '').endsWith(`${path.sep}a.png`), String(arg.imagePath));
+assertOk('实参 outDir 已 resolve 到产物目录', path.resolve(arg.outDir ?? '') === path.resolve(OUT_DIR), String(arg.outDir));
+assertOk('实参 basename = 主干', arg.basename === 'a', String(arg.basename));
+assertOk('实参带 onStep 进度回调', typeof arg.onStep === 'function');
+assertOk('reuse 复用了演练留档的同一段提示词', String(arg.prompt ?? '') === fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim());
+assertOk('真执行消息标明真实通道（免费）', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /豆包网页版（免费通道）/.test(String(l.message))), String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(0, 60));
+assertOk('计数自洽', st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
+
+/* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
+console.log('\n=== T5 skipExisting ===');
+calls = [];
+fs.writeFileSync(path.join(OUT_DIR, 'b.png'), PNG_1PX);   // 预置产物（跳过判定只看 .png 本身）
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['b.png']), options: { ...OPTS, promptMode: 'reuse' }, dryRun: false, ...FAST,
+});
+st = await waitDone();
+assertOk('skip：记为跳过且不调通道', st.skipped === 1 && calls.length === 0, `skipped=${st.skipped} calls=${calls.length}`);
+calls = [];
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['b.png']), options: { ...OPTS, promptMode: 'reuse', skipExisting: 'redo' }, dryRun: false, ...FAST,
+});
+st = await waitDone();
+assertOk('redo：照样调通道（不被跳过）', calls.length === 1 && st.ok === 1, `calls=${calls.length} ok=${st.ok}`);
+
+/* ── T6 候选：白名单 + 主干冲突 ──────────────────── */
+console.log('\n=== T6 候选只读扫描 ===');
+const cands = await def.listCandidates({ limit: 100, options: OPTS });
+assertOk('候选 = 收件目录 2 张图', cands.length === 2, `实际 ${cands.length}`);
+assertOk('候选 payload 带 path', cands.every((c) => c.payload?.path && fs.existsSync(c.payload.path)));
+fs.writeFileSync(path.join(IN_DIR, 'notes.txt'), 'not an image');
+const cands2 = await def.listCandidates({ limit: 100, options: OPTS });
+assertOk('扩展名白名单：.txt 不进候选', cands2.length === 2 && !cands2.some((c) => c.key === 'notes.txt'), cands2.map((c) => c.key).join(','));
+fs.writeFileSync(path.join(IN_DIR, 'dup.jpg'), PNG_1PX);
+fs.writeFileSync(path.join(IN_DIR, 'dup.png'), PNG_1PX);
+let clashMsg = '';
+try { await def.listCandidates({ limit: 100, options: OPTS }); } catch (e) { clashMsg = e.message; }
+assertOk('同主干不同扩展名 → 明确报错（不静默只抠一张）', /同名主干/.test(clashMsg), clashMsg.slice(0, 80));
+fs.rmSync(path.join(IN_DIR, 'dup.jpg'));
+fs.rmSync(path.join(IN_DIR, 'dup.png'));
+
+generators['doubao-web'] = realDoubao;
+
+/* ── T9 图源拉取（淘金出海「待整理」）：配置与失败路径（死端口，不碰真窗口/真接口）── */
+console.log('=== T9 图源拉取配置与失败路径 ===');
+const { loadPullConfig, savePullConfig, pullState, runPull, PULL_DEFAULT_INTERVAL } = await import('../server/cutout-pull.mjs');
+assertOk('默认：开启自动拉取 + 间隔 15 分钟', loadPullConfig().enabled === true && loadPullConfig().intervalMinutes === PULL_DEFAULT_INTERVAL, JSON.stringify(loadPullConfig()));
+savePullConfig({ intervalMinutes: 30 });
+assertOk('间隔可改且落盘', loadPullConfig().intervalMinutes === 30, String(loadPullConfig().intervalMinutes));
+savePullConfig({ intervalMinutes: 7 });
+assertOk('非法间隔被忽略（保持上一个合法值 30，不静默生效）', loadPullConfig().intervalMinutes === 30, String(loadPullConfig().intervalMinutes));
+savePullConfig({ enabled: false });
+assertOk('开关可关且落盘', loadPullConfig().enabled === false);
+savePullConfig({ enabled: true, intervalMinutes: 15 });
+const ps = pullState();
+assertOk('状态快照含开关/间隔/上次结果/上限/待整理口径', typeof ps.enabled === 'boolean' && typeof ps.running === 'boolean' && ps.statusLabel === '待整理' && ps.maxOrders > 0 && Array.isArray(ps.intervals), JSON.stringify(ps).slice(0, 120));
+const pullRes = await runPull({ reason: 'verify' });
+assertOk('淘金窗口没开时：返回可操作错误（不抛、不静默）', pullRes.ok === false && /窗口没开|未登录/.test(String(pullRes.error)), String(pullRes.error));
+assertOk('失败也记 lastAt/lastError（避免每秒重试轰炸）', !!pullState().lastAt && !!pullState().lastError);
+
+/* ── T10 服务端自动抠图：配置 + 决策 + 未登录跳过 + 冷却（死端口，不碰真窗口）── */
+console.log('=== T10 服务端自动抠图 ===');
+const autoMod = await import('../server/cutout-auto.mjs');
+const AUTO_IN = path.join(TMP, 'auto-in');
+const AUTO_OUT = path.join(TMP, 'auto-out');
+const AUTO_PROMPTS = path.join(TMP, 'auto-prompts');
+for (const d of [AUTO_IN, AUTO_OUT, AUTO_PROMPTS]) fs.mkdirSync(d, { recursive: true });
+for (const n of ['p1.png', 'p2.png', 'p3.png']) fs.writeFileSync(path.join(AUTO_IN, n), PNG_1PX);
+const autoDirs = { inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS };
+assertOk('默认：开启自动抠图 + 每轮 20 张', autoMod.loadAutoConfig().enabled === true && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
+assertOk('待处理识别：无产物的图算待处理', autoMod.pendingImages(autoDirs).length === 3, String(autoMod.pendingImages(autoDirs).length));
+fs.writeFileSync(path.join(AUTO_OUT, 'p1.png'), PNG_1PX);
+assertOk('已有产物的图不再算待处理', autoMod.pendingImages(autoDirs).length === 2, String(autoMod.pendingImages(autoDirs).length));
+autoMod.saveAutoConfig({ enabled: false });
+assertOk('关掉后不触发（disabled）', autoMod.planAutoCut(autoDirs).reason === 'disabled');
+autoMod.saveAutoConfig({ enabled: true, maxPerCycle: 1 });
+const planA = autoMod.planAutoCut(autoDirs);
+assertOk('每轮上限生效（上限 1 张、待处理 2 张）', planA.action === 'run' && planA.items.length === 1 && planA.total === 2, JSON.stringify(planA).slice(0, 80));
+autoMod.saveAutoConfig({ maxPerCycle: 20 });
+const busyTask = startTask({ taskId: 'cutout', getClient: () => null, items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'template' }, dryRun: true, batchSize: 10, delayMs: 400, batchPauseMs: 10 });
+const busyPlan = autoMod.planAutoCut(autoDirs);
+assertOk('引擎有任务在跑 → 本轮不触发（task-busy）', busyPlan.action === 'skip' && busyPlan.reason === 'task-busy', busyPlan.reason);
+await busyTask; await waitDone();
+const autoRun = await autoMod.runAutoCut({ inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS });
+assertOk('豆包未登录：整轮跳过并记原因（不把图跑成失败项）', autoRun.ok === false && /豆包未登录/.test(String(autoRun.error ?? '')), JSON.stringify(autoRun).slice(0, 90));
+assertOk('跳过也算跑过 → 进入冷却保护', autoMod.planAutoCut(autoDirs).reason === 'cooldown', autoMod.planAutoCut(autoDirs).reason);
+const autoSnap = autoMod.autoState();
+assertOk('状态快照含开关/上限/上次结果/冷却/上限闸', typeof autoSnap.enabled === 'boolean' && autoSnap.maxPerCycle > 0 && !!autoSnap.lastRunAt && autoSnap.cooldownMs > 0 && autoSnap.maxPerCycleLimit === 200, JSON.stringify(autoSnap).slice(0, 110));
+
+/* ── T8 /api/cutout/state（临时 cwd 起 api-server）─── */
+console.log('\n=== T8 GET /api/cutout/state（临时 api-server）===');
+async function startApiWith(cutoutFiles = {}, portOffset = 0) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cutout-api-'));
+  fs.mkdirSync(path.join(cwd, 'data', 'cutout', 'in'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'data', 'cutout', 'out'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, 'data', 'cutout', 'prompts'), { recursive: true });
+  for (const [rel, buf] of Object.entries(cutoutFiles)) fs.writeFileSync(path.join(cwd, 'data', 'cutout', rel), buf);
+  const port = 18871 + (process.pid % 200) + portOffset;
+  const child = spawn(process.execPath, [path.join(ROOT, 'server', 'api-server.mjs')], {
+    cwd, env: { ...process.env, PORT: String(port), LOG_LEVEL: 'error' }, stdio: 'ignore', windowsHide: true,
+  });
+  const tokenFile = path.join(cwd, 'data', 'api-token.txt');
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    if (fs.existsSync(tokenFile)) {
+      try {
+        const token = fs.readFileSync(tokenFile, 'utf8').trim();
+        const res = await fetch(`http://127.0.0.1:${port}/api/cutout/state`, { headers: { 'X-API-Token': token } });
+        if (res.ok) return { child, port, token, cwd };
+      } catch { /* 还没起来 */ }
+    }
+    await sleep(300);
+  }
+  child.kill();
+  throw new Error('临时 api-server 未在 30s 内就绪');
+}
+
+const apiOf = (a, p = '/api/cutout/state') => fetch(`http://127.0.0.1:${a.port}${p}`, { headers: { 'X-API-Token': a.token } });
+
+let api = null;
+try {
+  // 8.1 空目录 + 穿越/鉴权
+  api = await startApiWith({});
+  let res = await apiOf(api);
+  let body = await res.json();
+  assertOk('空收件目录 → 200 + items:[] + counts 全 0', res.status === 200 && Array.isArray(body.items) && body.items.length === 0 && body.counts.total === 0);
+  assertOk('回目录口径（只回相对目录，不回绝对路径）', body.dirs?.inputDir === 'data/cutout/in' && !JSON.stringify(body.dirs).includes(':\\'));
+  assertOk('状态含当前背景口径（含是否已实测）', typeof body.background?.background === 'string' && typeof body.background?.verified === 'boolean', JSON.stringify(body.background));
+  assertOk('探针端点：不在收件目录的图 → 400（不接受任意路径）', (await fetch(`http://127.0.0.1:${api.port}/api/cutout/probe`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ image: '../api-token.txt' }) })).status === 400);
+  // 图源（淘金出海）：状态端点 / 手动拉取失败路径 / 设置落盘（死端口，不碰真接口）
+  const pullStatus = await (await apiOf(api, '/api/cutout/pull/status')).json();
+  assertOk('拉取状态：含淘金未登录态与配置', pullStatus.taojin?.loggedIn === false && typeof pullStatus.enabled === 'boolean' && pullStatus.statusLabel === '待整理', JSON.stringify(pullStatus).slice(0, 120));
+  const pullRun = await (await fetch(`http://127.0.0.1:${api.port}/api/cutout/pull`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: '{}' })).json();
+  assertOk('手动拉取：未登录时回可操作错误（ok:false）', pullRun.ok === false && /窗口没开|未登录/.test(String(pullRun.error)), String(pullRun.error));
+  await fetch(`http://127.0.0.1:${api.port}/api/cutout/pull/settings`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false, intervalMinutes: 60 }) });
+  const pullStatus2 = await (await apiOf(api, '/api/cutout/pull/status')).json();
+  assertOk('设置可改且生效（关自动 + 60 分钟）', pullStatus2.enabled === false && pullStatus2.intervalMinutes === 60, JSON.stringify({ e: pullStatus2.enabled, i: pullStatus2.intervalMinutes }));
+
+  assertOk('thumb 缺失 → 404', (await apiOf(api, '/api/cutout/state?thumb=nope.png')).status === 404);
+  assertOk('无令牌 → 401（沿用既有鉴权链）', (await fetch(`http://127.0.0.1:${api.port}/api/cutout/state`)).status === 401);
+  api.child.kill();
+
+  // 8.2 正例 + **真诱饵**穿越（诱饵放在穿越落点，实现有洞就会读到它）
+  api = await startApiWith({
+    'in/a.png': PNG_1PX,
+    'in/pending.png': PNG_1PX,
+    'in/sub-ignored.txt': Buffer.from('x'),
+    'out/a.png': PNG_1PX,
+    'decoy.png': Buffer.from('DECOY-SHOULD-NOT-BE-READABLE'), // 落在 out 的上级（data/cutout/）
+  }, 1);
+  res = await apiOf(api);
+  body = await res.json();
+  const byName = Object.fromEntries(body.items.map((i) => [i.name, i]));
+  assertOk('非空目录 → 只列图片（txt 不算）', body.items.length === 2 && !byName['sub-ignored.txt'], JSON.stringify(body.items.map((i) => i.name)));
+  assertOk('无产物 → pending', byName['pending.png']?.status === 'pending', byName['pending.png']?.status);
+  assertOk('已有产物 → done 且带缩略地址', byName['a.png']?.status === 'done' && String(byName['a.png']?.result?.thumbUrl ?? '').includes('thumb='));
+  assertOk('计数与列表自洽', body.counts.total === 2 && body.counts.done === 1 && body.counts.pending === 1, JSON.stringify(body.counts));
+  assertOk('thumb 命中 → 200 image/png', (await apiOf(api, '/api/cutout/state?thumb=a.png')).status === 200);
+
+  // 真诱饵穿越：能把上级的 decoy.png 读出来才算有洞 → 必须 404
+  const traversals = ['../decoy.png', '..%2Fdecoy.png', '..\\decoy.png', '....//decoy.png', 'a.png/../../decoy.png'];
+  for (const t of traversals) {
+    const code = (await apiOf(api, `/api/cutout/state?thumb=${encodeURIComponent(t)}`)).status;
+    assertOk(`路径穿越载荷 ${t} → 404（诱饵在落点）`, code === 404, `实际 ${code}`);
+  }
+  const absWin = encodeURIComponent('C:/Windows/win.ini');
+  assertOk('绝对路径载荷 → 404', (await apiOf(api, `/api/cutout/state?thumb=${absWin}`)).status === 404);
+
+  // 失败态：reuse 模式 + 空留档 → runItem 提前返回 ok:false（离线、不调通道）
+  fs.writeFileSync(path.join(api.cwd, 'data', 'cutout', 'prompts', 'pending.prompt.txt'), '');
+  const startRes = await fetch(`http://127.0.0.1:${api.port}/api/tasks/cutout/start`, {
+    method: 'POST',
+    headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      items: [{ key: 'pending.png', label: 'pending.png', payload: { file: 'pending.png' } }],
+      options: { provider: 'doubao-web', inputDir: 'data/cutout/in', outDir: 'data/cutout/out', promptDir: 'data/cutout/prompts', promptMode: 'reuse', background: 'white', skipExisting: 'skip' },
+      dryRun: true,
+    }),
+  });
+  const startBody = await startRes.json().catch(() => ({}));
+  assertOk('失败态用例：任务成功启动（started:true）', startRes.status === 200 && startBody.started === true, `${startRes.status} ${JSON.stringify(startBody).slice(0, 120)}`);
+  await sleep(500);
+  res = await apiOf(api);
+  body = await res.json();
+  const failedItem = (body.items ?? []).find((i) => i.name === 'pending.png');
+  assertOk('失败态：该图 → failed 且带失败原因', failedItem?.status === 'failed' && !!failedItem?.failMessage, `${failedItem?.status} / ${failedItem?.failMessage ?? ''}`);
+  assertOk('失败信息不含绝对路径（R-05 口径）', !/[A-Za-z]:[\\/]/.test(String(failedItem?.failMessage ?? '')), String(failedItem?.failMessage ?? ''));
+} finally {
+  try { api?.child?.kill(); } catch { /* 已退出 */ }
+}
+
+console.log('');
+if (bad === 0) {
+  console.log('OK cutout-task 全部断言通过');
+  process.exit(0);
+} else {
+  console.log(`FAIL cutout-task：${bad} 条断言未通过`);
+  process.exit(1);
+}

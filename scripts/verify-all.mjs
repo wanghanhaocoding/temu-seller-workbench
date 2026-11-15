@@ -57,6 +57,7 @@ const REQUIRED_MANIFEST = [
   'verify-docs.mjs',
   'verify-offline-task.mjs',
   'verify-new-tasks.mjs',
+  'verify-cutout-task.mjs',
   'verify-pod-image.mjs',
   'verify-pod-workbench.mjs',
   'verify-contract-alignment.mjs',

@@ -354,8 +354,8 @@ const REQUIREMENT_ENTRY = [
 ];
 const workspaceIdOf = (entry) => ALIAS[entry] ?? entry;
 const REACHABLE_IDS = REQUIREMENT_ENTRY.map(workspaceIdOf);
-/** 同一次运行另记录：ready = 16 可达 + 本地 podImage + 工作区已实现的 productConfirm + 克隆发布 publish + 采集商品发布 publishFromCollect */
-const EXTRA_READY_IDS = ['podImage', 'productConfirm', 'publish', 'publishFromCollect'];
+/** 同一次运行另记录：ready = 16 可达 + 本地 podImage + 工作区已实现的 productConfirm + 克隆发布 publish + 采集商品发布 publishFromCollect + 自动抠图 cutout */
+const EXTRA_READY_IDS = ['podImage', 'productConfirm', 'publish', 'publishFromCollect', 'cutout'];
 
 // ══════════════════════════════════════════════════════════
 // §4 11 个不可闭环入口（负向断言，防 R-08）
@@ -811,8 +811,8 @@ const { listTaskTypes, getTaskDef } = await import(pathToFileURL(TASK_RUNNER).hr
 const types = listTaskTypes();
 const readyIds = types.filter((t) => t.interfaceStatus === 'ready').map((t) => t.id).sort();
 const todoIds = types.filter((t) => t.interfaceStatus === 'todo').map((t) => t.id).sort();
-ok('任务总数', types.length === 20, types.length, 20);
-ok('ready 数', readyIds.length === 20, readyIds.length, 20);
+ok('任务总数', types.length === 21, types.length, 21);
+ok('ready 数', readyIds.length === 21, readyIds.length, 21);
 ok('todo 集合', todoIds.join(',') === '', todoIds.join(','), '(空)');
 const missingDefs = REACHABLE_IDS.filter((id) => !getTaskDef(id));
 ok('16 条 getTaskDef 均存在', missingDefs.length === 0, missingDefs.join(' '), '(空)');
@@ -820,7 +820,7 @@ const notReady = REACHABLE_IDS.filter((id) => getTaskDef(id)?.interfaceStatus !=
 ok('16 条可达任务全部 ready', notReady.length === 0, notReady.join(' '), '(空)');
 const expectedReady = [...REACHABLE_IDS, ...EXTRA_READY_IDS].sort();
 ok(
-  'ready 集合 === 16 可达 + podImage + productConfirm + publish + publishFromCollect',
+  'ready 集合 === 16 可达 + podImage + productConfirm + publish + publishFromCollect + cutout',
   readyIds.join(',') === expectedReady.join(','),
   readyIds.join(','),
   expectedReady.join(','),
