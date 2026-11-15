@@ -20,7 +20,7 @@
             </a-button>
             <span class="hint">
               <template v-if="pickerAvailable">从商品库勾选（每行产成：{{ itemKeyNames.join(' ') }}）</template>
-              <template v-else-if="task.hasCandidates">从平台只读拉取当前待办</template>
+              <template v-else-if="task.hasCandidates">从平台只读拉取当前待办（表格勾选）</template>
             </span>
             <a-tag v-if="savedAt" color="green">已保存配置 {{ savedAt }}</a-tag>
           </a-space>
@@ -173,6 +173,41 @@
           <template v-else-if="column.key === 'name'">
             <div>{{ record.name }}</div>
             <div class="hint">goodsId {{ record.goodsId }} ｜ 状态 {{ record.saleStatusLabel ?? record.saleStatus ?? '-' }}</div>
+          </template>
+        </template>
+      </a-table>
+    </a-modal>
+
+    <!-- 待办选择器（平台只读候选）：表格 + 勾选，与商品选择器同一模式。
+         候选一次性拉取（后端上限 500 条），分页仅为展示；textarea 仍是最终兜底。 -->
+    <a-modal v-model:open="candOpen" :title="`载入待办 · ${task.label}`" width="860px" ok-text="追加到输入框" @ok="confirmCandidates">
+      <a-space style="margin-bottom: 10px" wrap>
+        <a-button size="small" :disabled="!candRows.length" @click="candSelectPage">选择本页</a-button>
+        <a-button size="small" :disabled="!candAll.length" @click="candSelectAll">选择全部已载入</a-button>
+        <a-button size="small" :disabled="!candSelected.length" @click="candSelected = []">清空选择</a-button>
+        <a-tag>已选 {{ candSelected.length }}</a-tag>
+        <a-tag>平台返回 {{ candTotal }}</a-tag>
+      </a-space>
+      <a-table
+        size="small"
+        :columns="candColumns"
+        :data-source="candRows"
+        :loading="candLoading"
+        :pagination="{ current: candPage, pageSize: candSize, total: candTotal, showSizeChanger: false, showTotal: (n) => `共 ${n} 条` }"
+        row-key="key"
+        :scroll="{ y: 360 }"
+        @change="onCandTableChange"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'pick'">
+            <a-checkbox :checked="candHas(record)" @change="(e) => candToggle(record, e.target.checked)" />
+          </template>
+          <template v-else-if="column.key === 'name'">
+            <div>{{ record.label }}</div>
+            <div class="hint">productId {{ record.payload?.productId ?? '-' }}</div>
+          </template>
+          <template v-else-if="column.key === 'area'">
+            {{ record.payload?.expectReceiveAreaConfigType ?? '-' }}
           </template>
         </template>
       </a-table>
@@ -503,23 +538,77 @@ async function onSaveAndRun() {
   }
 }
 
-// ── 载入待办 / 商品选择器 ─────────────────────
+// ── 载入待办（表格勾选）──────────────────────
 async function loadCandidates() {
   candLoading.value = true;
   try {
-    const r = await fetchTaskCandidates(props.task.id, { limit: 200, options: JSON.stringify(values) });
-    const lines = (r.items ?? []).map((x) => (x.line !== undefined && x.line !== null ? String(x.line) : String(x.key))).filter(Boolean);
-    if (!lines.length) { message.info('当前没有可载入的待办'); return; }
-    const existed = new Set(String(itemsText.value ?? '').split(/\n+/).map((s) => s.trim()).filter(Boolean));
-    let added = 0;
-    for (const l of lines) if (!existed.has(l)) { existed.add(l); added++; }
-    itemsText.value = [...existed].join('\n');
-    message.success(`已载入 ${added} 项（平台返回 ${r.total} 条，本次取 ${r.returned} 条）`);
+    const r = await fetchTaskCandidates(props.task.id, { limit: 500, options: JSON.stringify(values) });
+    candAll.value = (r.items ?? []).map((x) => ({
+      key: x.key,
+      line: x.line ?? String(x.key),
+      label: x.label ?? String(x.key),
+      payload: x.payload ?? {},
+    }));
+    candTotal.value = r.total ?? candAll.value.length;
+    candSelected.value = [];
+    candPage.value = 1;
+    if (!candAll.value.length) { message.info('当前没有可载入的待办'); return; }
+    candOpen.value = true;
   } catch (e) {
     message.error('载入待办失败：' + e.message);
   } finally {
     candLoading.value = false;
   }
+}
+
+/** 候选一次性拉取（后端上限 500 条），分页仅为展示；勾选跨页累加用手写勾选列 */
+const candOpen = ref(false);
+const candAll = ref([]);
+const candPage = ref(1);
+const candSize = ref(20);
+const candTotal = ref(0);
+const candSelected = ref([]);
+const candColumns = [
+  { title: '', key: 'pick', width: 46 },
+  { title: 'SKC', key: 'skc', dataIndex: 'key', width: 130 },
+  { title: '商品', key: 'name', dataIndex: 'label' },
+  { title: '当前期望收货区域', key: 'area', dataIndex: 'expectReceiveAreaConfigType', width: 150 },
+];
+const candRows = computed(() =>
+  candAll.value.slice((candPage.value - 1) * candSize.value, candPage.value * candSize.value),
+);
+
+const candHas = (record) => candSelected.value.some((x) => String(x.key) === String(record.key));
+function candToggle(record, checked) {
+  if (checked) {
+    if (!candHas(record)) candSelected.value = [...candSelected.value, record];
+  } else {
+    candSelected.value = candSelected.value.filter((x) => String(x.key) !== String(record.key));
+  }
+}
+function candSelectPage() {
+  const m = new Map(candSelected.value.map((x) => [String(x.key), x]));
+  for (const r of candRows.value) m.set(String(r.key), r);
+  candSelected.value = [...m.values()];
+}
+function candSelectAll() {
+  const m = new Map(candSelected.value.map((x) => [String(x.key), x]));
+  for (const r of candAll.value) m.set(String(r.key), r);
+  candSelected.value = [...m.values()];
+}
+const onCandTableChange = (pg) => { if (pg?.current) candPage.value = pg.current; };
+function confirmCandidates() {
+  if (!candSelected.value.length) { message.warning('还没勾选待办'); return; }
+  const existed = new Set(String(itemsText.value ?? '').split(/\n+/).map((s) => s.trim()).filter(Boolean));
+  let added = 0;
+  for (const row of candSelected.value) {
+    const line = row.line ?? String(row.key);
+    if (existed.has(line)) continue;
+    existed.add(line); added++;
+  }
+  itemsText.value = [...existed].join('\n');
+  candOpen.value = false;
+  message.success(`已追加 ${added} 项（平台返回 ${candTotal.value} 条，勾选 ${candSelected.value.length} 项）`);
 }
 
 const pickOpen = ref(false);

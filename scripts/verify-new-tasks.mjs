@@ -54,6 +54,49 @@ async function waitDone(timeoutMs = 20000) {
 
 const FAST = { batchSize: 10, delayMs: 5, batchPauseMs: 10 };
 
+// ── T0 修改期望到货：候选只读（listCandidates）──────────
+console.log('=== T0 editExpectDelivery listCandidates：只读 + 去重 + 分页 + 上限 ===');
+calls = [];
+let pageCalls = 0;
+const edCandClient = {
+  async globalReq(path, body) {
+    calls.push({ path, body, method: 'POST' });
+    if (path === '/mms/turbo/supplier/pick/out/config/pageQuerySkcPickOutConfig') {
+      pageCalls += 1;
+      const pageNumber = body.pageNumber;
+      if (pageNumber === 1) {
+        // 100 条合法（SKC 1..100）+ 1 条重复 + 1 条非法 → 满页继续翻页
+        const rows = [];
+        for (let i = 1; i <= 100; i += 1) rows.push({ productId: i, productName: `商品${i}`, productSkcId: i, expectReceiveAreaConfigType: i % 2 ? 1 : -1 });
+        rows.push({ productId: 9, productName: '重复', productSkcId: 1, expectReceiveAreaConfigType: 1 });
+        rows.push({ productId: 10, productName: '非法', productSkcId: 'abc', expectReceiveAreaConfigType: 1 });
+        return { items: rows };
+      }
+      if (pageNumber === 2) {
+        return { items: [
+          { productId: 201, productName: '商品201', productSkcId: 201, expectReceiveAreaConfigType: 3 },
+          { productId: 202, productName: '商品202', productSkcId: 202, expectReceiveAreaConfigType: -1 },
+        ]};
+      }
+      return { items: [] };
+    }
+    return { ok: true };
+  },
+};
+const ED_DEF = getTaskDef('editExpectDelivery');
+const cands = await ED_DEF.listCandidates({ client: edCandClient, limit: 500 });
+assertOk('候选 = 102 条（非法 SKC 跳过、重复去重）', cands.length === 102, `实际 ${cands.length}`);
+assertOk('key 为 SKC ID、line 为字符串', cands.every((c) => c.key === Number(c.line)));
+assertOk('payload 带 expectReceiveAreaConfigType', cands.every((c) => c.payload.expectReceiveAreaConfigType !== undefined && c.payload.expectReceiveAreaConfigType !== null));
+assertOk('label 带商品名', cands[0].label === '商品1', cands[0].label);
+assertOk('全部请求都是只读查询路径（未碰 editExpectReceiveArea）', calls.length > 0 && calls.every((c) => c.path === '/mms/turbo/supplier/pick/out/config/pageQuerySkcPickOutConfig'));
+assertOk('pageSize=100 契约；末页不满 100 即停', pageCalls === 2, `pageCalls=${pageCalls}`);
+calls = []; pageCalls = 0;
+const cands2 = await ED_DEF.listCandidates({ client: edCandClient, limit: 2 });
+assertOk('limit 截断为 2 条', cands2.length === 2, `实际 ${cands2.length}`);
+assertOk('声明 autoLoadCandidates（引擎自动载入语义）', ED_DEF.autoLoadCandidates === true);
+assertOk('声明 candidatesLabel（前端按钮文案）', ED_DEF.candidatesLabel === '载入 SKC 待办', ED_DEF.candidatesLabel);
+
 // ── T1 修改期望到货：演练隔离 ─────────────────────────
 console.log('=== T1 editExpectDelivery 演练：绝不能发请求 ===');
 calls = [];

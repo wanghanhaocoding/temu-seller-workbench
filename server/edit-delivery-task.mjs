@@ -53,6 +53,37 @@ registerTask({
     { name: 'batchSize', label: '每批数量', type: 'number', default: 20, min: 1, max: 200 },
   ],
   item: { key: 'productSkcId', label: 'SKC ID', hint: '每行一个 SKC ID（productSkcId），或用商品页复制' },
+  // 只读候选待办：分页拉 SKC 备货/期望到货配置（pageQuerySkcPickOutConfig）。
+  // 行字段来自竞品反混淆源码（editExpectDelivery.clean.js）：items[].{productId, productName, productSkcId, expectReceiveAreaConfigType}
+  // 只读不写 editExpectReceiveArea；按 productSkcId 去重；达到 limit 即停（竞品契约 pageSize=100）。
+  autoLoadCandidates: true,
+  candidatesLabel: '载入 SKC 待办',
+  async listCandidates({ client, limit = 500, options = {} } = {}) {
+    const out = [];
+    const seen = new Set();
+    for (let page = 1; page <= 50; page++) {
+      const r = await queryExpectDeliveryConfigs({ client, pageSize: 100, pageNumber: page });
+      const items = r?.items ?? [];
+      for (const row of items) {
+        const skc = Number(row.productSkcId);
+        if (!Number.isFinite(skc) || skc <= 0 || seen.has(skc)) continue;
+        seen.add(skc);
+        out.push({
+          key: skc,
+          line: String(skc),
+          label: row.productName || String(skc),
+          payload: {
+            productId: Number(row.productId) || null,
+            productSkcId: skc,
+            expectReceiveAreaConfigType: row.expectReceiveAreaConfigType ?? null,
+          },
+        });
+        if (out.length >= limit) return out;
+      }
+      if (items.length < 100) break;
+    }
+    return out;
+  },
   async runItem({ client, item, options, dryRun }) {
     const productSkcId = Number(item.payload?.productSkcId ?? item.payload?.skcId ?? item.key);
     if (!Number.isFinite(productSkcId) || productSkcId <= 0) {
