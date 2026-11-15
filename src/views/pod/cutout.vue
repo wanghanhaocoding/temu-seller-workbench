@@ -89,11 +89,11 @@
           {{ bg.verified ? ('已实测' + (bg.probedAt ? '（' + new Date(bg.probedAt).toLocaleString() + '）' : '')) : '未实测：按白底跑（不无证据宣称透明底）' }}
         </span>
         <a-button size="small" type="primary" :loading="probing" :disabled="!counts.total || probing" @click="runProbe">
-          检测透明底能力（免费）
+          检测透明底能力
         </a-button>
         <span v-if="probing" class="hint">正在跑：Codex 反推 + 豆包免费生成，约 1~4 分钟，请勿关页面</span>
         <span v-else-if="!counts.total" class="hint">先丢一张商品原图进收件目录，才能检测</span>
-        <span v-else class="hint">拿收件目录第 1 张图试跑一次（不扣费），结论直接切口径</span>
+        <span v-else class="hint">拿收件目录第 1 张图试跑一次：Codex 走本机已配好的模型通道，豆包网页版免费；不新增密钥/计费</span>
       </a-space>
       <div v-if="probeResult" class="hint" style="margin-top: 6px">
         上次检测：{{ probeResult.ok ? '透明底可用' : ('不可用（' + (probeResult.error || '未知') + '）→ 已切白底') }}

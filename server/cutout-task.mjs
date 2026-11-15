@@ -227,7 +227,7 @@ registerTask({
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
   // 所以本任务关掉引擎重试（原样报错，让人看到并决定）。
   retry: { maxRetry: 0 },
-  note: `商品原图 → 去背景商品图。演练只生成提示词（不花钱、不出图，但会把提示词写进留档目录供真执行复用），真执行默认走豆包网页版（免费，需先在页面里登录一次）。不依赖 Temu 登录态。背景口径：${backgroundInfo.background}（来源 ${backgroundInfo.source}；由 data/evidence/cutout-probe.json 决定，无证据时默认白底）。`,
+  note: `商品原图 → 去背景商品图。演练只生成提示词（不出图、不调豆包；Codex 走本机已配好的模型通道），并把提示词写进留档目录供真执行复用，真执行默认走豆包网页版（免费，需先在页面里登录一次）。不依赖 Temu 登录态。背景口径：${backgroundInfo.background}（来源 ${backgroundInfo.source}；由 data/evidence/cutout-probe.json 决定，无证据时默认白底）。`,
   // 逐项要等 Codex 看图 + 豆包网页版出图，比调接口慢，所以批次小、批间隔短
   batchSize: 3,
   delayMs: 2000,

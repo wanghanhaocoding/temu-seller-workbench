@@ -1,6 +1,6 @@
 # 自动抠图方案（发货场景 · 免费通道版）
 
-> 修订版（2026-11-15）：用户硬约束 **免费**——默认通道改为豆包网页版（doubao-web，0 元），新增前台监控页（定时拉取待整理图片）。
+> 修订版（2026-11-15）：用户硬约束 **免费**——默认通道改为豆包网页版（doubao-web，免费），新增前台监控页（定时拉取待整理图片）。
 > 基线 = Session `20261114-plan-auto-cutout` 的 plan 工件；修订 = Session `20261115-plan-cutout-free-page` / Run `run-b601e001ffec`（复检 PASS，置信度 0.85）。
 > 结构化工件：`.workflow/sessions/20261115-plan-cutout-free-page/runs/run-b601e001ffec/outputs/`（plan.json + tasks/TASK-001..005.json + waves.json + dependency-graph.json）。
 > 本文档是人类可读交付物；执行以 plan.json 任务分解为准。
@@ -18,15 +18,15 @@
 ```
 商品原图（丢进 data/cutout/in 收件目录）
   └─ 前台页 5 分钟轮询发现新图
-      └─① askCodex 反推提示词（本地 Codex CLI，现有订阅，0 元）
-          └─② 豆包网页版 generateOne（doubao-web 通道，CDP 驱动，0 元，人工登录一次）
+      └─① askCodex 反推提示词（本机 Codex CLI，走 ~/.codex/config.toml 里已配好的 provider，不新增凭据）
+          └─② 豆包网页版 generateOne（doubao-web 通道，CDP 驱动，免费，人工登录一次）
               └─ 透明底商品 PNG → data/cutout/out/
 ```
 
-**① 反推提示词（0 元）**：`askCodex`（`server/pod-image/prompt.mjs:88`，本地 Codex CLI，走现有订阅）——项目现成的「看图反推」入口。需新写**正向抠图模板**（`server/cutout/prompt-template.txt`：保留商品主体、去掉背景）。
+**① 反推提示词（0 新增计费）**：`askCodex`（`server/pod-image/prompt.mjs:88`，本机 Codex CLI —— 复用 `~/.codex/config.toml` 里既有的 provider/令牌，不新增密钥）——项目现成的「看图反推」入口。需新写**正向抠图模板**（`server/cutout/prompt-template.txt`：保留商品主体、去掉背景）。
 ⚠️ 命名陷阱：`taojin-pull.mjs` 的 `CUTOUT_TEMPLATE` 是「抠印刷图案」（逐字含「只保留图案本身，去掉商品实物」），语义相反；判据含正向 grep「商品主体」+ 负向值级断言（不含「只保留图案本身」）。
 
-**② 豆包图生图（0 元）**：`doubao-web` 通道——`server/doubao-web.mjs` CDP 驱动独立 Chromium 窗口（端口 9225）跑豆包网页版，`generateOne(prompt, 原图)`（:276）上传参考图+提示词生成。免费、不需 arkApiKey，**用户只需在弹窗里人工登录豆包一次**。
+**② 豆包图生图（免费）**：`doubao-web` 通道——`server/doubao-web.mjs` CDP 驱动独立 Chromium 窗口（端口 9225）跑豆包网页版，`generateOne(prompt, 原图)`（:276）上传参考图+提示词生成。免费、不需 arkApiKey，**用户只需在弹窗里人工登录豆包一次**。
 - **Ark API 通道（约 0.12 元/张）降级为付费备选，默认不用**；`provider` 字段保留可切换，判据把 provider 钉回 `'doubao-web'`。
 - SenseNova 通道（已配 key）同样为付费备选。
 - **透明底能力**：外部确认 Seedream 5.5 支持原生 RGBA 透明；免费网页通道能否出透明底由 TASK-001 免费 POC 实测（结论二值化：可用 / 回退白底 #FFFFFF）。
@@ -94,7 +94,7 @@ W3 并行两路  TASK-003  验证固化 ‖ TASK-004（可选二期）订单图�
 
 ## 6. 成本与速度
 
-- **成本：0 元**（豆包网页版免费 + Codex 订阅已有）。Ark/SenseNova 为付费备选，默认不启用。
+- **成本**：豆包网页版**免费**；Codex 反推走本机已配好的模型通道（**不新增密钥/账号/计费**，消耗该通道既有额度）。Ark/SenseNova 为按张付费备选，默认不启用。
 - 速度：askCodex 反推单张数秒–数十秒（本地 CLI）；豆包网页版生成单张数十秒（网页 UI 自动化）。
 - 频率适配：早晚两次发货前丢一批图进收件目录，5 分钟内页面自动发现并处理。
 
