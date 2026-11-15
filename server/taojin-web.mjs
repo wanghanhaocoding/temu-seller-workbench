@@ -137,6 +137,43 @@ export async function closeBlankTabs() {
 }
 
 /**
+ * 导入登录态：把外部拿到的 taojin_auth JSON 原样写进专用窗口的 localStorage。
+ *
+ * 为什么需要这条：登录态本该只留在浏览器里，但用户可能已经在**日常浏览器**登录了淘金出海，
+ * 而我们拿不到它（Chrome 的 LocalStorage 是 LevelDB + Snappy 块压缩；Cookies 库被浏览器独占）。
+ * 于是提供一条显式导入：写完之后一切照旧（token 留在这个窗口里，请求仍在页面里发）。
+ *
+ * 约束：只接受合法 JSON 且必须带 accessToken；不落盘、不回显 token。
+ */
+export async function importAuth(authJson) {
+  const raw = String(authJson ?? '').trim();
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { throw new Error('登录态不是合法 JSON'); }
+  if (!parsed || typeof parsed.accessToken !== 'string' || !parsed.accessToken) {
+    throw new Error('登录态里没有 accessToken');
+  }
+  await ensureTaojinBrowser();
+  const { send, evaluate, close } = await connect();
+  try {
+    await send('Page.enable');
+    const href = await evaluate('location.href');
+    if (!String(href).includes('taojinchuhai')) {
+      await send('Page.navigate', { url: TAOJIN_ORDER_URL });
+      await sleep(4000);
+    }
+    await evaluate(`localStorage.setItem(${JSON.stringify(TAOJIN_AUTH_KEY)}, ${JSON.stringify(raw)})`);
+    // 写完刷一下：让 SPA 读到新登录态（顺带让它自己去做续期）
+    await send('Page.navigate', { url: TAOJIN_ORDER_URL });
+    await sleep(4000);
+  } finally {
+    close();
+  }
+  const st = await taojinStatus();
+  if (!st?.loggedIn) throw new Error('导入后仍未识别为已登录（登录态可能已过期，请重新登录一次）');
+  return st;
+}
+
+/**
  * 窗口状态（**只读**，不开窗口、不导航）。
  *
  * 刻意**不返回 token**，连片段都不返回 —— 只回「登没登、什么时候过期、还剩多久」。

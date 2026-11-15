@@ -56,6 +56,9 @@
         <a-button v-if="!taojin.loggedIn" size="small" :loading="taojinLoading" @click="openTaojin">打开淘金出海窗口登录一次</a-button>
         <a-divider type="vertical" />
         <a-button size="small" type="primary" :loading="pulling" :disabled="pulling" @click="runPull">立即拉取待整理图片</a-button>
+        <a-select v-model:value="pullStatus" style="width: 120px" :disabled="pulling" @change="onPullStatusChange">
+          <a-select-option v-for="o in (pull.statusOptions || [{ value: 0, label: '待整理' }])" :key="o.value" :value="o.value">{{ o.label }}</a-select-option>
+        </a-select>
         <a-switch :checked="pull.enabled" :disabled="pulling" checked-children="自动" un-checked-children="手动" @change="onPullEnabledChange" />
         <a-select
           v-model:value="pullInterval"
@@ -253,6 +256,7 @@ const taojinLoading = ref(false);
 const pulling = ref(false);
 const pull = reactive({ enabled: true, intervalMinutes: 15, intervals: [5, 15, 30, 60], running: false, progress: null, lastAt: null, lastResult: null, lastError: null });
 const pullInterval = ref(15);
+const pullStatus = ref(0);
 /** 服务端自动抠图状态（开关/每轮上限/上次结果） */
 const auto = reactive({ enabled: true, maxPerCycle: 20, maxPerCycleLimit: 200, lastRunAt: null, lastResult: null, lastError: null });
 
@@ -347,6 +351,7 @@ async function poll() {
     if (st.pull) {
       Object.assign(pull, st.pull);
       pullInterval.value = st.pull.intervalMinutes ?? pullInterval.value;
+      pullStatus.value = st.pull.orderStatus ?? pullStatus.value;
       pulling.value = !!st.pull.running;
     }
     if (st.auto) Object.assign(auto, st.auto);
@@ -581,6 +586,15 @@ async function onPullIntervalChange(v) {
   try {
     await saveCutoutPullSettings({ intervalMinutes: v });
     message.success('自动拉取间隔已改为每 ' + v + ' 分钟');
+  } catch (e) {
+    message.error('保存设置失败：' + e.message);
+  }
+}
+
+async function onPullStatusChange(v) {
+  try {
+    await saveCutoutPullSettings({ orderStatus: v });
+    message.success('拉取状态已改为「' + ((pull.statusOptions || []).find((o) => o.value === v)?.label ?? v) + '」');
   } catch (e) {
     message.error('保存设置失败：' + e.message);
   }

@@ -146,14 +146,16 @@ export async function runAutoCut({ reason = 'schedule', onProgress, inputDir, ou
     await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'codex' }, dryRun: true });
     step(`真执行 ${items.length} 张（复用提示词）…`);
     const r = await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'reuse' }, dryRun: false });
+    // startTask 只回「启动了」；计数要看引擎状态
+    const finalSt = getTaskStatus();
     const result = {
       at: new Date().toISOString(),
       reason,
       count: items.length,
       backlog: Math.max(0, (plan.total ?? items.length) - items.length),
-      ok: r?.ok ?? null,
-      failed: r?.failed ?? null,
-      skipped: r?.skipped ?? null,
+      ok: finalSt.ok ?? r?.ok ?? null,
+      failed: finalSt.failed ?? r?.failed ?? null,
+      skipped: finalSt.skipped ?? r?.skipped ?? null,
     };
     state.lastRunAt = result.at;
     state.lastResult = result;

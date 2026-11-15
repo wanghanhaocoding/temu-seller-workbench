@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { pullOrders } from './taojin-pull.mjs';
+import { ORDER_STATUS, PENDING_STATUS } from './taojin-client.mjs';
 import { taojinStatus, ensureTaojinBrowser, connect, TAOJIN_ORDER_URL } from './taojin-web.mjs';
 import { DEFAULT_IN_DIR } from './cutout-task.mjs';
 
@@ -26,15 +27,19 @@ import { DEFAULT_IN_DIR } from './cutout-task.mjs';
 export const PULL_CONFIG_FILE = process.env.CUTOUT_PULL_CONFIG
   ? path.resolve(process.env.CUTOUT_PULL_CONFIG)
   : path.join(process.cwd(), 'data', 'cutout', 'pull.json');
-/** 拉取状态：待整理 */
-export const PULL_ORDER_STATUS = 0;
+/** 拉取状态（默认「待整理」）；其余状态供发货前后不同口径选用 */
+export const PULL_ORDER_STATUS = PENDING_STATUS;
+/** 可选拉取状态：待整理 / 待推送 / 生产中 / 已打包 */
+export const PULL_STATUS_OPTIONS = ORDER_STATUS
+  .filter((s) => [0, 1, 4, 5].includes(s.orderStatus))
+  .map((s) => ({ value: s.orderStatus, label: s.label }));
 /** 单次上限（防状态传错时无声拉爆） */
 export const PULL_MAX_ORDERS = 200;
 /** 可选间隔（分钟）；默认 15 —— 比页面巡检（5 分钟）宽，避免频繁打第三方接口 */
 export const PULL_INTERVALS = [5, 15, 30, 60];
 export const PULL_DEFAULT_INTERVAL = 15;
 
-const DEFAULTS = { enabled: true, intervalMinutes: PULL_DEFAULT_INTERVAL };
+const DEFAULTS = { enabled: true, intervalMinutes: PULL_DEFAULT_INTERVAL, orderStatus: PULL_ORDER_STATUS };
 
 /** 内存态（与文件同步；定时器与接口共用） */
 const state = { running: false, lastAt: null, lastResult: null, lastError: null, progress: null };
@@ -47,7 +52,9 @@ export function loadPullConfig() {
     const intervalMinutes = PULL_INTERVALS.includes(Number(j?.intervalMinutes))
       ? Number(j.intervalMinutes)
       : PULL_DEFAULT_INTERVAL;
-    return { enabled: j?.enabled !== false, intervalMinutes };
+    const allowed = PULL_STATUS_OPTIONS.map((o) => o.value);
+    const orderStatus = allowed.includes(Number(j?.orderStatus)) ? Number(j.orderStatus) : PULL_ORDER_STATUS;
+    return { enabled: j?.enabled !== false, intervalMinutes, orderStatus };
   } catch {
     return { ...DEFAULTS };
   }
@@ -76,13 +83,17 @@ function hydrate() {
 }
 hydrate();
 
-export function savePullConfig({ enabled, intervalMinutes } = {}) {
+export function savePullConfig({ enabled, intervalMinutes, orderStatus } = {}) {
   const cur = loadPullConfig();
+  const allowed = PULL_STATUS_OPTIONS.map((o) => o.value);
   const next = {
     enabled: enabled === undefined ? cur.enabled : !!enabled,
     intervalMinutes: intervalMinutes === undefined
       ? cur.intervalMinutes
       : (PULL_INTERVALS.includes(Number(intervalMinutes)) ? Number(intervalMinutes) : cur.intervalMinutes),
+    orderStatus: orderStatus === undefined
+      ? cur.orderStatus
+      : (allowed.includes(Number(orderStatus)) ? Number(orderStatus) : cur.orderStatus),
   };
   const p = configPath();
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -122,9 +133,10 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
         ? '淘金出海未登录：在专用窗口里登录一次后重试'
         : '淘金出海窗口没开：先点「打开淘金出海窗口登录一次」');
     }
-    step('拉取「待整理」订单…');
+    const cfg = loadPullConfig();
+    step(`拉取「${PULL_STATUS_OPTIONS.find((o) => o.value === cfg.orderStatus)?.label ?? cfg.orderStatus}」订单…`);
     const r = await pullOrders({
-      orderStatus: PULL_ORDER_STATUS,
+      orderStatus: cfg.orderStatus,
       outDir: DEFAULT_IN_DIR,
       maxOrders,
       download: true,
@@ -133,7 +145,7 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
     const result = {
       at: new Date().toISOString(),
       reason,
-      statusLabel: r.index?.statusLabel ?? '待整理',
+      statusLabel: r.index?.statusLabel ?? String(cfg.orderStatus),
       orderCount: r.index?.orderCount ?? 0,
       imageCount: r.index?.imageCount ?? 0,
       downloaded: r.index?.downloaded ?? 0,
@@ -168,7 +180,9 @@ export function pullState() {
     lastAt: state.lastAt,
     lastResult: state.lastResult,
     lastError: state.lastError,
-    statusLabel: '待整理',
+    statusLabel: PULL_STATUS_OPTIONS.find((o) => o.value === cfg.orderStatus)?.label ?? String(cfg.orderStatus),
+    orderStatus: cfg.orderStatus,
+    statusOptions: PULL_STATUS_OPTIONS,
     maxOrders: PULL_MAX_ORDERS,
     intervals: PULL_INTERVALS,
   };

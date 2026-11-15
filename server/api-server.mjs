@@ -43,7 +43,7 @@ import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEF
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
-import { taojinStatus } from './taojin-web.mjs';
+import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
 import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, safeName, WorkbenchError } from './pod-workbench.mjs';
@@ -1163,7 +1163,16 @@ const routes = {
 
   /** 拉取设置：自动拉取开关 + 间隔（5/15/30/60 分钟） */
   async 'POST /api/cutout/pull/settings'(url, params, body = {}) {
-    return { config: savePullConfig({ enabled: body?.enabled, intervalMinutes: body?.intervalMinutes }) };
+    return { config: savePullConfig({ enabled: body?.enabled, intervalMinutes: body?.intervalMinutes, orderStatus: body?.orderStatus }) };
+  },
+
+  /** 导入登录态：把日常浏览器里的 taojin_auth 写进专用窗口（token 只进浏览器，不回显） */
+  async 'POST /api/cutout/pull/import-login'(url, params, body = {}) {
+    const auth = body?.auth;
+    if (typeof auth !== 'string' || !auth.trim()) {
+      throw new ApiError(400, '需要 body.auth（taojin_auth 的 JSON 字符串）');
+    }
+    return importAuth(auth);
   },
 
   /** 打开淘金出海窗口并停在订单页（登录一次用） */
