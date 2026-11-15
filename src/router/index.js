@@ -72,6 +72,12 @@ const routes = [
     component: () => import('@/views/pod/sensenova.vue'),
     meta: { title: '日日新生图' },
   },
+  {
+    path: '/pod/cutout',
+    name: 'PodCutout',
+    component: () => import('@/views/pod/cutout.vue'),
+    meta: { title: '自动抠图' },
+  },
 
   { path: '/:pathMatch(.*)*', redirect: '/collect' },
 ];

@@ -39,6 +39,11 @@ import {
 } from './task-runner.mjs';
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
+import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS, currentBackground } from './cutout-task.mjs';
+import { runCutoutProbe } from './cutout-probe.mjs';
+import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
+import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
+import { taojinStatus } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
 import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, safeName, WorkbenchError } from './pod-workbench.mjs';
@@ -1141,6 +1146,64 @@ const routes = {
   /** 在资源管理器里打开工作台目录（把下载的图拖进去用） */
   async 'POST /api/pod-workbench/reveal'(url, params, body) {
     return revealWorkbenchDir(body.which);
+  },
+
+  /**
+   * 手动拉一次淘金出海「待整理」订单图进收件目录（页面按钮）。
+   * 需要专用窗口已登录；未登录时回可操作错误（不静默）。
+   */
+  async 'POST /api/cutout/pull'() {
+    return runPull({ reason: 'manual' });
+  },
+
+  /** 拉取状态 + 淘金出海登录态（含 CDP 探测；单独一个端点，不拖慢常规巡检） */
+  async 'GET /api/cutout/pull/status'() {
+    return { ...pullState(), taojin: await taojinStatus() };
+  },
+
+  /** 拉取设置：自动拉取开关 + 间隔（5/15/30/60 分钟） */
+  async 'POST /api/cutout/pull/settings'(url, params, body = {}) {
+    return { config: savePullConfig({ enabled: body?.enabled, intervalMinutes: body?.intervalMinutes }) };
+  },
+
+  /** 打开淘金出海窗口并停在订单页（登录一次用） */
+  async 'POST /api/cutout/pull/open-login'() {
+    return openTaojinOrders();
+  },
+
+  /** 自动抠图设置：服务端自动触发开关 + 每轮上限 */
+  async 'POST /api/cutout/auto/settings'(url, params, body = {}) {
+    return { config: saveAutoConfig({ enabled: body?.enabled, maxPerCycle: body?.maxPerCycle }) };
+  },
+
+  /* ── 自动抠图监控（本地收件目录，只读；不碰 Temu，没登录态也能看）─────── */
+
+  /**
+   * 抠图监控状态：收件目录待抠图列表 + 各图四态 + 计数 + 当前任务进度。
+   * 每次现算不缓存 —— 他可能刚把图拖进收件目录、或删了个文件。
+   * 只回计数与 basename，绝不回绝对路径（沿用既有 R-05 口径）。
+   */
+  async 'GET /api/cutout/state'() {
+    return cutoutState();
+  },
+
+  /**
+   * 免费探针（页面按钮入口）：拿收件目录里的一张图跑一次，写证据并回结论。
+   * 会调 Codex 反推 + 豆包网页版出图（免费、约 1~4 分钟），所以前端要配大超时。
+   * body.image 只接受收件目录里已存在的文件名（不接受任意路径）。
+   */
+  async 'POST /api/cutout/probe'(url, params, body = {}) {
+    let imagePath;
+    if (body?.image) {
+      const name = path.basename(String(body.image));
+      const inAbs = path.resolve(CUTOUT_IN_DIR);
+      const listed = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
+      if (!listed.includes(name) || !CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) {
+        throw new ApiError(400, `收件目录里没有这张图：${name}`);
+      }
+      imagePath = path.join(inAbs, name);
+    }
+    return runCutoutProbe({ imagePath });
   },
 
   /* ── 日日新生图（独立页，不碰 Temu，没登录态也能用）────────
@@ -2423,6 +2486,96 @@ function streamWorkbenchImage(res, url, cors) {
   }
 }
 
+/* ── 自动抠图：监控状态与产物缩略（目录/扩展名常量从 cutout-task.mjs 导入，单一来源）────── */
+
+/** 去掉错误文案里的绝对路径（本接口自述口径：不回绝对路径；底层错误可能带盘符路径） */
+function stripAbsPaths(msg) {
+  return String(msg ?? '')
+    .replace(/[A-Za-z]:[\\/][^\s，。；,;"']*/g, (m) => path.basename(m))
+    .replace(/(^|[\s（(])\/(?:[^\s，。；,;"'/]+\/)+[^\s，。；,;"')]*/g, (_m, p1) => `${p1}${path.basename(_m)}`);
+}
+
+/** 收件目录列表 + 四态 + 计数 + 任务进度。空目录/目录不存在一律 200 + 空列表 */
+function cutoutState() {
+  const inAbs = path.resolve(CUTOUT_IN_DIR);
+  const outAbs = path.resolve(CUTOUT_OUT_DIR);
+  const entries = fs.existsSync(inAbs)
+    ? fs.readdirSync(inAbs, { withFileTypes: true })
+      .filter((e) => e.isFile() && CUTOUT_IMAGE_EXTS.has(path.extname(e.name).toLowerCase()))
+    : [];
+  const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
+  const st = getTaskStatus();
+  const isCutout = st.taskType === 'cutout';
+  const runningThis = !!st.running && isCutout;
+  // 只认本任务的当前项与失败清单：跨任务时 runItem 报的是别人的 key，会误标 failed
+  const currentName = runningThis ? String(st.current ?? '') : '';
+  const failures = isCutout ? (st.failures ?? []) : [];
+  const failOf = (name, stem) => failures.find((f) => String(f.key) === String(name) || String(f.key) === stem) ?? null;
+
+  const items = entries.map((e) => {
+    const stem = path.basename(e.name, path.extname(e.name));
+    let bytes = null;
+    let mtimeMs = null;
+    try {
+      const s = fs.statSync(path.join(inAbs, e.name));
+      bytes = s.size;
+      mtimeMs = s.mtimeMs;
+    } catch { /* 扫描与 stat 之间被删：保持 null，前端会显尺寸未知 */ }
+    const done = outFiles.includes(`${stem}.png`);
+    const fail = failOf(e.name, stem);
+    // processing 用引擎给的「当前项」精确标注：任务在跑时不能把整目录都当成处理中，
+    // 否则页面分不出「待处理/处理中」，前端也无法可靠判断哪些是新图。
+    const processing = runningThis && currentName && (currentName === e.name || currentName === stem);
+    return {
+      name: e.name,
+      stem,
+      bytes,
+      mtimeMs,
+      status: done ? 'done' : (fail ? 'failed' : (processing ? 'processing' : 'pending')),
+      result: done ? { file: `${stem}.png`, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
+      failMessage: fail ? stripAbsPaths(fail.message ?? '失败') : null,
+    };
+  });
+
+  return {
+    items,
+    counts: {
+      total: items.length,
+      pending: items.filter((i) => i.status === 'pending').length,
+      processing: items.filter((i) => i.status === 'processing').length,
+      done: items.filter((i) => i.status === 'done').length,
+      failed: items.filter((i) => i.status === 'failed').length,
+    },
+    dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
+    background: currentBackground(),   // 当前背景口径 + 是否已实测（现读证据）
+    pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
+    auto: autoState(),                 // 服务端自动抠图（页面关着也会跑）的开关/上次结果
+    task: st.taskType === 'cutout' ? {
+      running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
+      total: st.total, done: st.done, ok: st.ok, skipped: st.skipped, failed: st.failed,
+      startedAt: st.startedAt, finishedAt: st.finishedAt,
+    } : null,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/** 抠图产物缩略：只认 out/<stem>.png 且必须在 readdir 白名单里（basename 收口挡路径穿越） */
+function streamCutoutThumb(res, url, cors) {
+  try {
+    const name = path.basename(url.searchParams.get('thumb') ?? '');
+    const stem = path.basename(name, path.extname(name));
+    const outAbs = path.resolve(CUTOUT_OUT_DIR);
+    const whitelist = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
+    const file = `${stem}.png`;
+    if (!whitelist.includes(file)) throw new Error(`产物不存在：${file}`);
+    const content = fs.readFileSync(path.join(outAbs, file));
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    json(res, 404, { ok: false, error: e.message, message: e.message }, cors);
+  }
+}
+
 /** 回一张二进制图。reader(name) → {content, mime, bytes}，异常带自己的状态码 */
 function streamImage(res, url, cors, reader) {
   try {
@@ -2553,6 +2706,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/pod-workbench/image') {
       return streamWorkbenchImage(res, url, cors);
     }
+    // 抠图产物缩略：同样是二进制，不能走 JSON 通道
+    if (url.pathname === '/api/cutout/state' && url.searchParams.get('thumb')) {
+      return streamCutoutThumb(res, url, cors);
+    }
     if (url.pathname === '/api/sensenova/image') {
       return streamImage(res, url, cors, snReadGalleryImage);
     }
@@ -2615,4 +2772,8 @@ server.listen(PORT, HOST, () => {
   log.info(`启动完成 · node ${process.version} pid=${process.pid}`);
   log.info(`cwd=${process.cwd()} db=${process.env.TEMU_DB_PATH ?? '(默认 data/temu.db)'}`);
   log.info(`日志：${LOG.dir} 级别=${LOG.level} HTTP访问日志=${LOG.http ? '开' : '关'} 保留=${LOG.keepDays}天`);
+  // 自动抠图图源：服务端定时从淘金出海拉「待整理」订单图（关掉页面也在拉）
+  startPullScheduler();
+  // 服务端自动抠图：收件目录有待处理的图就自动跑（先演练后真执行）
+  startAutoScheduler();
 });

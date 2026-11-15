@@ -53,9 +53,11 @@ export function fetchTaskStatus() {
   return http.get('/api/tasks/status');
 }
 
-/** 启动任意任务：startTask('offline', { productIds, options, dryRun, confirm, batchSize }) */
-export function startTask(taskType, body = {}) {
-  return http.post(`/api/tasks/${taskType}/start`, body);
+/** 启动任意任务：startTask('offline', { productIds, options, dryRun, confirm, batchSize }, { timeout })
+ *  注意：后端 start 会等整批跑完才返回，耗时任务（如自动抠图/批量出图）要显式给大超时，
+ *  否则 axios 默认 60s 会把「后端仍在正常跑」误报成失败。 */
+export function startTask(taskType, body = {}, options = {}) {
+  return http.post(`/api/tasks/${taskType}/start`, body, options);
 }
 
 /** 任务的只读候选待办（「载入待办」用，不发写请求） */
@@ -479,6 +481,49 @@ export function revealWorkbenchDir(which) {
  */
 export function fetchWorkbenchImage(dir, name) {
   return http.get('/api/pod-workbench/image', { params: { dir, name }, responseType: 'blob' });
+}
+
+/* ── 自动抠图监控（本地收件目录，不碰 Temu，没登录态也能用）────────── */
+
+/** 抠图监控状态：待抠图列表 + 四态计数 + 当前任务进度 */
+export function fetchCutoutState() {
+  return http.get('/api/cutout/state');
+}
+
+/** 取抠图产物缩略图（blob：`<img>` 带不了 X-API-Token 头，转 object URL 再预览） */
+export function fetchCutoutThumb(name) {
+  return http.get('/api/cutout/state', { params: { thumb: name }, responseType: 'blob' });
+}
+
+/** 跑一次免费抠图探针（页面按钮入口）：服务端会写证据并把背景口径切过去。
+ *  会调 Codex 反推 + 豆包网页版出图（免费、約 1~4 分钟），所以给 15 分钟超时。 */
+export function runCutoutProbe(image) {
+  return http.post('/api/cutout/probe', image ? { image } : {}, { timeout: 15 * 60 * 1000 });
+}
+
+/** 图源：从淘金出海拉「待整理」订单图进收件目录（需专用窗口已登录；拉图+下载给大超时） */
+export function runCutoutPull() {
+  return http.post('/api/cutout/pull', {}, { timeout: 15 * 60 * 1000 });
+}
+
+/** 图源设置：自动拉取开关 + 间隔（分钟） */
+export function saveCutoutPullSettings(body) {
+  return http.post('/api/cutout/pull/settings', body);
+}
+
+/** 自动抠图设置：服务端自动触发开关 + 每轮上限 */
+export function saveCutoutAutoSettings(body) {
+  return http.post('/api/cutout/auto/settings', body);
+}
+
+/** 打开淘金出海窗口并停在订单页（登录一次用） */
+export function openTaojinLogin() {
+  return http.post('/api/cutout/pull/open-login', {}, { timeout: 60000 });
+}
+
+/** 拉取状态 + 淘金出海登录态（含 CDP 探测；单独查，不跟着常规巡检走） */
+export function fetchCutoutPullStatus() {
+  return http.get('/api/cutout/pull/status', { timeout: 30000 });
 }
 
 /* ── 日日新生图（独立页，不碰 Temu，没登录态也能用）────────── */
