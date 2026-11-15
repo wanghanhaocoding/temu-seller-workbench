@@ -41,6 +41,13 @@ const routes = [
     meta: { title: '店铺管理' },
   },
   {
+    // 店铺详情（卡片的「功能中心」跳进来）：店铺信息 + 各任务配置 tab
+    path: '/temu/mall/:mallId',
+    name: 'TemuMallDetail',
+    component: () => import('@/views/temu/mall/detail.vue'),
+    meta: { title: '店铺管理' },
+  },
+  {
     path: '/temu/accounts',
     name: 'TemuAccounts',
     component: () => import('@/views/temu/accounts.vue'),

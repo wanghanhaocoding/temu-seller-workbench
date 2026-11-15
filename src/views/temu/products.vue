@@ -103,6 +103,18 @@
           />
         </a-form-item>
 
+        <a-form-item label="作废规格">
+          <!-- 三态：无 = **明确没有**作废规格；还没同步过状态的商品两边都不算（不把「没数据」当成「没有」）。 -->
+          <a-select
+            v-model:value="filters.hasInvalidSku"
+            placeholder="全部"
+            allow-clear
+            style="width: 150px"
+            :options="invalidSkuOptions"
+            title="按「有没有已作废的规格」筛。选「无」只匹配明确没有的；还没同步过状态的商品两边都不算（先点一次「同步在售」）"
+          />
+        </a-form-item>
+
         <a-form-item label="排序">
           <a-select
             v-model:value="filters.sort"
@@ -213,7 +225,18 @@
 
           <template v-else-if="column.key === 'price'">
             <div class="p-price">{{ priceText(record) }}</div>
-            <div class="p-meta">SKU {{ record.skuCount ?? 0 }}</div>
+            <div class="p-meta">
+              SKU {{ record.skuCount ?? 0 }}
+              <template v-if="record.skuInvalidCount > 0">
+                ｜<span class="p-invalid-sku" :title="invalidSkuTitle(record)">已作废 {{ record.skuInvalidCount }} 个</span>
+              </template>
+              <template v-else-if="record.skuInvalidCount == null">
+                ｜<span
+                  class="p-meta-tag"
+                  title="这一行还没同步过 SKU 申报状态（点一次「同步在售」即可）；上面的价格是旧口径（含已作废规格）"
+                >未同步</span>
+              </template>
+            </div>
           </template>
 
           <template v-else-if="column.key === 'sales'">
@@ -398,7 +421,20 @@
 
         <div v-if="skuRows.length" class="sku-section">
           <h4>SKU 明细</h4>
-          <a-table :columns="skuColumns" :data-source="skuRows" :pagination="false" size="small" row-key="id" />
+          <a-table :columns="skuColumns" :data-source="skuRows" :pagination="false" size="small" row-key="id">
+            <template #bodyCell="{ column, record }">
+              <!-- 申报状态（已生效/已作废）来自本地同步成果：平台详情接口**不返回** priceReviewStatus，
+                   所以按 skuId 与本地库关联；没同步过就显示「未同步」，不猜。 -->
+              <template v-if="column.key === 'review'">
+                <a-tag v-if="record.reviewLabel" :color="record.reviewStatus === SKU_REVIEW_INVALID ? 'red' : 'green'">
+                  {{ record.reviewLabel }}
+                </a-tag>
+                <a-tooltip v-else title="本地还没有这个 SPU 的 SKU 申报状态（先点一次「同步在售」）；平台详情接口不返回该字段">
+                  <span class="p-meta-tag">未同步</span>
+                </a-tooltip>
+              </template>
+            </template>
+          </a-table>
         </div>
       </a-spin>
     </a-drawer>
@@ -500,6 +536,7 @@ const filters = reactive({
   priceMin: undefined,
   priceMax: undefined,
   salesMax: undefined,
+  hasInvalidSku: undefined,
   violationOnly: false,
   sort: 'id_desc',
 });
@@ -530,6 +567,15 @@ const saleStatusOptions = [
 ];
 
 const SALE_LABEL = { 100: '在售', 0: '不在售', 200: '已下架/终止', 300: '已删除', '-1': '本地残留' };
+
+/** 「含已作废规格」三态（与后端 hasInvalidSku 一致）：'1'=有 / '0'=明确没有 / 空=不限 */
+const invalidSkuOptions = [
+  { label: '全部', value: '' },
+  { label: '含已作废规格', value: '1' },
+  { label: '无作废规格', value: '0' },
+];
+/** 已作废的枚举值（与后端 SKU_REVIEW_INVALID 对齐；文案取自 /api/products/meta 的 skuReviewLabels） */
+const SKU_REVIEW_INVALID = 3;
 
 function statusText(record) {
   const label = SALE_LABEL[record.saleStatus] ?? '未知';
@@ -598,25 +644,34 @@ const detail = ref(null);
 const detailTitle = ref('');
 
 const skuColumns = [
-  { title: '规格', dataIndex: 'spec', width: '36%' },
-  { title: '申报价', dataIndex: 'price', width: '22%' },
-  { title: '体积', dataIndex: 'volume', width: '22%' },
-  { title: '重量', dataIndex: 'weight', width: '20%' },
+  { title: '规格', dataIndex: 'spec', width: '30%' },
+  { title: '申报价', dataIndex: 'price', width: '18%' },
+  { title: '申报状态', dataIndex: 'reviewLabel', key: 'review', width: '14%' },
+  { title: '体积', dataIndex: 'volume', width: '20%' },
+  { title: '重量', dataIndex: 'weight', width: '18%' },
 ];
 
 const skuRows = computed(() => {
   const skus = detail.value?.productSkcList?.[0]?.productSkuList ?? [];
-  return skus.map((s) => ({
-    id: s.productSkuId,
-    spec: (s.productSkuSpecList ?? []).map((x) => `${x.parentSpecName}:${x.specName}`).join(' / '),
-    price: s.supplierPrice != null ? `$${(s.supplierPrice / 100).toFixed(2)}` : '-',
-    volume: s.productSkuWhExtAttr?.productSkuVolume
-      ? `${s.productSkuWhExtAttr.productSkuVolume.len / 10}×${s.productSkuWhExtAttr.productSkuVolume.width / 10}×${s.productSkuWhExtAttr.productSkuVolume.height / 10} cm`
-      : '-',
-    weight: s.productSkuWhExtAttr?.productSkuWeight?.value != null
-      ? formatWeight(s.productSkuWhExtAttr.productSkuWeight.value)
-      : '-',
-  }));
+  const reviewMap = detail.value?.skuReview ?? {};
+  const labels = meta.value.skuReviewLabels ?? {};
+  return skus.map((s) => {
+    const reviewStatus = reviewMap[String(s.productSkuId)] ?? null;
+    return {
+      id: s.productSkuId,
+      spec: (s.productSkuSpecList ?? []).map((x) => `${x.parentSpecName}:${x.specName}`).join(' / '),
+      price: s.supplierPrice != null ? `$${(s.supplierPrice / 100).toFixed(2)}` : '-',
+      reviewStatus,
+      // 未观测到的取值不编文案：没标签就不显示（模板里会显示「未同步」）
+      reviewLabel: reviewStatus == null ? '' : (labels[reviewStatus] ?? ''),
+      volume: s.productSkuWhExtAttr?.productSkuVolume
+        ? `${s.productSkuWhExtAttr.productSkuVolume.len / 10}×${s.productSkuWhExtAttr.productSkuVolume.width / 10}×${s.productSkuWhExtAttr.productSkuVolume.height / 10} cm`
+        : '-',
+      weight: s.productSkuWhExtAttr?.productSkuWeight?.value != null
+        ? formatWeight(s.productSkuWhExtAttr.productSkuWeight.value)
+        : '-',
+    };
+  });
 });
 
 function formatWeight(g) {
@@ -633,12 +688,30 @@ function shortTime(iso) {
   }
 }
 
-/** 申报价（分 → 元），区间展示 */
+/**
+ * 申报价（分 → 元），区间展示。
+ * **已作废规格不计入**（与后端筛选同一个口径）；未重新同步过的行没有有效价，
+ * 回退到旧区间（单元格里会另行标「未同步」—— 不一致要说出来，不能静静显示一个偏高的区间）。
+ */
 function priceText(record) {
-  if (record.priceMin == null) return '-';
-  const min = (record.priceMin / 100).toFixed(2);
-  if (record.priceMax == null || record.priceMax === record.priceMin) return `¥${min}`;
-  return `¥${min} ~ ¥${(record.priceMax / 100).toFixed(2)}`;
+  // 全部规格都已作废：这一行**没有任何有效申报价**，不能把作废价当商品价格显示
+  if (record.priceMinValid == null && record.skuInvalidCount > 0) return '—';
+  const min = record.priceMinValid ?? record.priceMin;
+  const max = record.priceMaxValid ?? record.priceMax;
+  if (min == null) return '-';
+  const lo = (min / 100).toFixed(2);
+  if (max == null || max === min) return `¥${lo}`;
+  return `¥${lo} ~ ¥${(max / 100).toFixed(2)}`;
+}
+
+/** 「已作废 N 个」的悬停说明：把它们被排除在区间外的价格也报出来 */
+function invalidSkuTitle(record) {
+  const lo = record.priceMinInvalid;
+  const hi = record.priceMaxInvalid;
+  const prices = lo == null ? ''
+    : lo === hi ? `：¥${(lo / 100).toFixed(2)}`
+      : `：¥${(lo / 100).toFixed(2)} ~ ¥${(hi / 100).toFixed(2)}`;
+  return `已作废 ${record.skuInvalidCount} 个规格${prices}（不计入上面的申报价，平台上这些规格的申报价不会再被审核/报价流程使用）`;
 }
 
 function currentParams() {
@@ -649,6 +722,7 @@ function currentParams() {
     priceMin: filters.priceMin != null ? Math.round(filters.priceMin * 100) : undefined,
     priceMax: filters.priceMax != null ? Math.round(filters.priceMax * 100) : undefined,
     salesMax: filters.salesMax != null ? filters.salesMax : undefined,
+    hasInvalidSku: filters.hasInvalidSku || undefined,
     violationOnly: filters.violationOnly ? 1 : undefined,
     sort: filters.sort,
   };
@@ -761,6 +835,7 @@ function handleReset() {
   filters.priceMin = undefined;
   filters.priceMax = undefined;
   filters.salesMax = undefined;
+  filters.hasInvalidSku = undefined;
   filters.violationOnly = false;
   filters.sort = 'id_desc';
   pagination.page = 1;
@@ -1319,6 +1394,8 @@ onUnmounted(() => { stopPolling(); stopViolationPolling(); clearInterval(batchTi
 .offline-link:hover { color: #ff7875; }
 
 .p-price { font-weight: 600; color: #d4380d; }
+/* 已作废规格标记：提醒「上面的区间已经把它们排除了」，别以为规格丢了 */
+.p-invalid-sku { color: #d46b08; cursor: help; }
 .p-sales { font-weight: 600; color: #0958d9; }
 .p-sales.zero { color: #bfbfbf; font-weight: 400; }
 .p-noimg { font-size: 12px; color: #bfbfbf; }

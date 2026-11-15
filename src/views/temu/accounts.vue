@@ -43,9 +43,30 @@
             title="未勾选行时，作用于当前正在使用的店铺；勾选后作用于选中账号的店铺"
             @click="openBatchProxy"
           >IP隔离</a-button>
-          <a-button :loading="loading" @click="reload()">刷新</a-button>
+          <!-- 检测跟着刷新走：行里不再单独放「检测」链接（那是同一件事，只是多一次点击） -->
+          <a-button
+            title="刷新列表，并立刻按同一口径检测一轮在线状态"
+            :loading="loading || detecting"
+            @click="doRefresh"
+          >刷新</a-button>
+          <a-divider type="vertical" />
+          <a-tooltip :title="autoCheckTooltip">
+            <a-switch
+              v-model:checked="autoCheck.enabled"
+              checked-children="自动检测"
+              un-checked-children="自动检测"
+            />
+          </a-tooltip>
+          <a-select
+            v-model:value="autoCheck.intervalMs"
+            :options="autoCheckIntervals"
+            :disabled="!autoCheck.enabled"
+            title="自动检测间隔（只在账号管理页开着时才跑）"
+            style="width: 104px"
+          />
         </a-space>
         <span class="toolbar-hint">
+          <template v-if="autoCheck.enabled">自动检测：{{ autoCheckStatus }}｜</template>
           共 {{ total }} 个账号
           <template v-if="meta.activeMallId">｜当前活跃店铺 ID：{{ meta.activeMallId }}</template>
         </span>
@@ -93,7 +114,6 @@
               <a @click="doLogin(record)">登录</a>
               <a @click="openBind(record)">绑定店铺</a>
               <a @click="openProxyFor(record)">IP管理</a>
-              <a @click="doCheck(record)">检测</a>
               <a @click="openEdit(record)">修改</a>
               <a class="d-fail" @click="doDelete(record)">删除</a>
             </a-space>
@@ -227,7 +247,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import { fetchSession } from '@/api/temu';
 import { createLatestGuard } from '@/utils/latest';
@@ -408,19 +428,140 @@ async function doSave() {
   }
 }
 
-// ── 检测 / 登录 ──────────────────────────────────────────
-async function doCheck(record) {
+// ── 检测：刷新即检测 ／ 自动检测（页面级轮询）─────────────
+//
+// 边界必须显式，别让人以为「全都在后台自动测」：
+//   · **页面级**：只有本页开着才跑，组件卸载立即停。后端不做常驻定时 —— 与代理健康巡检同一口径
+//     （探测会发真实外网请求，频率是使用者的决定，不在后台跑成看不见的网络活动）。
+//   · **只测判得动的**：期 1 后端只服务一个店铺（MALL_ID），拿别的账号去探测只会写回
+//     「未判定 + 原因」，还会把上一次的真实结论（如「离线」）抹掉。所以只自动测**当前页**里
+//     「已启用 且 绑定当前活跃店铺」的账号，其余行原样不动。
+//   · **只检测、不登录**：判定离线只写回状态；重登仍由人点行「登录」触发
+//     （「是否自动重登」的调度尚未实现）。
+//   · **刷新即检测**：行里没有单独的「检测」入口，点「刷新」就按同一口径跑一轮。
+const autoCheckIntervals = [
+  { value: 60000, label: '1 分钟' },
+  { value: 300000, label: '5 分钟' },
+  { value: 900000, label: '15 分钟' },
+  { value: 1800000, label: '30 分钟' },
+];
+/** 默认关：自动发起真实外网请求这种事，得由人先开一次，不替使用者决定 */
+const autoCheck = reactive({ enabled: false, intervalMs: 300000, running: false, lastResult: null });
+let autoCheckTimer = null;
+/** 正在跑的那一轮：刷新撞上定时轮时复用它，不叠加请求 */
+let roundInFlight = null;
+/** 刷新按钮自己的忙碌态（定时轮在跑时不该让刷新一直转圈） */
+const detecting = ref(false);
+
+/** 这一行现在能不能被自动检测（口径与后端 check 路由的判定能力一致，不发注定白跑的请求） */
+function autoCheckable(record) {
+  if (!record.enabled) return false;
+  if (!meta.activeMallId) return false;
+  return (record.malls ?? []).some((m) => String(m.mallId) === String(meta.activeMallId));
+}
+
+const autoCheckTargets = computed(() => rows.value.filter(autoCheckable));
+
+const autoCheckStatus = computed(() => {
+  const every = autoCheckIntervals.find((i) => i.value === autoCheck.intervalMs)?.label ?? `${autoCheck.intervalMs}ms`;
+  const n = autoCheckTargets.value.length;
+  if (autoCheck.running) return `每 ${every} 测 ${n} 个，检测中…`;
+  const r = autoCheck.lastResult;
+  if (!r) return `每 ${every} 测 ${n} 个`;
+  const at = new Date(r.at).toLocaleTimeString('zh-CN', { hour12: false });
+  return `每 ${every} 测 ${n} 个，上次 ${at}：在线 ${r.online} / 离线 ${r.offline} / 未判定 ${r.unknown}`;
+});
+
+const autoCheckTooltip = computed(() => {
+  const head = meta.activeMallId
+    ? `自动检测：每轮只测本页里「已启用 且 绑定当前活跃店铺（${meta.activeMallId}）」的账号，现有 ${autoCheckTargets.value.length} 个。`
+    : '自动检测：还没有店铺信息（未登录？），没有任何账号可判定 —— 期 1 只探测正在使用的那个店铺。';
+  return head
+    + '期 1 后端只服务一个店铺，其它账号探测只会回「未判定」并把上次结论抹掉，所以不自动测它们。'
+    + '只检测并写回在线状态，不会自动登录；离开本页即停止。';
+});
+
+/**
+ * 跑一轮：**串行**探测（并发等于同时开好几个真实请求，既没必要也不礼貌）。
+ *
+ * @param {{ followSwitch?: boolean }} opts followSwitch=true（定时轮）：中途关掉开关就立刻收手；
+ *   刷新触发的轮次**不受开关影响** —— 人点了刷新就是在要一次结论。
+ * @returns {Promise<null | { online: number, offline: number, unknown: number }>} 本轮计数；
+ *   撞上正在跑的一轮就返回**同一轮**（不排队、不叠加）。
+ */
+async function runAutoCheckRound(opts = {}) {
+  const followSwitch = opts.followSwitch === true;
+  // 上一轮没跑完就丢掉这一拍 —— 排队只会让请求越积越多
+  if (autoCheck.running) return roundInFlight;
+  const ids = autoCheckTargets.value.map((r) => r.id);
+  if (!ids.length) return null;
+
+  const tally = { at: new Date().toISOString(), online: 0, offline: 0, unknown: 0 };
+  autoCheck.running = true;
+  roundInFlight = (async () => {
+    try {
+      for (const id of ids) {
+        if (followSwitch && !autoCheck.enabled) break; // 已发出的那一条让它跑完
+        try {
+          const r = await checkAccount(id);
+          // 就地替换这一行：不 load()，否则分页 / 筛选 / 勾选会被一起重置
+          const i = rows.value.findIndex((x) => x.id === r.id);
+          if (i >= 0) rows.value[i] = { ...rows.value[i], ...r };
+          if (r.online === true) tally.online += 1;
+          else if (r.online === false) tally.offline += 1;
+          else tally.unknown += 1;
+        } catch {
+          // 单条失败不打断整轮，也不弹 toast（每一拍都弹就是刷屏）；下一拍会再试
+          tally.unknown += 1;
+        }
+      }
+    } finally {
+      autoCheck.running = false;
+      autoCheck.lastResult = tally;
+      roundInFlight = null;
+    }
+    return tally;
+  })();
+  return roundInFlight;
+}
+
+/**
+ * 刷新 = 重拉列表 + 立刻检测一轮（行里那个「检测」链接就此去掉）。
+ * 汇总用**一条**提示反馈：逐条弹就是刷屏。
+ */
+async function doRefresh() {
+  if (detecting.value) return;
+  detecting.value = true;
   try {
-    const r = await checkAccount(record.id);
-    if (r.online === true) message.success(`账号 #${r.id} 在线`);
-    else if (r.online === false) message.error(`账号 #${r.id} 离线：${r.lastCheckError || '未给出原因'}`);
-    else message.warning(`账号 #${r.id} 未能判定：${r.lastCheckError || '未知原因'}`);
-    load();
-  } catch (e) {
-    message.error('检测失败：' + e.message);
+    await load();
+    const tally = await runAutoCheckRound();
+    // 没有可检测的账号（没登录 → 没有活跃店铺 / 本页没有绑定它的行）：不弹没信息量的提示
+    if (!tally) return;
+    const text = `检测完成：在线 ${tally.online} / 离线 ${tally.offline} / 未判定 ${tally.unknown}`;
+    if (tally.offline) message.warning(text);
+    else message.success(text);
+  } finally {
+    detecting.value = false;
   }
 }
 
+function stopAutoCheck() {
+  if (autoCheckTimer) { clearInterval(autoCheckTimer); autoCheckTimer = null; }
+}
+
+function startAutoCheck() {
+  stopAutoCheck();
+  if (!autoCheck.enabled) return;
+  runAutoCheckRound({ followSwitch: true }); // 打开就先测一轮：给人即时反馈，而不是干等一个间隔
+  // 定时轮受开关约束（关掉即收手）；刷新触发的轮次不受
+  autoCheckTimer = setInterval(runAutoCheckRound.bind(null, { followSwitch: true }), autoCheck.intervalMs);
+}
+
+// 开关与间隔任一变化都重建定时器（间隔改了还沿用旧周期就是明摆着的假设置）
+watch([() => autoCheck.enabled, () => autoCheck.intervalMs], startAutoCheck);
+onUnmounted(stopAutoCheck);
+
+// ── 登录 ──────────────────────────────────────────────────
 /**
  * 登录：期 1 **只能登录「正在使用的那个店铺」** —— POST /api/login 不接受 accountId。
  * 所以这里必须如实分流，不能给一个看起来能点、点了没用的按钮。

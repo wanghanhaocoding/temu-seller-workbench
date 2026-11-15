@@ -26,7 +26,7 @@ import { parseSales, parsePrice } from './num.mjs';
 import { fullAnalytics } from './analytics-api.mjs';
 import { createSessionClient, readSession } from './session-manager.mjs';
 import { startLogin, loginStatus, openShop, profileDirFor, verifyProxyExit } from './temu-browser.mjs';
-import { queryProducts, categoryStats, productStats, exportProducts, setRemoveStatus, lookupProduct, mapLiveRow, distribution, SALE_STATUS_VALUES, queryViolations, violationStats } from './product-db.mjs';
+import { queryProducts, categoryStats, productStats, exportProducts, setRemoveStatus, lookupProduct, mapLiveRow, distribution, SALE_STATUS_VALUES, queryViolations, violationStats, getSkuReviewMap, SKU_REVIEW_LABEL } from './product-db.mjs';
 import { runSync } from './product-sync-core.mjs';
 import { runViolationSync } from './violation-sync-core.mjs';
 import {
@@ -706,6 +706,7 @@ const routes = {
       priceMin: p.has('priceMin') && p.get('priceMin') !== '' ? Number(p.get('priceMin')) : undefined,
       priceMax: p.has('priceMax') && p.get('priceMax') !== '' ? Number(p.get('priceMax')) : undefined,
       salesMax: p.has('salesMax') && p.get('salesMax') !== '' ? Number(p.get('salesMax')) : undefined,
+      hasInvalidSku: p.get('hasInvalidSku') || undefined,
       violationOnly: p.get('violationOnly') === '1',
       sort: p.get('sort') || 'default',
     });
@@ -790,7 +791,8 @@ const routes = {
 
   /** 商品统计 + 类目分布 */
   async 'GET /api/products/meta'() {
-    return { stats: productStats(), categories: categoryStats() };
+    // skuReviewLabels：SKU 申报状态的枚举与文案（前端不重复写一份，避免清单漂移）
+    return { stats: productStats(), categories: categoryStats(), skuReviewLabels: SKU_REVIEW_LABEL };
   },
 
   /** 商品导出 CSV */
@@ -806,6 +808,7 @@ const routes = {
       priceMin: p.has('priceMin') && p.get('priceMin') !== '' ? Number(p.get('priceMin')) : undefined,
       priceMax: p.has('priceMax') && p.get('priceMax') !== '' ? Number(p.get('priceMax')) : undefined,
       salesMax: p.has('salesMax') && p.get('salesMax') !== '' ? Number(p.get('salesMax')) : undefined,
+      hasInvalidSku: p.get('hasInvalidSku') || undefined,
       sort: p.get('sort') || 'default',
     });
 
@@ -821,15 +824,19 @@ const routes = {
     };
     const yuan = (fen) => (fen == null ? '' : (fen / 100).toFixed(2));
     const SALE_LABEL = { 100: '在售', 0: '不在售', 200: '已下架/终止', 300: '已删除', '-1': '本地残留' };
-    const header = ['SPU(productId)','goodsId','SKC(skcId)','SKU(skuIds)','商品名称','叶子类目','类目路径','在售状态','累计销量','近7天销量','申报价下限CNY','申报价上限CNY','SKU数','主图','图片链接'];
+    const header = ['SPU(productId)','goodsId','SKC(skcId)','SKU(skuIds)','商品名称','叶子类目','类目路径','在售状态','累计销量','近7天销量','申报价下限CNY','申报价上限CNY','SKU数','主图','图片链接','已作废规格数'];
     const lines = [header.join(',')];
     for (const r of rows) {
+      // 申报价与列表同一个口径：已作废规格不计入；未重新同步的行回退旧区间（不会是空白）
+      const pMin = r.priceMinValid ?? r.priceMin;
+      const pMax = r.priceMaxValid ?? r.priceMax;
       lines.push([
         esc(r.productId), esc(r.goodsId), esc(r.skcId), esc((r.skuIds ?? []).join(' ')),
         esc(r.name), esc(r.category), esc(r.categoryPath), esc(SALE_LABEL[r.saleStatus] ?? ''),
         esc(r.salesTotal ?? 0), esc(r.sales7d ?? ''),
-        esc(yuan(r.priceMin)), esc(yuan(r.priceMax)), esc(r.skuCount),
+        esc(yuan(pMin)), esc(yuan(pMax)), esc(r.skuCount),
         esc(r.imageUrl), esc(r.imageUrl),
+        esc(r.skuInvalidCount ?? ''),
       ].join(','));
     }
     return { csv: lines.join('\n'), count: rows.length };
@@ -1393,11 +1400,14 @@ const routes = {
 
   /** 商品详情 */
   async 'GET /api/products/:id'(url, params) {
-    return withAuth((client) =>
+    const detail = await withAuth((client) =>
       client.globalReq('/visage-agent-seller/product/query', {
         productId: Number(params.id),
       }),
     );
+    // 逐 SKU 的「已生效/已作废」：平台详情接口**不返回** priceReviewStatus，只能由本地同步成果按 skuId 补上。
+    // 空对象 = 该 SPU 还没同步过状态（前端显「未同步」，不猜）；旧客户端忽略这个新字段即可。
+    return { ...detail, skuReview: getSkuReviewMap(params.id) };
   },
 
   /** 商品下架（按 SPU/productId） ⭐ */

@@ -163,6 +163,21 @@ ok('类目计数同时返回全库与在售', /countOnSale/.test(fs.readFileSync
 ok('筛选下拉计数跟随状态筛选', /const onlyOnSale = filters\.saleStatus === 100/.test(fs.readFileSync('src/views/temu/products.vue', 'utf8')));
 ok('文档说明了「叶子类目 vs 展示类目」两套体系', /两套类目体系/.test(doc1) && /展示类目/.test(doc1));
 
+// 账号页「自动检测」（FEATURES §3.8 / 手册 §4.11 已写明）必须真的在代码里，
+// 且必须仍是「页面级轮询 + 只检测不登录」——不能惄惄变成后台常驻定时或自动重登。
+const accountsView = fs.readFileSync('src/views/temu/accounts.vue', 'utf8');
+const autoCheckBlock = accountsView.slice(
+  accountsView.indexOf('const autoCheckIntervals'),
+  accountsView.indexOf('onUnmounted(stopAutoCheck)'),
+);
+ok('账号页自动检测：页面级轮询（开关 + 间隔 + 卸载即停 + 不排队堆积）',
+  autoCheckBlock.length > 0
+  && /setInterval\(runAutoCheckRound/.test(autoCheckBlock)
+  && /onUnmounted\(stopAutoCheck\)/.test(accountsView)
+  && /if \(autoCheck\.running\) return/.test(autoCheckBlock));
+ok('账号页自动检测：只写回在线状态，不自动登录',
+  /checkAccount\(id\)/.test(autoCheckBlock) && !/loginAccount/.test(autoCheckBlock));
+
 // ── 6) 竞品模块数（剥掉全部 .deob/.full/.test 后缀） ────────
 const extractDir = 'docs/research/app-extract';
 if (fs.existsSync(extractDir)) {

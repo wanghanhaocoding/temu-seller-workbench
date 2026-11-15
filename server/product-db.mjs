@@ -47,6 +47,13 @@ for (const col of [
   'sales_total INTEGER',
   'sales_7d INTEGER',
   'sku_ids TEXT',
+  // SKU 申报价审核状态（口径见下方 SKU_REVIEW_INVALID 注释）。
+  // sku_invalid_count / price_min_valid / price_max_valid 是**已作废规格不计入**的聚合，
+  // 供 SQL 筛选与排序用；NULL = 该行还没同步过状态（**不是 0**，别把「没数据」显示成「没有作废规格」）。
+  'sku_review_json TEXT',
+  'sku_invalid_count INTEGER',
+  'price_min_valid INTEGER',
+  'price_max_valid INTEGER',
 ]) {
   const name = col.split(' ')[0];
   const exists = db.prepare("SELECT COUNT(*) n FROM pragma_table_info('products') WHERE name = ?").get(name).n;
@@ -106,6 +113,86 @@ function priceRangeOf(item) {
   return { min: Math.min(...prices), max: Math.max(...prices) };
 }
 
+/**
+ * SKU 申报价审核状态（`productSkuSummaries[].priceReviewStatus`，即卖家中心的「申报价格状态」）
+ *
+ * 实测口径（2026-11-13 只读核对 SPU 49580487564，与卖家中心截图逐条对应）：
+ *   2 = **已生效**（¥12.94 / ¥14.92 两个规格）
+ *   3 = **已作废**（¥35.75 那个规格）
+ *   其它值（未观测到的 1、以及 null）＝ **不猜**，按「未标注」处理：既不算已生效、也不算已作废。
+ *
+ * 为什么必须单独存：作废规格的价格仍在列表接口里返回，混进申报价区间就会把上限抬高 ——
+ * 实测 49580487564 的 price_max 因此成了 ¥35.75，而真正有效期是 ¥12.94~¥14.92。
+ */
+export const SKU_REVIEW_INVALID = 3;
+/** 给前端用的文案（枚举与文案只有这一处，避免清单漂移） */
+export const SKU_REVIEW_LABEL = { 2: '已生效', 3: '已作废' };
+
+/** 仅「未作废」规格的申报价区间（明确作废的不计入；未标注的不猜，仍计入） */
+function validPriceRangeOf(item) {
+  const prices = (item.productSkuSummaries ?? [])
+    .filter((s) => s.priceReviewStatus !== SKU_REVIEW_INVALID)
+    .map((s) => s.supplierPrice)
+    .filter((p) => typeof p === 'number' && p > 0);
+  if (!prices.length) return { min: null, max: null };
+  return { min: Math.min(...prices), max: Math.max(...prices) };
+}
+
+/**
+ * `{"<skuId>":[priceReviewStatus, supplierPrice]}`（只收有数值状态的 SKU；一个都没有则 null）
+ *
+ * 为什么是 JSON 而不是再加两个「作废价」列：作废价只用于**展示**（「已作废 1 个 ¥35.75」），
+ * 不参与任何筛选/排序；真正要进 SQL 的两个聚合（有效价区间、作废个数）另存为列。
+ */
+function skuReviewJsonOf(item) {
+  const map = {};
+  for (const s of item.productSkuSummaries ?? []) {
+    const id = String(s.productSkuId ?? '');
+    const status = s.priceReviewStatus;
+    if (!id || typeof status !== 'number') continue;
+    map[id] = [status, typeof s.supplierPrice === 'number' ? s.supplierPrice : null];
+  }
+  return Object.keys(map).length ? JSON.stringify(map) : null;
+}
+
+function parseReviewJson(json) {
+  if (!json) return null;
+  try {
+    const m = JSON.parse(json);
+    return m && typeof m === 'object' ? m : null;
+  } catch {
+    return null; // 坏单元格不该让整批同步挂掉；当作「未同步」
+  }
+}
+
+/** 已作废规格数：null = 这一行还没有状态数据（不是 0） */
+function invalidSkuCountOf(json) {
+  const m = parseReviewJson(json);
+  if (!m) return null;
+  return Object.values(m).filter((v) => Array.isArray(v) && v[0] === SKU_REVIEW_INVALID).length;
+}
+
+/** 作废规格的价格区间（**只给展示用**，不进筛选/排序） */
+function invalidPriceRangeOf(json) {
+  const m = parseReviewJson(json);
+  if (!m) return { min: null, max: null };
+  const prices = Object.values(m)
+    .filter((v) => Array.isArray(v) && v[0] === SKU_REVIEW_INVALID)
+    .map((v) => v[1])
+    .filter((p) => typeof p === 'number' && p > 0);
+  if (!prices.length) return { min: null, max: null };
+  return { min: Math.min(...prices), max: Math.max(...prices) };
+}
+
+/** 两份状态表合并（同一 SPU 多条 SKC 行）；同 id 以更靠后的一条为准 */
+function mergeReviewJson(a, b) {
+  const ma = parseReviewJson(a);
+  const mb = parseReviewJson(b);
+  if (!ma) return mb ? JSON.stringify(mb) : null;
+  if (!mb) return JSON.stringify(ma);
+  return JSON.stringify({ ...ma, ...mb });
+}
+
 /** 逗号分隔 ID 列表的并集（同一 SPU 多条 SKC 行时用） */
 function mergeIdList(a, b) {
   const set = new Set([...(a ?? '').split(','), ...(b ?? '').split(',')].filter(Boolean));
@@ -118,6 +205,8 @@ const pickMax = (a, b) => (a == null ? b : b == null ? a : Math.max(a, b));
 /** 单条 SKC 行 → 入库行（statusBucket 非空时强制用筛选桶值：行自身的 skcTopStatus 与筛选结果不一定相等） */
 function toRow(it, now, statusBucket = null) {
   const { min, max } = priceRangeOf(it);
+  const valid = validPriceRangeOf(it);
+  const skuReviewJson = skuReviewJsonOf(it);
   return {
     product_id: Number(it.productId),
     skc_id: Number(it.productSkcId ?? 0),
@@ -135,7 +224,11 @@ function toRow(it, now, statusBucket = null) {
     image_url: it.mainImageUrl ?? null,
     price_min: min,
     price_max: max,
+    price_min_valid: valid.min,
+    price_max_valid: valid.max,
     sku_count: (it.productSkuSummaries ?? []).length,
+    sku_review_json: skuReviewJson,
+    sku_invalid_count: invalidSkuCountOf(skuReviewJson),
     skc_status: it.skcStatus ?? null,
     skc_top_status: statusBucket ?? it.skcTopStatus ?? null,
     auto_delete_days: it.autoDeleteRemainingDays ?? null,
@@ -152,6 +245,9 @@ function toRow(it, now, statusBucket = null) {
  * 一个 SPU 对应多条 SKC 行，聚合成一行：
  * 只要任一条在售，整个 SPU 就是在售（否则 160 个在售 SPU 会被后写的非在售 SKC 冲掉）
  * 价格取全 SKC 区间，SKU 数累加。
+ *
+ * 有效价区间与作废规格数同样要跨 SKC 行合并：状态表按 skuId 并集，作废个数**从合并后的状态表重算**
+ * （而不是把各行的计数相加）—— 这样计数永远与本行存的状态表一致，同一 skuId 在多行出现也只算一次。
  */
 export function aggregateRows(items, now, statusBucket = null) {
   const map = new Map();
@@ -165,6 +261,10 @@ export function aggregateRows(items, now, statusBucket = null) {
       r.sku_count += cur.sku_count;
       r.price_min = pickMin(r.price_min, cur.price_min);
       r.price_max = pickMax(r.price_max, cur.price_max);
+      r.price_min_valid = pickMin(r.price_min_valid, cur.price_min_valid);
+      r.price_max_valid = pickMax(r.price_max_valid, cur.price_max_valid);
+      r.sku_review_json = mergeReviewJson(r.sku_review_json, cur.sku_review_json);
+      r.sku_invalid_count = invalidSkuCountOf(r.sku_review_json);
       map.set(r.product_id, r);
       continue;
     }
@@ -172,6 +272,10 @@ export function aggregateRows(items, now, statusBucket = null) {
     cur.sku_count += r.sku_count;
     cur.price_min = pickMin(cur.price_min, r.price_min);
     cur.price_max = pickMax(cur.price_max, r.price_max);
+    cur.price_min_valid = pickMin(cur.price_min_valid, r.price_min_valid);
+    cur.price_max_valid = pickMax(cur.price_max_valid, r.price_max_valid);
+    cur.sku_review_json = mergeReviewJson(cur.sku_review_json, r.sku_review_json);
+    cur.sku_invalid_count = invalidSkuCountOf(cur.sku_review_json);
     if (!cur.image_url) cur.image_url = r.image_url;
     if (cur.skc_status == null) cur.skc_status = r.skc_status;
     if (cur.auto_delete_days == null) cur.auto_delete_days = r.auto_delete_days;
@@ -182,7 +286,13 @@ export function aggregateRows(items, now, statusBucket = null) {
   return [...map.values()];
 }
 
-/** 批量写入（按 SPU 聚合后写） */
+/** 批量写入（按 SPU 聚合后写）
+ *
+ * ⚠ INSERT 列清单与 `ON CONFLICT DO UPDATE SET` 必须同时维护：
+ * 之前 image_url / 价格 / sku_count / skc_status / skc_top_status 只出现在 UPDATE 子句里，
+ * 于是**首次入库**的商品这些字段全是 NULL，要等第二次同步（走 UPDATE）才补上
+ * （实测 data/my-products.db 里 100 行就是这样）。新列一律两边都写。
+ */
 export function upsertProducts(items, { statusBucket = null } = {}) {
   const now = new Date().toISOString();
   const rows = aggregateRows(items, now, statusBucket);
@@ -193,12 +303,16 @@ export function upsertProducts(items, { statusBucket = null } = {}) {
       cat1_id, cat1_name, cat2_id, cat2_name, cat3_id, cat3_name,
       leaf_cat_id, leaf_cat_name, remove_status, product_type, source_type, synced_at,
       auto_delete_days,
+      image_url, price_min, price_max, price_min_valid, price_max_valid,
+      sku_count, skc_status, skc_top_status, sku_review_json, sku_invalid_count,
       sales_total, sales_7d, sku_ids
     ) VALUES (
       @product_id, @skc_id, @goods_id, @name,
       @cat1_id, @cat1_name, @cat2_id, @cat2_name, @cat3_id, @cat3_name,
       @leaf_cat_id, @leaf_cat_name, @remove_status, @product_type, @source_type, @now,
       @auto_delete_days,
+      @image_url, @price_min, @price_max, @price_min_valid, @price_max_valid,
+      @sku_count, @skc_status, @skc_top_status, @sku_review_json, @sku_invalid_count,
       @sales_total, @sales_7d, @sku_ids
     )
     ON CONFLICT(product_id) DO UPDATE SET
@@ -210,7 +324,9 @@ export function upsertProducts(items, { statusBucket = null } = {}) {
       remove_status = @remove_status, product_type = @product_type,
       source_type = @source_type, synced_at = @now,
       image_url = @image_url, price_min = @price_min, price_max = @price_max,
+      price_min_valid = @price_min_valid, price_max_valid = @price_max_valid,
       sku_count = @sku_count, skc_status = @skc_status, skc_top_status = @skc_top_status,
+      sku_review_json = @sku_review_json, sku_invalid_count = @sku_invalid_count,
       sales_total = @sales_total, sales_7d = @sales_7d,
       sku_ids = @sku_ids
   `);
@@ -243,6 +359,7 @@ export function queryProducts(opts = {}) {
     salesMax,     // 销量上限（填 0 = 只看零动销）
     priceMin,     // 申报价下限（分）
     priceMax,     // 申报价上限（分）
+    hasInvalidSku, // 含已作废规格：'1'=有 / '0'=明确没有 / 缺省=不限
     violationOnly, // 只看有「违规待整改」的商品
     sort = 'default',
   } = opts;
@@ -271,8 +388,18 @@ export function queryProducts(opts = {}) {
     where.push('COALESCE(sales_total, 0) <= @salesMax');
     params.salesMax = Number(salesMax);
   }
-  if (priceMin != null && priceMin !== '') { where.push('price_min >= @priceMin'); params.priceMin = Number(priceMin); }
-  if (priceMax != null && priceMax !== '') { where.push('price_min <= @priceMax'); params.priceMax = Number(priceMax); }
+  // 申报价筛选/排序一律按**有效价**（已作废规格不计入），与列表里显示的数字同一个口径；
+  // 未重新同步过的行回退到旧口径 price_min —— 否则他们会整批从价格筛选里消失（那种「商品不见了」比口径不一致更难排查）。
+  const priceCol = 'COALESCE(price_min_valid, price_min)';
+  if (priceMin != null && priceMin !== '') { where.push(`${priceCol} >= @priceMin`); params.priceMin = Number(priceMin); }
+  if (priceMax != null && priceMax !== '') { where.push(`${priceCol} <= @priceMax`); params.priceMax = Number(priceMax); }
+  // 含已作废规格三态：'1'=有 / '0'=**明确没有** / 缺省=不限。
+  // '0' 只匹配 = 0，不把 NULL（没同步过状态）当成「没有」—— 那是假绿（同账号在线三态口径）。
+  if (hasInvalidSku === '1' || hasInvalidSku === 1 || hasInvalidSku === true) {
+    where.push('sku_invalid_count > 0');
+  } else if (hasInvalidSku === '0' || hasInvalidSku === 0 || hasInvalidSku === false) {
+    where.push('sku_invalid_count = 0');
+  }
   if (violationOnly) where.push('product_id IN (SELECT product_id FROM product_violations)');
 
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
@@ -282,8 +409,8 @@ export function queryProducts(opts = {}) {
     name_desc: 'ORDER BY name DESC',
     id_desc: 'ORDER BY product_id DESC',
     id_asc: 'ORDER BY product_id ASC',
-    price_asc: 'ORDER BY (price_min IS NULL), price_min ASC',
-    price_desc: 'ORDER BY (price_min IS NULL), price_min DESC',
+    price_asc: `ORDER BY (${priceCol} IS NULL), ${priceCol} ASC`,
+    price_desc: `ORDER BY (${priceCol} IS NULL), ${priceCol} DESC`,
     sales_asc: 'ORDER BY COALESCE(sales_total, 0) ASC, product_id DESC',
     sales_desc: 'ORDER BY COALESCE(sales_total, 0) DESC, product_id DESC',
     // 违规条数与列表里的「违规待整改 N」同源：都数 product_violations 的行数
@@ -311,6 +438,7 @@ export function queryProducts(opts = {}) {
 
 /** 单行 DB 记录 → 前端列表项（本地查询与命中查询共用同一形状） */
 function mapRow(r, violationCount = 0) {
+  const invalid = invalidPriceRangeOf(r.sku_review_json);
   return {
     productId: r.product_id,
     skcId: r.skc_id,
@@ -332,6 +460,13 @@ function mapRow(r, violationCount = 0) {
     imageUrl: r.image_url,
     priceMin: r.price_min,
     priceMax: r.price_max,
+    // 已作废规格不计入的申报价区间；NULL = 这一行还没同步过状态（前端要显式标注，不能当 0）
+    priceMinValid: r.price_min_valid,
+    priceMaxValid: r.price_max_valid,
+    skuInvalidCount: r.sku_invalid_count,
+    // 下面两个只用于展示「被排除的是什么」；**不进筛选/排序**
+    priceMinInvalid: invalid.min,
+    priceMaxInvalid: invalid.max,
     skuCount: r.sku_count,
     syncedAt: r.synced_at,
     violationCount,
@@ -344,6 +479,9 @@ function mapRow(r, violationCount = 0) {
  */
 export function mapLiveRow(it) {
   const { min, max } = priceRangeOf(it);
+  const valid = validPriceRangeOf(it);
+  const reviewJson = skuReviewJsonOf(it);
+  const invalid = invalidPriceRangeOf(reviewJson);
   return {
     productId: Number(it.productId),
     skcId: Number(it.productSkcId ?? 0),
@@ -361,9 +499,29 @@ export function mapLiveRow(it) {
     imageUrl: it.mainImageUrl ?? null,
     priceMin: min,
     priceMax: max,
+    priceMinValid: valid.min,
+    priceMaxValid: valid.max,
+    skuInvalidCount: invalidSkuCountOf(reviewJson),
+    priceMinInvalid: invalid.min,
+    priceMaxInvalid: invalid.max,
     skuCount: (it.productSkuSummaries ?? []).length,
     syncedAt: null,
   };
+}
+
+/**
+ * 某个 SPU 的逐 SKU 申报状态：`{ skuId: priceReviewStatus }`（详情抽屉用）。
+ *
+ * 为什么不塞进列表行：列表一页 200 行，每行都拖一份 JSON 不划算；而详情一次只问一个 SPU。
+ * 平台详情接口（`/visage-agent-seller/product/query`）**不返回** priceReviewStatus，
+ * 所以详情里的申报状态只能由本地库这份同步成果补上（按 skuId 关联）。
+ * 返回空对象 = 该 SPU 还没同步过状态（前端显示「未同步」，不猜）。
+ */
+export function getSkuReviewMap(productId) {
+  const row = db.prepare('SELECT sku_review_json FROM products WHERE product_id = ?').get(Number(productId));
+  const m = parseReviewJson(row?.sku_review_json);
+  if (!m) return {};
+  return Object.fromEntries(Object.entries(m).map(([id, v]) => [id, Array.isArray(v) ? v[0] : v]));
 }
 
 /** 本地精确命中：SPU(productId) / SKC(productSkcId) / goodsId（用户粘的一般是完整 ID，用 = 而非 LIKE） */

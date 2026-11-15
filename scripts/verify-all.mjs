@@ -10,7 +10,7 @@
  *
  * 行为：
  *   1) 自发现        readdirSync('scripts') → /^verify-.*\.mjs$/ → 排除自身 → 字典序
- *   2) 清单守护      REQUIRED_MANIFEST（既有 5 个 + 本侧 3 个 + 账号池 1 个）任一缺失 → `缺少验证脚本：<名>` + exit 1
+ *   2) 清单守护      REQUIRED_MANIFEST（既有 5 个 + 本侧 3 个 + 账号池 1 个 + 商品库 1 个）任一缺失 → `缺少验证脚本：<名>` + exit 1
  *   3) 串行执行      spawnSync(process.execPath, [脚本])，单步 300s 超时；
  *                    **串行**是因为这些脚本会写同一 sqlite 的 task_log/task_config（并行互相干扰），
  *                    也会抢 data/pod/_verify_ 临时目录；
@@ -63,6 +63,7 @@ const REQUIRED_MANIFEST = [
   'verify-logs-evidence.mjs',
   'verify-security-boundary.mjs',
   'verify-accounts.mjs',
+  'verify-product-db.mjs',
   'verify-collect-carousel.mjs',
   'verify-throttle.mjs',
   'verify-publish-meat.mjs',
