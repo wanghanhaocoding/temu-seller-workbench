@@ -55,6 +55,7 @@ await import('../server/cutout-task.mjs');
 const {
   generators, buildCutoutPrompt, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
   resolveOptions, backgroundFromEvidence, IMAGE_EXTS, REAL_MAX, PROBE_EVIDENCE,
+  ASK_TEMPLATE_FILE, readAskTemplate, buildAsk,
 } = await import('../server/cutout-task.mjs');
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
 
@@ -137,6 +138,36 @@ const noDetail = buildCutoutPrompt({ detail: '', background: 'white' });
 assertOk('空描述时不留「：；」残渣', !/：\s*[；。]/.test(noDetail), noDetail.slice(0, 60));
 assertOk('resolveOptions 非法通道夹回免费通道', resolveOptions({ provider: 'ark2' }).provider === 'doubao-web' && resolveOptions({ provider: 'ark' }).provider === 'ark');
 assertOk('resolveOptions 非法 promptMode 夹回 codex', resolveOptions({ promptMode: 'x' }).promptMode === 'codex');
+
+/* ── T2b 「给 GPT 的反推指令」可自定义 ───────────────── */
+console.log('\n=== T2b 反推指令可自定义 ===');
+const askText = readAskTemplate();
+assertOk('反推指令默认文案来自 ask-template.txt', askText === fs.readFileSync(ASK_TEMPLATE_FILE, 'utf8').trim());
+assertOk('反推指令含正向口径「商品主体」（经 {{SUBJECT}} 渲染后）', buildAsk({}).includes('商品主体') && askText.includes('{{SUBJECT}}'));
+assertOk('反推指令不含反向口径「只保留图案本身」', !askText.includes('只保留图案本身'));
+assertOk('反推指令要求「不要描述背景」', askText.includes('不要描述背景'));
+assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('商品主体'));
+assertOk('填了 → 以页面上的为准', buildAsk({ ask: '自定义指令：{{SUBJECT}}' , subject: 'X' }) === '自定义指令：X');
+assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('商品主体'));
+assertOk('resolveOptions 透传 askPrompt', resolveOptions({ askPrompt: 'X' }).askPrompt === 'X');
+assertOk('resolveOptions 缺省 askPrompt = 空串（走文件默认）', resolveOptions({}).askPrompt === '');
+assertOk('askPrompt 字段为 textarea 并提示留空', fieldOf('askPrompt')?.type === 'textarea' && /留空/.test(fieldOf('askPrompt')?.placeholder ?? ''), `${fieldOf('askPrompt')?.type}`);
+// 商品名此前被 resolveOptions 丢掉，永远只填「商品」（既有 bug，顺手修）
+assertOk('resolveOptions 归一化 subject', resolveOptions({ subject: ' 收纳箱 ' }).subject === '收纳箱' && resolveOptions({}).subject === '商品');
+assertOk('页面上的商品名真进了提示词', buildCutoutPrompt({ template: '保留{{SUBJECT}}主体', subject: resolveOptions({ subject: '床品' }).subject }).includes('保留床品主体'));
+
+/* ── T2c 豆包真执行的实现契约（源码级，不联网、不跑浏览器）── */
+console.log('\n=== T2c 豆包真执行实现契约 ===');
+const doubaoText = fs.readFileSync(path.join(ROOT, 'server', 'doubao-web.mjs'), 'utf8');
+assertOk('发送走真实 Enter 键事件（不是 .click）', doubaoText.includes("'Input.dispatchKeyEvent'") && doubaoText.includes('windowsVirtualKeyCode: 13'));
+assertOk('.click 仍保留作为兜底', doubaoText.includes('SEL.sendBtn') && doubaoText.includes('b.click()'));
+assertOk('断开连接时让在途 CDP 调用当场失败（不再永久挂起）', doubaoText.includes('failAll') && doubaoText.includes('ws.onclose'));
+// 以下三条是本次真执行能跑通的硬前提，改回去会直接复发（详见 doubao-web.mjs 内注释）
+assertOk('不开 Network 域（开了会被 CDP 事件洪流挤爆连接）', !/Network\.enable/.test(doubaoText) && !/Network\.getResponseBody/.test(doubaoText));
+assertOk('焦点模拟：避免页面 hidden 导致回复/结果图不进 DOM', /Emulation\.setFocusEmulationEnabled/.test(doubaoText));
+assertOk('结果图从 DOM 找 URL（/rc_gen_image/）', doubaoText.includes('/rc_gen_image/'));
+assertOk('结果图字节走 Page.getResourceContent', /Page\.getResourceContent/.test(doubaoText));
+assertOk('不再用 DOM.getDocument({depth:-1}) 拉整棵 DOM', !/send\('DOM\.getDocument'/.test(doubaoText));
 
 /* ── T7 背景口径证据派生 ─────────────────────────── */
 console.log('\n=== T7 背景口径证据派生 ===');
@@ -256,7 +287,7 @@ const AUTO_PROMPTS = path.join(TMP, 'auto-prompts');
 for (const d of [AUTO_IN, AUTO_OUT, AUTO_PROMPTS]) fs.mkdirSync(d, { recursive: true });
 for (const n of ['p1.png', 'p2.png', 'p3.png']) fs.writeFileSync(path.join(AUTO_IN, n), PNG_1PX);
 const autoDirs = { inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS };
-assertOk('默认：自动抠图关闭（真执行未打通，避免空跑烧调用）+ 每轮 20 张', autoMod.loadAutoConfig().enabled === false && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
+assertOk('默认：自动抠图关闭（不开就不会自己跑）+ 每轮 20 张', autoMod.loadAutoConfig().enabled === false && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
 assertOk('待处理识别：无产物的图算待处理', autoMod.pendingImages(autoDirs).length === 3, String(autoMod.pendingImages(autoDirs).length));
 fs.writeFileSync(path.join(AUTO_OUT, 'p1.png'), PNG_1PX);
 assertOk('已有产物的图不再算待处理', autoMod.pendingImages(autoDirs).length === 2, String(autoMod.pendingImages(autoDirs).length));

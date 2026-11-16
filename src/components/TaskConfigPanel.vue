@@ -39,7 +39,7 @@
         <a-col v-for="f in task.fields" :key="f.name" :span="f.type === 'textarea' ? 24 : f.type === 'text' ? 8 : 6">
           <a-form-item :label="f.label" :required="f.required">
             <a-select v-if="f.type === 'select'" v-model:value="values[f.name]" :options="optionsFor(f)" />
-            <a-textarea v-else-if="f.type === 'textarea'" v-model:value="values[f.name]" :rows="4" />
+            <a-textarea v-else-if="f.type === 'textarea'" v-model:value="values[f.name]" :rows="4" :placeholder="f.placeholder" />
             <a-input
               v-else-if="f.type === 'text'"
               v-model:value="values[f.name]"

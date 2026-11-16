@@ -31,7 +31,8 @@ export const AUTO_MAX_PER_CYCLE_LIMIT = 200;
 /** 两轮之间的最小间隔（毫秒）——避免刚跑完立刻又跑 */
 export const AUTO_COOLDOWN_MS = 60_000;
 
-// 默认关闭：真执行依赖豆包网页版自动化，当前未打通（会失败/空跑）——需要时在页面上显式打开。
+// 默认关闭：自动抠图会真跑豆包网页版（耗时间、会让豆包窗口跳到前台）——不希望它在你没注意时
+// 自己动起来，所以需要时在页面上显式打开。
 const DEFAULTS = { enabled: false, maxPerCycle: AUTO_DEFAULT_MAX_PER_CYCLE };
 const state = { running: false, lastRunAt: null, lastResult: null, lastError: null };
 

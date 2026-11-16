@@ -129,7 +129,7 @@
           演练（出提示词·推荐）
         </a-button>
         <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll(false)">
-          真执行（豆包自动出图·未打通）
+          真执行（豆包自动出图）
         </a-button>
         <span v-if="lastChecked" class="hint">上次巡检 {{ lastChecked }}</span>
       </a-space>
@@ -150,7 +150,7 @@
           <span class="hint">
             <template v-if="auto.lastError">{{ auto.lastError }}</template>
             <template v-else-if="auto.lastResult">上次自动：{{ (auto.lastResult.at || '').slice(11, 19) }} 完成 {{ auto.lastResult.count }} 张（成功 {{ auto.lastResult.ok }}，失败 {{ auto.lastResult.failed }}）</template>
-            <template v-else>默认关（真执行未打通）；用「演练」拿提示词最稳</template>
+            <template v-else>默认关；打开后服务端发现未出图的图会自动跑（豆包窗口会跳到前台）</template>
           </span>
         </a-space>
       </div>
@@ -609,7 +609,7 @@ async function onAutoCutChange(v) {
   try {
     await saveCutoutAutoSettings({ enabled: v });
     auto.enabled = v;
-    message.success(v ? '已开启服务端自动抠图（注意：真执行未打通）' : '已关闭服务端自动抠图');
+    message.success(v ? '已开启服务端自动抠图（豆包窗口会跳到前台，关掉页面也会跑）' : '已关闭服务端自动抠图');
   } catch (e) {
     message.error('保存设置失败：' + e.message);
     auto.enabled = !v;

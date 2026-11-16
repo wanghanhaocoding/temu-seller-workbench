@@ -48,6 +48,12 @@ export const PROBE_EVIDENCE = 'data/evidence/cutout-probe.json';
 /** 正向抠图模板（与任务同目录的 txt，改文案不用改代码） */
 export const TEMPLATE_FILE = fileURLToPath(new URL('./cutout/prompt-template.txt', import.meta.url));
 
+/**
+ * 「给 GPT 的反推指令」默认文案（同目录 txt，改文案不用改代码）。
+ * 页面上的「给 GPT 的反推指令」留空时就用它；填了就以页面上的为准。
+ */
+export const ASK_TEMPLATE_FILE = fileURLToPath(new URL('./cutout/ask-template.txt', import.meta.url));
+
 /** 模板缺文件时的内联兜底（TASK-001 探针也用它，保证探针不依赖本模块） */
 export const CUTOUT_TEMPLATE = '生成图片：请以我提供的图片为唯一视觉参考，只保留画面中的{{SUBJECT}}主体，去掉全部背景与拍摄环境，保持商品主体的外形、比例、颜色、材质、纹理、结构与视角不变，不新增、不改动、不美化商品本体。输出为单张商品图：主体完整居中、不裁切、不拉伸变形，边缘干净平顺、主体外无白色描边、无残留背景色块与光晕，四周留少量安全边距。背景要求：{{BACKGROUND}}。最终只输出这一件商品的成品图，不出现原拍摄背景、多视图、拼图或任何文字说明。';
 
@@ -136,6 +142,24 @@ export function readTemplate() {
   return CUTOUT_TEMPLATE;
 }
 
+/** 读「给 GPT 的反推指令」默认文案；缺文件时用内联兜底 */
+export function readAskTemplate() {
+  try {
+    const t = fs.readFileSync(ASK_TEMPLATE_FILE, 'utf8').trim();
+    if (t) return t;
+  } catch { /* 缺文件走兜底 */ }
+  return ASK_FOR_CUTOUT;
+}
+
+/**
+ * 拼出**实际发给 Codex 的反推指令**：优先用传入的（页面里填的），空则用文件默认。
+ * 支持 {{SUBJECT}} 占位，让「商品名」也能进这句指令里。
+ */
+export function buildAsk({ ask, subject = '商品' } = {}) {
+  const raw = String(ask ?? '').trim() || readAskTemplate();
+  return raw.replaceAll('{{SUBJECT}}', subject);
+}
+
 /** 用「模板 + 主体描述 + 背景口径」拼出最终提示词（连续一段，无换行） */
 export function buildCutoutPrompt({ template, detail = '', subject = '商品', background = 'transparent' } = {}) {
   const bg = BG_TEXT[background] ?? BG_TEXT.transparent;
@@ -166,6 +190,9 @@ export function resolveOptions(options = {}) {
     background,
     skipExisting: o.skipExisting === 'redo' ? 'redo' : 'skip',
     template: o.promptTemplate || readTemplate(),
+    // 留空 = 用 server/cutout/ask-template.txt 的默认反推指令（见 buildAsk）
+    askPrompt: String(o.askPrompt ?? '').trim(),
+    subject: String(o.subject ?? '').trim() || '商品',
     maxCandidates: Math.max(1, Math.min(500, Number(o.maxCandidates) || 100)),
   };
 }
@@ -227,7 +254,7 @@ registerTask({
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
   // 所以本任务关掉引擎重试（原样报错，让人看到并决定）。
   retry: { maxRetry: 0 },
-  note: `商品原图 → 去背景商品图（发货场景）。**推荐用法：演练**——只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存即可。⚠ 真执行（自动驱动豆包网页版出图）当前**未打通**（消费级网页 UI 自动化 + 结果图 CDN 取回受阻），不建议使用；服务端自动抠图也默认关闭。，真执行默认走豆包网页版（免费，需先在页面里登录一次）。不依赖 Temu 登录态。背景口径：${backgroundInfo.background}（来源 ${backgroundInfo.source}；由 data/evidence/cutout-probe.json 决定，无证据时默认白底）。`,
+  note: `商品原图 → 去背景商品图（发货场景）。真执行默认走豆包网页版（免费，需先在页面里登录一次），自动驱动网页版出图并把结果图取回落盘；不依赖 Temu 登录态。也可以只用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。背景口径：${backgroundInfo.background}（来源 ${backgroundInfo.source}；由 data/evidence/cutout-probe.json 决定，无证据时默认白底）。`,
   // 逐项要等 Codex 看图 + 豆包网页版出图，比调接口慢，所以批次小、批间隔短
   batchSize: 3,
   delayMs: 2000,
@@ -245,6 +272,12 @@ registerTask({
     { name: 'outDir', label: '产物目录', type: 'text', required: true, default: DEFAULT_OUT_DIR },
     { name: 'promptDir', label: '提示词留档目录', type: 'text', required: true, default: DEFAULT_PROMPT_DIR },
     { name: 'promptMode', label: '提示词来源', type: 'select', default: 'codex', options: PROMPT_MODES },
+    {
+      name: 'askPrompt',
+      label: '给 GPT 的反推指令（留空用默认）',
+      type: 'textarea',
+      placeholder: '留空 = 用默认指令（server/cutout/ask-template.txt）。可用 {{SUBJECT}} 占位。',
+    },
     {
       name: 'background', label: '背景口径', type: 'select', required: true, default: backgroundInfo.background, options: BACKGROUNDS,
     },
@@ -302,11 +335,14 @@ registerTask({
     } else {
       if (cfg.promptMode !== 'template') {
         engine?.note?.(`Codex 正在看图：${item.label}`);
-        detail = await askCodex({ imagePath: src, ask: ASK_FOR_CUTOUT });
+        detail = await askCodex({
+          imagePath: src,
+          ask: buildAsk({ ask: cfg.askPrompt, subject: cfg.subject }),
+        });
         engine?.note?.(null);
       }
       prompt = buildCutoutPrompt({
-        template: cfg.template, detail, subject: cfg.subject ?? '商品', background: cfg.background,
+        template: cfg.template, detail, subject: cfg.subject, background: cfg.background,
       });
     }
     if (!prompt) return { ok: false, message: '提示词为空（留档文件是空的？删掉它或改用 codex 反推）' };
