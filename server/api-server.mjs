@@ -13,6 +13,7 @@ import { installLogger, createLogger, logConfig } from './logger.mjs';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
 import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS, listCollectPublishStates, upsertCollectPublishState, deleteCollectPublishState, PUBLISH_RECORD_STATES, PUBLISH_RECORD_SOURCES } from './db.mjs';
@@ -39,7 +40,7 @@ import {
 } from './task-runner.mjs';
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
-import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS, currentBackground } from './cutout-task.mjs';
+import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS } from './cutout-task.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
@@ -1197,6 +1198,34 @@ const routes = {
   },
 
   /**
+   * 在系统文件管理器里打开一个目录（页面「目录」那三个链接用）。
+   * 只允许白名单里的三个抠图目录：body.kind ∈ input|out|prompt。
+   * 不接受任意路径，否则等于给了个「帮我打开任意文件」的口子。
+   * 目录不存在时先建（空产物目录是常态，不该报错）。
+   */
+  async 'POST /api/cutout/open-folder'(url, params, body = {}) {
+    const kind = String(body?.kind ?? '');
+    const target = {
+      input: CUTOUT_IN_DIR,
+      out: CUTOUT_OUT_DIR,
+      prompt: CUTOUT_PROMPT_DIR,
+    }[kind];
+    if (!target) throw new ApiError(400, 'kind 只接受 input / out / prompt');
+    return openFolderInExplorer(target);
+  },
+
+  /**
+   * 从待抠图列表删除一项：删磁盘上属于这个 stem 的三类文件（原图 / 产物 / 提示词留档）。
+   * 列表本身是扫目录得来的，不删文件就删不掉这一行。
+   * body.names 只接受收件目录里已存在的文件名（basename 收口，不接受任意路径）。
+   */
+  async 'POST /api/cutout/remove'(url, params, body = {}) {
+    const names = Array.isArray(body?.names) ? body.names.map((n) => path.basename(String(n))) : [];
+    if (!names.length) throw new ApiError(400, '缺少 names');
+    return removeCutoutItems(names);
+  },
+
+  /**
    * 免费探针（页面按钮入口）：拿收件目录里的一张图跑一次，写证据并回结论。
    * 会调 Codex 反推 + 豆包网页版出图（免费、约 1~4 分钟），所以前端要配大超时。
    * body.image 只接受收件目录里已存在的文件名（不接受任意路径）。
@@ -1264,8 +1293,10 @@ const routes = {
     return snRemoveRef(body?.name);
   },
 
-  /** 预览单张图的提示词：只读、不落盘、不花钱（Codex 走已有订阅），
-   * 供「真执行前先看一眼到底会拿什么提示词去出图」。
+  /** 预览单张图的提示词：只读、不落盘。
+   *  注：Codex 走已有订阅也**会消耗 token/额度**，所以这是**用户主动点击**才调用的接口，
+   *  任何轮询/定时/自动流程都不应该调它（调试别浪费 GPT 额度）。
+   *  供「真执行前先看一眼到底会拿什么提示词去出图」。
    */
   async 'POST /api/pod-image/prompt'(url, params, body) {
     const cfg = resolveOptions(body?.options ?? {});
@@ -2504,14 +2535,107 @@ function stripAbsPaths(msg) {
     .replace(/(^|[\s（(])\/(?:[^\s，。；,;"'/]+\/)+[^\s，。；,;"')]*/g, (_m, p1) => `${p1}${path.basename(_m)}`);
 }
 
+/**
+ * 在系统文件管理器里打开目录。Windows 用 explorer，macOS 用 open，Linux 用 xdg-open。
+ * 用 spawn + detached 并不等它退出：explorer.exe 会在后台常驻，等它会让请求卡住。
+ * 只接受本项目内的相对路径（调用方已限定白名单，这里再做一道兜底）。
+ */
+function openFolderInExplorer(relOrAbs) {
+  const abs = path.resolve(relOrAbs);
+  const root = process.cwd();
+  if (!abs.startsWith(root)) throw new ApiError(400, '拒绝打开项目目录之外的路径');
+  fs.mkdirSync(abs, { recursive: true });
+  const cmd = process.platform === 'win32' ? 'explorer' : (process.platform === 'darwin' ? 'open' : 'xdg-open');
+  try {
+    // Windows 的 explorer 正常打开也返回非 0，所以不能检查退出码；能启动就算成功
+    const child = spawn(cmd, [abs], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});   // 打不开就算了，不让进程崩
+    child.unref();
+  } catch (e) {
+    throw new ApiError(500, `打开目录失败：${stripAbsPaths(e.message ?? '未知错误')}`);
+  }
+  return { ok: true, dir: path.relative(root, abs).replace(/\\/g, '/') };
+}
+
+/**
+ * 收件目录对应的图源账本：file → { 店铺/SKU/SKC/规格/订单号… }
+ * 图源拉取把这份信息写进 in/index.json，但以前只给下载用、页面看不到；
+ * 这里按文件名回查，供列表展示。账本缺失/损坏 → 空 Map（不影响列表本身）。
+ */
+function cutoutOrderMeta(inAbs) {
+  const map = new Map();
+  try {
+    const idx = JSON.parse(fs.readFileSync(path.join(inAbs, 'index.json'), 'utf8'));
+    // 订单快照在独立的 orders.json，不在 index.json 里（以前只存 index 就查不到店铺/SKC）
+    let ordersArr = [];
+    try {
+      const o = JSON.parse(fs.readFileSync(path.join(inAbs, 'orders.json'), 'utf8'));
+      if (Array.isArray(o)) ordersArr = o;
+      else if (Array.isArray(o?.orders)) ordersArr = o.orders;
+    } catch { /* 没有 orders.json 就只靠 index 里的精简字段 */ }
+    const ordersByNo = new Map();
+    for (const o of ordersArr) {
+      const k = o?.orderNo ?? o?.id;
+      if (k != null) ordersByNo.set(k, o);
+    }
+    for (const im of idx?.images ?? []) {
+      if (!im?.file) continue;
+      map.set(im.file, {
+        kind: im.kind ?? null,
+        size: im.width && im.height ? `${im.width}×${im.height}` : null,
+        // orders 里只有精简字段（下单时的快照），店铺/SKC 从 orders.json 补
+        items: (im.orders ?? []).map((o) => {
+          const full = ordersByNo.get(o.orderNo) ?? {};
+          return {
+            orderNo: o.orderNo ?? full.orderNo ?? null,
+            shopName: full.shopName ?? null,
+            skuId: o.skuId ?? full.skuId ?? null,
+            skcId: full.skcId ?? null,
+            spec: o.spec ?? null,
+            quantity: full.quantity ?? null,
+            title: full.title ?? null,
+            platformName: full.platformName ?? null,
+            // 这一单在盘上对应哪几个文件（旧账本没这个字段，为 undefined）
+            imageFiles: Array.isArray(full.imageFiles) ? full.imageFiles : null,
+          };
+        }),
+      });
+    }
+  } catch { /* 账本缺失或坏了：列表照常，只是没有订单信息 */ }
+  return map;
+}
+
+/**
+ * 在读提示词留档：每张图一份（按 stem 对应），一个商品 = 一段单独的提示词。
+ * 只读、限长度（前端要展示，不可能把几万字全塞进列表）。
+ * 缺失 → null（还没跑过抠图/演练）。
+ */
+function cutoutPromptOf(promptAbs, stem) {
+  const p = path.join(promptAbs, `${stem}.prompt.txt`);
+  try {
+    const s = fs.statSync(p);
+    const text = fs.readFileSync(p, 'utf8');
+    const MAX = 4000;                       // 留档全文一般 1~3k，截到 4k 足够展示
+    return {
+      chars: text.length,
+      text: text.length > MAX ? `${text.slice(0, MAX)}…` : text,
+      truncated: text.length > MAX,
+      mtimeMs: s.mtimeMs,
+    };
+  } catch { return null; }
+}
+
 /** 收件目录列表 + 四态 + 计数 + 任务进度。空目录/目录不存在一律 200 + 空列表 */
 function cutoutState() {
   const inAbs = path.resolve(CUTOUT_IN_DIR);
   const outAbs = path.resolve(CUTOUT_OUT_DIR);
+  const promptAbs = path.resolve(CUTOUT_PROMPT_DIR);
   const entries = fs.existsSync(inAbs)
     ? fs.readdirSync(inAbs, { withFileTypes: true })
       .filter((e) => e.isFile() && CUTOUT_IMAGE_EXTS.has(path.extname(e.name).toLowerCase()))
     : [];
+  // 图源账本：哪张图属于哪个店铺/订单/SKU/SKC（拉取时落的，页面以前没展示）
+  const metaOf = cutoutOrderMeta(inAbs);
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   const st = getTaskStatus();
   const isCutout = st.taskType === 'cutout';
@@ -2542,7 +2666,13 @@ function cutoutState() {
       mtimeMs,
       status: done ? 'done' : (fail ? 'failed' : (processing ? 'processing' : 'pending')),
       result: done ? { file: `${stem}.png`, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
+      // 原图缩略：待抠的就是这张（产物预览只能看结果，看不到输入）
+      srcUrl: `/api/cutout/state?src=${encodeURIComponent(e.name)}`,
       failMessage: fail ? stripAbsPaths(fail.message ?? '失败') : null,
+      // 图源归因：店铺/SKU/SKC/规格/订单号（来自 in/index.json；没拉取过就是 null）
+      source: metaOf.get(e.name) ?? null,
+      // 这个商品自己的提示词（每商品一份，不是全局共用一段）
+      prompt: cutoutPromptOf(promptAbs, stem),
     };
   });
 
@@ -2556,7 +2686,6 @@ function cutoutState() {
       failed: items.filter((i) => i.status === 'failed').length,
     },
     dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
-    background: currentBackground(),   // 当前背景口径 + 是否已实测（现读证据）
     pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
     auto: autoState(),                 // 服务端自动抠图（页面关着也会跑）的开关/上次结果
     task: st.taskType === 'cutout' ? {
@@ -2566,6 +2695,90 @@ function cutoutState() {
     } : null,
     checkedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * 从待抠图列表删除一项：删磁盘上属于这个 stem 的三类文件（原图 / 产物 / 提示词留档）。
+ * 列表是扫目录得来的，不删文件就删不掉那一行。
+ * 只删白名单里真实存在的文件；basename 收口，防路径穿越。
+ * 删完同步剔掉 index.json 里的对应条目，否则图源账本会和收件目录对不上。
+ */
+function removeCutoutItems(names) {
+  const inAbs = path.resolve(CUTOUT_IN_DIR);
+  const outAbs = path.resolve(CUTOUT_OUT_DIR);
+  const promptAbs = path.resolve(CUTOUT_PROMPT_DIR);
+  const inList = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
+  const outList = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
+  const promptList = fs.existsSync(promptAbs) ? fs.readdirSync(promptAbs) : [];
+
+  const removed = [];
+  const skipped = [];
+  const goneStems = new Set();
+
+  for (const name of names) {
+    if (!inList.includes(name) || !CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) {
+      skipped.push({ name, reason: '收件目录里没有这张图' });
+      continue;
+    }
+    const stem = path.basename(name, path.extname(name));
+    const targets = [
+      path.join(inAbs, name),
+      path.join(outAbs, `${stem}.png`),
+      path.join(outAbs, `${stem}.prompt.txt`),
+      path.join(promptAbs, `${stem}.prompt.txt`),
+    ];
+    const existed = targets.filter((p) => fs.existsSync(p));
+    const deleted = [];
+    try {
+      for (const p of existed) { fs.unlinkSync(p); deleted.push(path.relative(process.cwd(), p).replace(/\\/g, '/')); }
+    } catch (e) {
+      skipped.push({ name, reason: `删除失败：${stripAbsPaths(e.message ?? '未知错误')}` });
+      continue;
+    }
+    if (deleted.length) { removed.push({ name, files: deleted }); goneStems.add(name); }
+  }
+
+  // 图源账本同步：被删的图不能还挂在 index.json 里，否则「待推送」计数与磁盘对不上
+  const droppedFromIndex = prunePullIndex(goneStems);
+
+  return { ok: true, removed, skipped, droppedFromIndex };
+}
+
+/** 从 data/cutout/in/index.json 的 images 里剔掉已删除的图；文件不存在/解析失败就不动 */
+function prunePullIndex(goneNames) {
+  if (!goneNames || !goneNames.size) return 0;
+  const idxFile = path.join(path.resolve(CUTOUT_IN_DIR), 'index.json');
+  try {
+    if (!fs.existsSync(idxFile)) return 0;
+    const raw = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
+    if (!Array.isArray(raw?.images)) return 0;
+    const before = raw.images.length;
+    raw.images = raw.images.filter((x) => !goneNames.has(String(x?.file ?? '')));
+    const dropped = before - raw.images.length;
+    if (dropped > 0) {
+      raw.imageCount = raw.images.length;
+      fs.writeFileSync(idxFile, JSON.stringify(raw, null, 2));
+    }
+    return dropped;
+  } catch { return 0; /* 账本坏了不影响删文件本身 */ }
+}
+
+/** 抠图**原图**缩略：只认收件目录 in/ 里实际存在的文件（basename 收口挡路径穿越）。
+ *  产物预览只能看结果，看不到「拿什么图抠的」；这里让列表直接显示原图。 */
+function streamCutoutSource(res, url, cors) {
+  try {
+    const name = path.basename(url.searchParams.get('src') ?? '');
+    const inAbs = path.resolve(CUTOUT_IN_DIR);
+    const whitelist = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
+    if (!whitelist.includes(name)) throw new Error(`原图不存在：${name}`);
+    if (!CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) throw new Error('不是图片');
+    const content = fs.readFileSync(path.join(inAbs, name));
+    const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    json(res, 404, { ok: false, error: e.message, message: e.message }, cors);
+  }
 }
 
 /** 抠图产物缩略：只认 out/<stem>.png 且必须在 readdir 白名单里（basename 收口挡路径穿越） */
@@ -2718,6 +2931,10 @@ const server = http.createServer(async (req, res) => {
     // 抠图产物缩略：同样是二进制，不能走 JSON 通道
     if (url.pathname === '/api/cutout/state' && url.searchParams.get('thumb')) {
       return streamCutoutThumb(res, url, cors);
+    }
+    // 抠图原图缩略（待抠的就是这张）
+    if (url.pathname === '/api/cutout/state' && url.searchParams.get('src')) {
+      return streamCutoutSource(res, url, cors);
     }
     if (url.pathname === '/api/sensenova/image') {
       return streamImage(res, url, cors, snReadGalleryImage);

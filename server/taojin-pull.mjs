@@ -93,53 +93,108 @@ export function hiResUrl(url, size = 2400) {
  *
  * 两类图源，用途完全不同（这是实测出来的，不是假想）：
  *
- * · `productionFiles` = **已经做好的印刷稿**。实测拿回来的就是满版平面设计稿（1920×1280 PNG、
- *   无透视、无背景、无实物）—— 也就是说**它本身就是抠图的产物，不是输入**。
- *   订单一旦有了它就会离开「待整理」（实测状态 1/6/7/9 里 productionFileReady 全是 true，0 例外），
- *   所以对**已备好的订单抠图是白干**。
- * · 商品图（`productSkcPicture` / 选品站商品图）才真是**待整理的输入**：订单还没印刷稿时，
- *   要拿它抠出图案才能做出印刷稿。它默认只有 800×800，
- *   但用 hiResUrl() 能要到 **≥4000×4000** —— 这才是「清晰的图」。
+ * · 商品实拍图（`productSkcPicture`）= **抠图的输入**。有场景、有家具、商品主体突出，
+ *   印花就印在商品上——正是抠图模板「保留商品主体、去掉背景」要吃的那种图。
+ *   裸 URL 只有 800×800，但用 hiResUrl() 能要到 **≥4000×4000**。
+ * · `productionFiles` = **已经做好的印刷稿**。实测拿回来的是满版平面设计稿（1920×1280 PNG、
+ *   无透视、无背景、无实物，就几个大字）—— 它本身就是抠图的**产物**，不是输入。
+ *   订单一旦有了它就会离开「待整理」（实测状态 1/6/7/9 里 productionFileReady 全是 true）。
  *
- * 所以：优先 productionFiles（对已备好的订单有意义）；没有就退回**高清商品图**（待整理的真实情况）。
+ * 所以：**商品实拍图优先**；它缺失时才退回印刷稿（标 kind='production'，
+ * 页面/日志能看出源头不同，不至于把平面稿当成“抠图输入”去用）。
  */
-function sourcesOf(order) {
+export function sourcesOf(order) {
   const out = [];
-  for (const it of order.items ?? []) {
-    for (const pf of it.productionFiles ?? []) {
-      if (pf?.objectKey) {
-        out.push({
-          kind: 'production',
-          sceneCode: 'ORDER_PRODUCTION_IMAGE',
-          objectKey: pf.objectKey,
-          title: order.productName,
-          orderId: order.id,
-          orderNo: originalSnOf(order),
-          skuId: it.productSkuId,
-          spec: it.platformSpecText,
-          originalFileName: pf.originalFileName,
-          pictureNo: pf.pictureNo,
-        });
+
+  // ① 商品实拍图**优先**：有场景、商品主体突出、印花就印在商品上。
+  //    抠图的模板是「保留商品主体、去掉背景」，输入本来就该是这种图。
+  //    （以前这里优先 productionFiles，结果拉回来的是纯文字平面稿，抠图无从下手 —— 已按实测纠正）
+  const goodsUrl = hiResUrl(order.productSkcPicture ?? order.productSkcPictureUrl);
+  if (goodsUrl) {
+    out.push({
+      kind: 'goods-hires',
+      url: goodsUrl,
+      objectKey: `hires:${order.productSkcPicture ?? order.productSkcPictureUrl}`,
+      title: order.productName,
+      orderId: order.id,
+      orderNo: originalSnOf(order),
+      skuId: order.items?.[0]?.productSkuId,
+      spec: order.items?.[0]?.platformSpecText,
+      shopName: order.shopName ?? null,
+      platformName: order.platformName ?? null,
+      skcId: order.productSkcId ?? null,
+      quantity: order.purchaseQuantity ?? null,
+    });
+  }
+
+  // ② 印刷稿 productionFiles = 已经做好的满版平面稿（本身就是抠图的产物，不是输入）。
+  //    商品图缺失时才退回它，至少还有张能看的；kind 标清楚，页面/日志能分辨来源。
+  if (!out.length) {
+    for (const it of order.items ?? []) {
+      for (const pf of it.productionFiles ?? []) {
+        if (pf?.objectKey) {
+          out.push({
+            kind: 'production',
+            sceneCode: 'ORDER_PRODUCTION_IMAGE',
+            objectKey: pf.objectKey,
+            title: order.productName,
+            orderId: order.id,
+            orderNo: originalSnOf(order),
+            skuId: it.productSkuId,
+            spec: it.platformSpecText,
+            originalFileName: pf.originalFileName,
+            pictureNo: pf.pictureNo,
+            shopName: order.shopName ?? null,
+            platformName: order.platformName ?? null,
+            skcId: order.productSkcId ?? null,
+            quantity: order.purchaseQuantity ?? null,
+          });
+        }
       }
     }
   }
-  if (!out.length) {
-    // 待整理的真实情况：还没有印刷稿，只能用商品图。**要高清版**（裸 URL 只有 800×800，印不了）
-    const url = hiResUrl(order.productSkcPicture);
-    if (url) {
-      out.push({
-        kind: 'goods-hires',
-        url,
-        objectKey: `hires:${order.productSkcPicture}`,
-        title: order.productName,
-        orderId: order.id,
-        orderNo: originalSnOf(order),
-        skuId: order.items?.[0]?.productSkuId,
-        spec: order.items?.[0]?.platformSpecText,
-      });
+  return out;
+}
+
+/**
+ * 把订单的图源按 **SKC** 分组成「一个商品一张图」。
+ *
+ * 为什么按 SKC 而不是 objectKey：
+ *   · SKC 唯一标识一个商品；SKU 才是按规格分的（一个 SKC 下多个 SKU）。
+ *   · 实测同一个 SKC 的图会被重复上传成**不同 objectKey**（Temu 的 CDN 按上传日期分目录，
+ *     路径不同但 pictureNo / 字节完全相同），只按 objectKey 去重 = 同一张图抠两遍、白花额度。
+ *
+ * ⚠ SKC 只有**订单级**字段（productSkcId），item 级没有。一个订单含多个不同 SKC 时，
+ *   订单级 SKC 就代表不了每张图 → 那种订单回退按 objectKey 去重，避免把不同商品错合成一张。
+ *
+ * @returns {Map<string, object>} key = `skc:<SKC>` 或 `obj:<objectKey>`；value 带合并后的 orders /
+ *   dupObjectKeys（被合并掉的重复上传）、skcId
+ */
+export function groupSourcesBySkc(orders = []) {
+  // 订单含**多个 item** 时，订单级 productSkcId 代表不了每一张图（可能一单多品），
+  // 此时按 objectKey 去重，避免把不同商品的图错合成一张。
+  // 注：SKC 只有订单级字段，item 级没有，所以无法按 item 逐一比对，只能这样保守判断。
+  const isMultiItemOrder = (o) => {
+    const n = (o.items ?? []).length;
+    const files = (o.items ?? []).reduce((a, it) => a + (it?.productionFiles?.length ?? 0), 0);
+    return n > 1 || files > 1;
+  };
+  const byKey = new Map();
+  for (const o of orders) {
+    const orderSkcUnreliable = isMultiItemOrder(o);
+    for (const s of sourcesOf(o)) {
+      const skc = orderSkcUnreliable ? null : s.skcId;
+      const k = skc != null ? `skc:${skc}` : `obj:${s.objectKey}`;
+      if (!byKey.has(k)) byKey.set(k, { ...s, orders: [] });
+      const bucket = byKey.get(k);
+      bucket.orders.push({ orderId: s.orderId, orderNo: s.orderNo, skuId: s.skuId, spec: s.spec, quantity: null });
+      // 同一 SKC 下保留第一个可下载的 objectKey；后面重复上传的记下来不另存
+      if (skc != null && bucket.objectKey !== s.objectKey) {
+        bucket.dupObjectKeys = [...(bucket.dupObjectKeys ?? []), s.objectKey];
+      }
     }
   }
-  return out;
+  return byKey;
 }
 
 /**
@@ -179,30 +234,35 @@ export async function pullOrders({
   }
   const capped = orders.slice(0, maxOrders);
 
-  // ── 2) 收集图源并按 objectKey 去重 ─────────────
-  const byKey = new Map();
-  for (const o of capped) {
-    for (const s of sourcesOf(o)) {
-      const k = s.objectKey;
-      if (!byKey.has(k)) byKey.set(k, { ...s, orders: [] });
-      byKey.get(k).orders.push({ orderId: s.orderId, orderNo: s.orderNo, skuId: s.skuId, spec: s.spec, quantity: null });
-    }
-  }
+  // ── 2) 收集图源并按 SKC 去重（实现见 groupSourcesBySkc，导出以便单测）─────
+  const byKey = groupSourcesBySkc(capped);
   onProgress(`${capped.length} 条订单 → ${byKey.size} 张不同的图（去重后）`);
 
   // ── 3) 换 URL + 下载 ──────────────────────────
   const images = [];
   let i = 0;
-  for (const [objectKey, s] of byKey) {
+  for (const [groupKey, s] of byKey) {
     i += 1;
-    const ext = path.extname(s.originalFileName || s.objectKey) || '.png';
-    const file = `${String(i).padStart(3, '0')}_${safeFilePart(s.title)}${ext}`;
+    // 扩展名必须来自**实际 URL**，不是 originalFileName（商品图那条路径没有它）。
+    // 否则 hiResUrl 的 .jpg 会被命名成 .png，文件头与扩展名不符，上传/识别会出问题。
+    const urlPath = (() => { try { return new URL(s.url ?? '').pathname; } catch { return ''; } })();
+    const ext = path.extname(urlPath) || path.extname(s.originalFileName || '') || path.extname(String(s.objectKey).replace(/^hires:/, '')) || '.png';
+    // 文件只用 SKC 命名，**不带序号**：SKC 一商品一值，所以文件名就是稳定的。
+    // 带序号会让同一 SKC 在两次拉取里叫 001_SKCxxx / 005_SKCxxx，
+    // 产物无法对应得上（抠图就失去幂等性，每次都当新图重抠 → 反而烧额度）。
+    const skc = s.skcId;
+    const file = skc != null
+      ? `SKC${safeFilePart(skc, 20)}${ext}`
+      : `${String(i).padStart(3, '00')}_${safeFilePart(s.title)}${ext}`;   // 没 SKC 才退回序号+标题
     const dst = path.join(dir, file);
     const rec = {
       file,
       kind: s.kind,
+      // 这一条图属于哪个 SKC（去重与命名的依据），以及被合并掉的重复上传
+      skcId: s.skcId ?? null,
+      dupObjectKeys: s.dupObjectKeys ?? [],
       sceneCode: s.sceneCode ?? null,
-      objectKey,
+      objectKey: s.objectKey,
       url: null,
       bytes: null,
       width: null,
@@ -240,6 +300,22 @@ export async function pullOrders({
 
   // ── 4) 落盘对照关系 ───────────────────────────
   const ordersJson = capped.map(pickOrder);
+  // 订单 → 本地图片文件名反填：以前 orders.json 里只有远程 picture URL，
+  // 看不出这张单对应收件目录里哪个文件（现成的图就在盘上，却还得靠猜）。
+  // 一张图可能被多单共用，所以 imageFiles 是数组。
+  const filesOfOrder = new Map();   // orderNo → Set(file)
+  for (const im of images) {
+    for (const o of im.orders ?? []) {
+      const k = o.orderNo ?? o.orderId;
+      if (k == null) continue;
+      if (!filesOfOrder.has(k)) filesOfOrder.set(k, new Set());
+      filesOfOrder.get(k).add(im.file);
+    }
+  }
+  for (const o of ordersJson) {
+    const set = filesOfOrder.get(o.orderNo);
+    o.imageFiles = set ? [...set] : [];
+  }
   fs.writeFileSync(path.join(dir, 'orders.json'), JSON.stringify(ordersJson, null, 2));
   const index = {
     pulledAt: new Date().toISOString(),
