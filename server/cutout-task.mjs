@@ -10,9 +10,11 @@
  *
  * 与 POD 出图的相同点与不同点：
  *   · 同样 `needsTemu: false`（不碰 Temu，没登录态也能跑）
- *   · 同样「演练」= 只出提示词、不出图（Codex 走已有订阅，不额外花钱）；但本任务**演练会把提示词
- *     写进 promptDir 留档**，好让随后的真执行用 promptMode='reuse' 复用同一段提示词
- *     （Codex 是非确定性的，不落档就会出现「演练看到的提示词 ≠ 真执行用的」）
+ *   · 「演练」（dryRun）= 只出提示词、不出图，并把提示词写进 promptDir 留档。
+ *     **页面已不再走「先演练再真执行」那两步**：手动点一次就直接出图，
+ *     codex 模式本身串行做「看图反推 → 出图 → 落档」，多跑一遍演练只是把同一件事做两次。
+ *     演练保留为底层能力（接口/自检用）。
+ *   · promptMode='reuse' 仍在：给「想用上次那段提示词重抠」和自检（避开 Codex 非确定性）用
  *   · 默认通道走豆包网页版（免费）；ark 是按张付费的备选，默认不用
  *
  * ⚠ 抠图模板是**正向**的（保留商品主体、去掉背景），与 taojin-pull.mjs 里那段
@@ -55,13 +57,9 @@ export const TEMPLATE_FILE = fileURLToPath(new URL('./cutout/prompt-template.txt
 export const ASK_TEMPLATE_FILE = fileURLToPath(new URL('./cutout/ask-template.txt', import.meta.url));
 
 /** 模板缺文件时的内联兜底（TASK-001 探针也用它，保证探针不依赖本模块） */
-export const CUTOUT_TEMPLATE = '生成图片：请以我提供的图片为唯一视觉参考，只保留画面中的{{SUBJECT}}主体，去掉全部背景与拍摄环境，保持商品主体的外形、比例、颜色、材质、纹理、结构与视角不变，不新增、不改动、不美化商品本体。输出为单张商品图：主体完整居中、不裁切、不拉伸变形，边缘干净平顺、主体外无白色描边、无残留背景色块与光晕，四周留少量安全边距。背景要求：{{BACKGROUND}}。最终只输出这一件商品的成品图，不出现原拍摄背景、多视图、拼图或任何文字说明。';
+export const CUTOUT_TEMPLATE = "生成图片：请以我提供的图片为唯一视觉参考，把画面中的{{SUBJECT}}本体完整抠出来，只保留{{SUBJECT}}本身，去掉背景、床品、家具、墙面、地板、灯光、道具、手、模特等一切非商品元素，以及投影与拍摄环境。这幅图的主题是{{SUBJECT}}。{{DETAIL}}。要求：完整保留{{SUBJECT}}的造型、比例、结构、缝线、拉链、提手、纹理与材质观感，不改变商品形状、不长高不压扁、不拉伸变形；商品表面印制的图案、文字、配色、明暗层次必须与参考图完全一致，不改字、不改色、不美化、不新增或减少任何印花元素，不做风格化重绘。把因拍摄角度或织物褶皱而变形、斜置的部分校正为正视、平整、完整的商品形态，同时按商品本身的宽高比例保留构图，不裁切商品边缘或任何细节。商品居中、完整、四边留出少量干净留白，便于后续使用。最终只输出一张去背后的商品图：背景为纯色（优先纯白，除非参考图明确是其他纯色底）、干净无杂色、无渐变、无阴影、无环境反光；画面中不出现商品之外的任何物体、道具、场景、人物、边框、水印或文字标注；不出现多视图、拼图、模糊或半透明边缘，商品轮廓干净锐利。";
 
-/** 背景口径：透明底 / 纯白底（TASK-001 探针反证后的回退分支） */
-export const BACKGROUNDS = [
-  { value: 'transparent', label: '透明底（需 TASK-001 实测确认）' },
-  { value: 'white', label: '纯白底 #FFFFFF（回退/默认）' },
-];
+/** 背景口径文案：仅 TASK-001 探针还在用（抠图任务已不再有背景参数） */
 
 /** 出图通道：豆包网页版（免费，默认）| ark（按张付费备选，默认不用） */
 export const PROVIDERS = [
@@ -119,16 +117,16 @@ export function backgroundFromEvidence(evidenceFile = PROBE_EVIDENCE) {
 
 /**
  * 给 Codex 的话术：只要「商品主体描述」这一段。
- * 明确禁止描述背景/桌面/道具，否则描述里会带上要丢掉的背景内容。
+ * 与抠图模板口径一致：只要主体，背景一律不描述（背景会被去掉）。
  */
 export const ASK_FOR_CUTOUT = [
-  '我要做商品图抠图：把这张商品照片里的商品主体抠出来、去掉背景。',
-  '请你只输出【商品主体本身的超详细中文描述】这一段，它会被拼进抠图提示词里，因此必须满足：',
-  '1) 一段话连续输出，不要分段、不要标题、不要编号、不要任何解释或前后缀；',
-  '2) 覆盖：这是什么商品、外形与轮廓、材质与纹理、颜色与配色、关键细节与结构、表面的文字或图案、视角与朝向；',
-  '3) 只描述这件商品主体本身，绝对不要描述背景、桌面、地板、墙面、场景、道具、手、人物、包装或拍摄环境；',
-  '4) 这段描述用于「抠图后忠实还原商品」，请明确指出哪些外观特征必须保持原样。',
-].join('\n');
+  "这是一张商品实拍图：{{SUBJECT}}。我要把商品主体抠出来、去掉背景，做成一张干净的商品图。",
+  "请你只输出【{{SUBJECT}}主体本身的超详细中文描述】这一段，它会被拼进抠图提示词里，因此必须满足：",
+  "1) 一段话连续输出，不要分段、不要标题、不要编号、不要任何解释或前后缀；",
+  "2) 覆盖：这是什么商品、外形与轮廓、结构与部件（拉链/提手/缝线/包边等）、材质与纹理、颜色与配色、表面印制的图案与文字（逐字给出原文、字体风格、大小层级与位置）、以及视角与朝向；",
+  "3) 只描述这件{{SUBJECT}}主体本身，绝对不要描述背景、床品、家具、墙面、地板、灯光、道具、手、人物或拍摄环境；",
+  "4) 这段描述用于「抠出商品主体后忠实还原」，请明确指出哪些外观特征必须保持原样（尤其是印字的原文与位置）。",
+].join(String.fromCharCode(10));
 
 /** 兼容别名（计划里叫 CUTOUT_ASK_FOR_DETAIL） */
 export const CUTOUT_ASK_FOR_DETAIL = ASK_FOR_CUTOUT;
@@ -161,16 +159,16 @@ export function buildAsk({ ask, subject = '商品' } = {}) {
 }
 
 /** 用「模板 + 主体描述 + 背景口径」拼出最终提示词（连续一段，无换行） */
-export function buildCutoutPrompt({ template, detail = '', subject = '商品', background = 'transparent' } = {}) {
-  const bg = BG_TEXT[background] ?? BG_TEXT.transparent;
+export function buildCutoutPrompt({ template, detail = '', subject = '商品' } = {}) {
   const text = String(template ?? readTemplate())
     .replaceAll('{{SUBJECT}}', subject)
     .replaceAll('{{DETAIL}}', String(detail).trim())
-    .replaceAll('{{BACKGROUND}}', bg)
     .replace(/\s+/g, ' ')
     .trim();
   // 没有主体描述时把「…本身：；…」这种空占位残渣收掉（Codex 失败/只用模板时会出现）
-  return String(detail).trim() ? text : text.replace(/：\s*([；。])/g, '$1');
+  const out = String(detail).trim() ? text : text.replace(/：\s*([；。])/g, '$1');
+  // 描述自带句末标点时避免「。。」叠句（模板里 {{DETAIL}} 后面本来就跟着句号）
+  return out.replace(/([。；！？，、])\s*\1+/g, '$1');
 }
 
 /** 解析任务选项（导出以便值级断言） */
@@ -178,16 +176,12 @@ export function resolveOptions(options = {}) {
   const o = options ?? {};
   const provider = o.provider === 'ark' ? 'ark' : 'doubao-web';
   const mode = ['codex', 'reuse', 'template'].includes(o.promptMode) ? o.promptMode : 'codex';
-  const background = o.background === 'transparent' || o.background === 'white'
-    ? o.background
-    : backgroundFromEvidence().background;   // 未指定时取证据派生值（现读，无证据→white）
   return {
     provider,
     inputDir: o.inputDir || DEFAULT_IN_DIR,
     outDir: o.outDir || DEFAULT_OUT_DIR,
     promptDir: o.promptDir || DEFAULT_PROMPT_DIR,
     promptMode: mode,
-    background,
     skipExisting: o.skipExisting === 'redo' ? 'redo' : 'skip',
     template: o.promptTemplate || readTemplate(),
     // 留空 = 用 server/cutout/ask-template.txt 的默认反推指令（见 buildAsk）
@@ -229,21 +223,6 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
   }
 }
 
-const backgroundInfo = backgroundFromEvidence();
-
-/** 给页面/接口用的当前口径快照（现读证据，不被启动时的快照限制） */
-export function currentBackground() {
-  const info = backgroundFromEvidence();
-  return {
-    background: info.background,
-    source: info.source,
-    verified: info.source === 'probe-ok' || info.source === 'probe-fallback',
-    probedAt: info.evidence?.finishedAt ?? null,
-    probeOk: info.evidence?.ok ?? null,
-    probeError: info.evidence?.error ?? null,
-  };
-}
-
 registerTask({
   id: CUTOUT_TASK_ID,
   label: '自动抠图',
@@ -254,7 +233,7 @@ registerTask({
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
   // 所以本任务关掉引擎重试（原样报错，让人看到并决定）。
   retry: { maxRetry: 0 },
-  note: `商品原图 → 去背景商品图（发货场景）。真执行默认走豆包网页版（免费，需先在页面里登录一次），自动驱动网页版出图并把结果图取回落盘；不依赖 Temu 登录态。也可以只用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。背景口径：${backgroundInfo.background}（来源 ${backgroundInfo.source}；由 data/evidence/cutout-probe.json 决定，无证据时默认白底）。`,
+  note: `商品原图 → 原样还原的成品图。真执行默认走豆包网页版（免费，需先在页面里登录一次），自动驱动网页版出图并把结果图取回落盘；不依赖 Temu 登录态。也可以只用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。`,
   // 逐项要等 Codex 看图 + 豆包网页版出图，比调接口慢，所以批次小、批间隔短
   batchSize: 3,
   delayMs: 2000,
@@ -277,9 +256,6 @@ registerTask({
       label: '给 GPT 的反推指令（留空用默认）',
       type: 'textarea',
       placeholder: '留空 = 用默认指令（server/cutout/ask-template.txt）。可用 {{SUBJECT}} 占位。',
-    },
-    {
-      name: 'background', label: '背景口径', type: 'select', required: true, default: backgroundInfo.background, options: BACKGROUNDS,
     },
     { name: 'subject', label: '商品名（填进提示词）', type: 'text', default: '商品', maxlength: 20 },
     {
@@ -342,7 +318,7 @@ registerTask({
         engine?.note?.(null);
       }
       prompt = buildCutoutPrompt({
-        template: cfg.template, detail, subject: cfg.subject, background: cfg.background,
+        template: cfg.template, detail, subject: cfg.subject,
       });
     }
     if (!prompt) return { ok: false, message: '提示词为空（留档文件是空的？删掉它或改用 codex 反推）' };
@@ -380,6 +356,6 @@ registerTask({
     const bytes = r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null);
     const size = bytes ? `${(bytes / 1048576).toFixed(1)}MB，` : '';
     const channel = cfg.provider === 'ark' ? `火山方舟 API（付费${r?.cost ? ` ${r.cost} 元` : ''}）` : '豆包网页版（免费通道）';
-    return { ok: true, message: `已抠图（${channel}，${cfg.background === 'white' ? '白底' : '透明底'}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}` };
   },
 });

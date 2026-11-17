@@ -125,14 +125,16 @@ assertOk('导出面齐全（计划点名要求值级断言可执行）', [
 /* ── T2 模板与提示词拼装 ─────────────────────────── */
 console.log('\n=== T2 模板与提示词拼装 ===');
 const templateText = fs.readFileSync(TEMPLATE_FILE, 'utf8');
-assertOk('模板含正向口径「商品主体」', templateText.includes('商品主体'));
-assertOk('模板/话术不含反向口径「只保留图案本身」', !templateText.includes('只保留图案本身') && !ASK_FOR_CUTOUT.includes('只保留图案本身'));
-assertOk('模板含「无白边」措辞', /无白边|无白色描边/.test(templateText));
-assertOk('抠图话术要求「绝不要描述背景」', ASK_FOR_CUTOUT.includes('不要描述背景'));
+// 模板口径：保留商品主体、去掉背景（与「原样重绘整幅画面」相反，已按实测需求纠正）
+assertOk('模板要求去掉背景、只留商品主体', /去掉背景/.test(templateText) && /只保留/.test(templateText));
+assertOk('模板不再要求原样重绘整幅画面（旧口径已废）', !/原样重绘/.test(templateText));
+assertOk('模板要求印花与参考图一致（不改字不改色）', /不改字/.test(templateText) && /不改色/.test(templateText));
+assertOk('模板要求不裁切商品边缘', /不裁切/.test(templateText));
+assertOk('模板要求纯色干净背景', /纯色/.test(templateText) && /无阴影/.test(templateText));
+assertOk('话术要求只描述商品主体（不描述背景）', ASK_FOR_CUTOUT.includes('商品主体') && /不要描述背景/.test(ASK_FOR_CUTOUT));
 const built = buildCutoutPrompt({ detail: '一个白色陶瓷马克杯', background: 'transparent' });
 assertOk('拼装结果含主体描述（DETAIL 真被注入）', built.includes('白色陶瓷马克杯'));
-assertOk('透明底口径进入提示词', built.includes('背景完全透明'));
-assertOk('白底口径进入提示词', buildCutoutPrompt({ detail: 'x', background: 'white' }).includes('纯白背景'));
+assertOk('提示词不再带背景口径（满版图无底色概念）', !/背景完全透明|纯白背景/.test(built) && !/背景完全透明|纯白背景/.test(buildCutoutPrompt({ detail: 'x', background: 'white' })));
 assertOk('拼装结果为连续一段（无换行）', !built.includes('\n'));
 const noDetail = buildCutoutPrompt({ detail: '', background: 'white' });
 assertOk('空描述时不留「：；」残渣', !/：\s*[；。]/.test(noDetail), noDetail.slice(0, 60));
@@ -143,9 +145,10 @@ assertOk('resolveOptions 非法 promptMode 夹回 codex', resolveOptions({ promp
 console.log('\n=== T2b 反推指令可自定义 ===');
 const askText = readAskTemplate();
 assertOk('反推指令默认文案来自 ask-template.txt', askText === fs.readFileSync(ASK_TEMPLATE_FILE, 'utf8').trim());
-assertOk('反推指令含正向口径「商品主体」（经 {{SUBJECT}} 渲染后）', buildAsk({}).includes('商品主体') && askText.includes('{{SUBJECT}}'));
+assertOk('反推指令含正向口径「商品主体」', buildAsk({}).includes('商品主体') && askText.includes('{{SUBJECT}}'));
 assertOk('反推指令不含反向口径「只保留图案本身」', !askText.includes('只保留图案本身'));
-assertOk('反推指令要求「不要描述背景」', askText.includes('不要描述背景'));
+assertOk('反推指令明确禁止描述背景', /不要描述背景/.test(askText));
+assertOk('反推指令要求逐字给出画面文字', /逐字/.test(askText));
 assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('商品主体'));
 assertOk('填了 → 以页面上的为准', buildAsk({ ask: '自定义指令：{{SUBJECT}}' , subject: 'X' }) === '自定义指令：X');
 assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('商品主体'));
@@ -180,7 +183,7 @@ assertOk('有证据 fallback=white-bg → white', backgroundFromEvidence(evWhite
 assertOk('无证据 → 默认 white（不无证据宣称透明底）', backgroundFromEvidence(path.join(TMP, 'nope.json')).background === 'white');
 assertOk('默认口径来源标注清楚', backgroundFromEvidence(path.join(TMP, 'nope.json')).source === 'no-evidence');
 assertOk('PROBE_EVIDENCE 指向约定路径', String(PROBE_EVIDENCE).endsWith('cutout-probe.json'), PROBE_EVIDENCE);
-assertOk('未指定 background → 取证据派生默认值（不硬编码）', resolveOptions({}).background === backgroundFromEvidence().background, `resolve=${resolveOptions({}).background} evidence=${backgroundFromEvidence().background}`);
+assertOk('resolveOptions 不再带 background（已从抠图链路拔掉）', !('background' in resolveOptions({})), JSON.stringify(Object.keys(resolveOptions({}))));
 
 /* ── T3 演练隔离：桩计数 0 + 不写产物 + 写提示词留档 ───────── */
 console.log('\n=== T3 演练：绝不调出图通道、不写产物 ===');
@@ -264,7 +267,7 @@ generators['doubao-web'] = realDoubao;
 /* ── T9 图源拉取（淘金出海「待整理」）：配置与失败路径（死端口，不碰真窗口/真接口）── */
 console.log('=== T9 图源拉取配置与失败路径 ===');
 const { loadPullConfig, savePullConfig, pullState, runPull, PULL_DEFAULT_INTERVAL } = await import('../server/cutout-pull.mjs');
-assertOk('默认：开启自动拉取 + 间隔 15 分钟', loadPullConfig().enabled === true && loadPullConfig().intervalMinutes === PULL_DEFAULT_INTERVAL, JSON.stringify(loadPullConfig()));
+assertOk('默认：关闭自动拉取（手动）+ 间隔 15 分钟', loadPullConfig().enabled === false && loadPullConfig().intervalMinutes === PULL_DEFAULT_INTERVAL, JSON.stringify(loadPullConfig()));
 savePullConfig({ intervalMinutes: 30 });
 assertOk('间隔可改且落盘', loadPullConfig().intervalMinutes === 30, String(loadPullConfig().intervalMinutes));
 savePullConfig({ intervalMinutes: 7 });
@@ -345,7 +348,24 @@ try {
   let body = await res.json();
   assertOk('空收件目录 → 200 + items:[] + counts 全 0', res.status === 200 && Array.isArray(body.items) && body.items.length === 0 && body.counts.total === 0);
   assertOk('回目录口径（只回相对目录，不回绝对路径）', body.dirs?.inputDir === 'data/cutout/in' && !JSON.stringify(body.dirs).includes(':\\'));
-  assertOk('状态含当前背景口径（含是否已实测）', typeof body.background?.background === 'string' && typeof body.background?.verified === 'boolean', JSON.stringify(body.background));
+  assertOk('状态不再下发 background（背景口径已下线）', body.background === undefined, JSON.stringify(body.background));
+  // 打开目录：只接受白名单 kind，不接受任意路径
+  assertOk('打开目录：非法 kind → 400', (await fetch(`http://127.0.0.1:${api.port}/api/cutout/open-folder`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: '../..' }) })).status === 400);
+  assertOk('打开目录：缺 kind → 400', (await fetch(`http://127.0.0.1:${api.port}/api/cutout/open-folder`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: '{}' })).status === 400);
+  assertOk('状态含图源归因字段（source；无账本时为 null）', (body.items ?? []).every((i) => 'source' in i), JSON.stringify((body.items ?? []).map((i) => i.source === null).slice(0, 3)));
+  assertOk('状态含原图地址 srcUrl（列表要看原图）', (body.items ?? []).every((i) => typeof i.srcUrl === 'string' && i.srcUrl.startsWith('/api/cutout/state?src=')));
+  {
+    // 原图接口：存在则 200，路径穿越一律 404
+    const one = (body.items ?? [])[0];
+    if (one) {
+      const okRes = await fetch(`http://127.0.0.1:${api.port}${one.srcUrl}`, { headers: { 'X-API-Token': api.token } });
+      assertOk('原图缩略：存在 → 200 且是图片', okRes.status === 200 && (okRes.headers.get('content-type') ?? '').startsWith('image/'), String(okRes.status));
+    }
+    for (const bad of ['../../../api-token.txt', '../orders.json', 'nope.png']) {
+      const r = await fetch(`http://127.0.0.1:${api.port}/api/cutout/state?src=${encodeURIComponent(bad)}`, { headers: { 'X-API-Token': api.token } });
+      assertOk(`原图缩略：路径穿越/不存在 → 404（${bad}）`, r.status === 404, String(r.status));
+    }
+  }
   assertOk('探针端点：不在收件目录的图 → 400（不接受任意路径）', (await fetch(`http://127.0.0.1:${api.port}/api/cutout/probe`, { method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ image: '../api-token.txt' }) })).status === 400);
   // 图源（淘金出海）：状态端点 / 手动拉取失败路径 / 设置落盘（死端口，不碰真接口）
   const pullStatus = await (await apiOf(api, '/api/cutout/pull/status')).json();
@@ -399,14 +419,62 @@ try {
   });
   const startBody = await startRes.json().catch(() => ({}));
   assertOk('失败态用例：任务成功启动（started:true）', startRes.status === 200 && startBody.started === true, `${startRes.status} ${JSON.stringify(startBody).slice(0, 120)}`);
-  await sleep(500);
-  res = await apiOf(api);
-  body = await res.json();
-  const failedItem = (body.items ?? []).find((i) => i.name === 'pending.png');
+  // 这一项由 api-server 子进程异步跑完，不能等固定时长：实测 500ms 在机器忙时会不够，
+  // 偶发拿到 pending 导致这条断言随机变红（机器越忙越容易复现）。改成轮询到终态，最多 10s。
+  let failedItem = null;
+  const terminal = (s) => s === 'done' || s === 'failed';
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    res = await apiOf(api);
+    body = await res.json();
+    failedItem = (body.items ?? []).find((i) => i.name === 'pending.png');
+    if (terminal(failedItem?.status) || Date.now() > deadline) break;
+    await sleep(200);
+  }
   assertOk('失败态：该图 → failed 且带失败原因', failedItem?.status === 'failed' && !!failedItem?.failMessage, `${failedItem?.status} / ${failedItem?.failMessage ?? ''}`);
   assertOk('失败信息不含绝对路径（R-05 口径）', !/[A-Za-z]:[\\/]/.test(String(failedItem?.failMessage ?? '')), String(failedItem?.failMessage ?? ''));
 } finally {
   try { api?.child?.kill(); } catch { /* 已退出 */ }
+}
+
+// ── SKC 去重（纯函数，不起服务）──────────────
+// 背景：同一个 SKC 的图会被 Temu 重复上传成不同 objectKey（路径按日期分目录，
+// pictureNo/字节完全相同）。只按 objectKey 去重 = 同一张图抠两遍，白花额度。
+try {
+  const { groupSourcesBySkc } = await import('../server/taojin-pull.mjs');
+  const mk = (id, skc, objectKey) => ({
+    id, originalPurchaseOrderSn: `O${id}`, productSkcId: skc, productName: 't',
+    items: [{ productSkuId: id * 10, platformSpecText: 's', productionFiles: [{ objectKey, pictureNo: 'P' }] }],
+  });
+  const same = groupSourcesBySkc([mk(1, 991, 'k1'), mk(2, 991, 'k2')]);  assertOk('SKC 去重：同 SKC 不同 objectKey → 合为 1 张', same.size === 1, `实际 ${same.size}`);
+  assertOk('SKC 去重：被合并的重复上传记进 dupObjectKeys',
+    JSON.stringify([...(same.values?.() ?? [])][0]?.dupObjectKeys ?? []) === JSON.stringify(['k2']),
+    JSON.stringify([...(same.values?.() ?? [])][0]?.dupObjectKeys ?? []));
+  assertOk('SKC 去重：不同 SKC 不合并', groupSourcesBySkc([mk(1, 991, 'k1'), mk(3, 992, 'k3')]).size === 2);
+  // 单订单多 SKC：订单级 SKC 不可信 → 回退 objectKey（不把两张图错合）
+  const multi = [{ id: 9, originalPurchaseOrderSn: 'X', productSkcId: 1, productName: 't',
+    items: [{ productSkuId: 1, productionFiles: [{ objectKey: 'm1' }] }, { productSkuId: 2, productionFiles: [{ objectKey: 'm2' }] }] }];
+  assertOk('SKC 去重：单订单多 SKC → 回退 objectKey（不误合）', groupSourcesBySkc(multi).size === 2, `实际 ${groupSourcesBySkc(multi).size}`);
+
+  // 图源优先级：**商品实拍图**才是抠图输入；印刷稿（纯文字平面稿）只能当兵底。
+  // 以前的实现反了，拉回来的是「BED LINENS」几个大字，根无法抠。
+  {
+    const { sourcesOf } = await import('../server/taojin-pull.mjs');
+    const withGoods = {
+      id: 1, originalPurchaseOrderSn: 'A', productSkcId: 991, productName: '收纳箱',
+      productSkcPicture: 'https://x/a.jpg',
+      items: [{ productSkuId: 1, productionFiles: [{ objectKey: 'pa.png' }] }],
+    };
+    const pick = sourcesOf(withGoods);
+    assertOk('图源优先：有商品图 → 选 goods-hires（不是印刷稿）', pick.length === 1 && pick[0].kind === 'goods-hires', JSON.stringify(pick.map((s) => s.kind)));
+    assertOk('图源优先：商品图要高清（叠加 imageMogr2）', String(pick[0]?.url ?? '').includes('imageMogr2'), pick[0]?.url ?? '空');
+    // 没商品图时退回印刷稿（至少还有张能看的）
+    const onlyProd = { id: 2, originalPurchaseOrderSn: 'B', productSkcId: 992, productName: 'x', items: [{ productSkuId: 2, productionFiles: [{ objectKey: 'pb.png' }] }] };
+    const p2 = sourcesOf(onlyProd);
+    assertOk('图源兵底：商品图缺失 → 退回 production', p2.length === 1 && p2[0].kind === 'production', JSON.stringify(p2.map((s) => s.kind)));
+  }
+} catch (e) {
+  assertOk('SKC 去重：模块可导入', false, e.message);
 }
 
 console.log('');
