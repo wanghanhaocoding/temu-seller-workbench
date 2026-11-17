@@ -39,7 +39,8 @@ export const PULL_MAX_ORDERS = 200;
 export const PULL_INTERVALS = [5, 15, 30, 60];
 export const PULL_DEFAULT_INTERVAL = 15;
 
-const DEFAULTS = { enabled: true, intervalMinutes: PULL_DEFAULT_INTERVAL, orderStatus: PULL_ORDER_STATUS };
+/** 默认手动：不自动拉取。要自动时由页面显式打开（避免设置文件丢失后自行拉图） */
+const DEFAULTS = { enabled: false, intervalMinutes: PULL_DEFAULT_INTERVAL, orderStatus: PULL_ORDER_STATUS };
 
 /** 内存态（与文件同步；定时器与接口共用） */
 const state = { running: false, lastAt: null, lastResult: null, lastError: null, progress: null };
@@ -54,7 +55,7 @@ export function loadPullConfig() {
       : PULL_DEFAULT_INTERVAL;
     const allowed = PULL_STATUS_OPTIONS.map((o) => o.value);
     const orderStatus = allowed.includes(Number(j?.orderStatus)) ? Number(j.orderStatus) : PULL_ORDER_STATUS;
-    return { enabled: j?.enabled !== false, intervalMinutes, orderStatus };
+    return { enabled: j?.enabled === true, intervalMinutes, orderStatus };
   } catch {
     return { ...DEFAULTS };
   }

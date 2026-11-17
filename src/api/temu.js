@@ -495,10 +495,26 @@ export function fetchCutoutThumb(name) {
   return http.get('/api/cutout/state', { params: { thumb: name }, responseType: 'blob' });
 }
 
+/** 取抠图**原图**（待抠的输入）。与产物缩略同一接口，只是参数是 src。 */
+export function fetchCutoutSource(name) {
+  return http.get('/api/cutout/state', { params: { src: name }, responseType: 'blob' });
+}
+
 /** 跑一次免费抠图探针（页面按钮入口）：服务端会写证据并把背景口径切过去。
  *  会调 Codex 反推 + 豆包网页版出图（免费、約 1~4 分钟），所以给 15 分钟超时。 */
 export function runCutoutProbe(image) {
   return http.post('/api/cutout/probe', image ? { image } : {}, { timeout: 15 * 60 * 1000 });
+}
+
+/** 在系统文件管理器里打开抠图目录（kind: input | out | prompt；后端只接受这三个白名单） */
+export function openCutoutFolder(kind) {
+  return http.post('/api/cutout/open-folder', { kind });
+}
+
+/** 从待抠图列表删除（连带磁盘上的原图/产物/提示词留档，不可恢复）。
+ *  传单个名字或名字数组都行；后端一次请求删完，返回 removed / skipped。 */
+export function removeCutoutItem(names) {
+  return http.post('/api/cutout/remove', { names: Array.isArray(names) ? names : [names] });
 }
 
 /** 图源：从淘金出海拉「待整理」订单图进收件目录（需专用窗口已登录；拉图+下载给大超时） */

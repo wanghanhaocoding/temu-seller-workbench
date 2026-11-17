@@ -6,17 +6,19 @@
         <a-col :span="8">
           <div class="dir-item">
             <div class="dir-label">收件目录（待抠的商品原图放这里）</div>
-            <div class="dir-path" :title="dirs.inputDir">{{ dirs.inputDir }}</div>
+            <div class="dir-path clickable" :title="'点一下打开：' + dirs.inputDir" @click="openFolder('input')">{{ dirs.inputDir }}</div>
             <a-space size="small">
+              <a-button size="small" type="link" @click="openFolder('input')">打开</a-button>
               <a-button size="small" type="link" @click="copyText(dirs.inputDir)">复制</a-button>
             </a-space>
           </div>
         </a-col>
         <a-col :span="8">
           <div class="dir-item">
-            <div class="dir-label">产物目录（去背景商品图）</div>
-            <div class="dir-path" :title="dirs.outDir">{{ dirs.outDir }}</div>
+            <div class="dir-label">产物目录（原样还原的成品图）</div>
+            <div class="dir-path clickable" :title="'点一下打开：' + dirs.outDir" @click="openFolder('out')">{{ dirs.outDir }}</div>
             <a-space size="small">
+              <a-button size="small" type="link" @click="openFolder('out')">打开</a-button>
               <a-button size="small" type="link" @click="copyText(dirs.outDir)">复制</a-button>
             </a-space>
           </div>
@@ -24,8 +26,9 @@
         <a-col :span="8">
           <div class="dir-item">
             <div class="dir-label">提示词留档</div>
-            <div class="dir-path" :title="dirs.promptDir">{{ dirs.promptDir }}</div>
+            <div class="dir-path clickable" :title="'点一下打开：' + dirs.promptDir" @click="openFolder('prompt')">{{ dirs.promptDir }}</div>
             <a-space size="small">
+              <a-button size="small" type="link" @click="openFolder('prompt')">打开</a-button>
               <a-button size="small" type="link" @click="copyText(dirs.promptDir)">复制</a-button>
             </a-space>
           </div>
@@ -33,23 +36,25 @@
       </a-row>
     </a-card>
 
-    <!-- 豆包登录状态条：免费通道要人工登录一次 -->
-    <a-card size="small" class="mb">
-      <a-space wrap>
+    <!-- 豆包登录状态条：只有一行状态，用紧凑条以免白占一整块地方 -->
+    <a-card size="small" class="mb strip" :body-style="{ padding: '6px 12px' }">
+      <a-space wrap size="small" align="center">
         <span>豆包登录：</span>
         <a-tag :color="doubao.loggedIn ? 'green' : 'orange'">
           {{ doubao.loggedIn ? '已登录' : (doubao.open ? '窗口已开、未登录' : '未登录') }}
         </a-tag>
-        <a-button size="small" :loading="doubaoLoading" @click="loadDoubaoStatus">刷新状态</a-button>
+        <a-button size="small" type="link" :loading="doubaoLoading" @click="loadDoubaoStatus">刷新状态</a-button>
         <a-button v-if="!doubao.loggedIn" size="small" :loading="doubaoLoading" @click="openDoubao">
           打开豆包窗口登录一次
         </a-button>
-        <span class="hint">免费通道（豆包网页版），不需要密钥；登录只做一次，之后自动复用</span>
+        <a-tooltip title="免费通道（豆包网页版），不需要密钥；登录只做一次，之后自动复用">
+          <span class="hint">免费通道 · 只需登录一次</span>
+        </a-tooltip>
       </a-space>
     </a-card>
 
     <!-- 图源：定时从淘金出海拉「待整理」订单图（服务端定时，关掉页面也在拉） -->
-    <a-card size="small" class="mb">
+    <a-card size="small" class="mb" :body-style="{ padding: '10px 12px' }">
       <a-space wrap>
         <span>图源（待整理）：</span>
         <a-tag :color="taojin.loggedIn ? 'green' : 'orange'">{{ taojin.loggedIn ? '淘金出海已登录' : (taojin.open ? '窗口已开、未登录' : '未登录') }}</a-tag>
@@ -78,28 +83,6 @@
       </div>
     </a-card>
 
-    <!-- 背景口径：由实测证据决定；点一下按钮就能测，不用敲命令 -->
-    <a-card size="small" class="mb">
-      <a-space wrap>
-        <span>背景口径：</span>
-        <a-tag :color="bg.verified ? (bg.background === 'transparent' ? 'green' : 'blue') : 'orange'">
-          {{ bg.background === 'transparent' ? '透明底' : '白底 #FFFFFF' }}
-        </a-tag>
-        <span class="hint">
-          {{ bg.verified ? ('已实测' + (bg.probedAt ? '（' + new Date(bg.probedAt).toLocaleString() + '）' : '')) : '未实测：按白底跑（不无证据宣称透明底）' }}
-        </span>
-        <a-button size="small" type="primary" :loading="probing" :disabled="!counts.total || probing" @click="runProbe">
-          检测透明底能力
-        </a-button>
-        <span v-if="probing" class="hint">正在跑：Codex 反推 + 豆包免费生成，约 1~4 分钟，请勿关页面</span>
-        <span v-else-if="!counts.total" class="hint">先丢一张商品原图进收件目录，才能检测</span>
-        <span v-else class="hint">拿收件目录第 1 张图试跑一次：Codex 走本机已配好的模型通道，豆包网页版免费；不新增密钥/计费</span>
-      </a-space>
-      <div v-if="probeResult" class="hint" style="margin-top: 6px">
-        上次检测：{{ probeResult.ok ? '透明底可用' : ('不可用（' + (probeResult.error || '未知') + '）→ 已切白底') }}
-      </div>
-    </a-card>
-
     <!-- 控制条：计数 + 间隔设置 + 立即检查 + 手动触发 -->
     <a-card size="small" class="mb">
       <a-space wrap size="middle">
@@ -125,11 +108,8 @@
         <a-tag v-else>每 {{ pollMinutes }} 分钟自动巡检一次</a-tag>
         <a-divider type="vertical" />
         <a-button size="small" :loading="loading" @click="poll">立即检查</a-button>
-        <a-button size="small" :loading="starting" :disabled="!hasWork" @click="runAll(true)">
-          演练（出提示词·推荐）
-        </a-button>
-        <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll(false)">
-          真执行（豆包自动出图）
+        <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll">
+          开始抠图（豆包自动出图）
         </a-button>
         <span v-if="lastChecked" class="hint">上次巡检 {{ lastChecked }}</span>
       </a-space>
@@ -162,7 +142,7 @@
       class="mb"
       :type="task.running ? 'info' : 'success'"
       show-icon
-      :message="`抠图任务：${task.running ? '运行中' : task.status}｜${task.dryRun ? '演练' : '真执行'}｜${task.done}/${task.total}（成功 ${task.ok} / 跳过 ${task.skipped} / 失败 ${task.failed}）`"
+      :message="`抠图任务：${task.running ? '运行中' : task.status}｜${task.dryRun ? '演练' : '出图'}｜${task.done}/${task.total}（成功 ${task.ok} / 跳过 ${task.skipped} / 失败 ${task.failed}）`"
     />
 
     <!-- 列表：四态 + 结果缩略预览（按需加载） -->
@@ -172,7 +152,16 @@
         <a-tag v-if="counts.total" style="margin-left: 8px">{{ counts.done }}/{{ counts.total }} 已完成</a-tag>
       </template>
       <template #extra>
-        <a-button size="small" :loading="loading" @click="poll">刷新</a-button>
+        <a-space size="small">
+          <a-button
+            v-if="selectedNames.length"
+            size="small"
+            danger
+            :loading="removing"
+            @click="removeSelected"
+          >删除选中（{{ selectedNames.length }}）</a-button>
+          <a-button size="small" :loading="loading" @click="poll">刷新</a-button>
+        </a-space>
       </template>
 
       <a-table
@@ -182,6 +171,7 @@
         :loading="loading"
         :pagination="{ pageSize: 20, showSizeChanger: false, showTotal: (n) => `共 ${n} 张` }"
         row-key="name"
+        :row-selection="rowSelection"
         :scroll="{ y: 420 }"
       >
         <template #emptyText>
@@ -192,7 +182,51 @@
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
             <div>{{ record.name }}</div>
-            <div class="hint">{{ humanBytes(record.bytes) }}</div>
+            <div class="hint">{{ humanBytes(record.bytes) }}<template v-if="record.source?.size"> · {{ record.source.size }}</template></div>
+          </template>
+          <!-- 图源归因：同一张图可能被多张订单共用（实测有），所以按行列出而不是只取第一条 -->
+          <template v-else-if="column.key === 'shop'">
+            <template v-if="record.source?.items?.length">
+              <div v-for="(o, i) in record.source.items" :key="i" class="src-row">
+                <div>{{ o.shopName || '（店铺未知）' }}</div>
+                <div class="hint mono">{{ o.orderNo || '—' }}<template v-if="record.source.items.length > 1"> 等 {{ record.source.items.length }} 单</template></div>
+              </div>
+            </template>
+            <span v-else class="hint">—</span>
+          </template>
+          <template v-else-if="column.key === 'sku'">
+            <template v-if="record.source?.items?.length">
+              <div v-for="(o, i) in record.source.items" :key="i" class="src-row">
+                <div class="mono">SKU {{ o.skuId ?? '—' }}</div>
+                <div class="hint mono">SKC {{ o.skcId ?? '—' }}<template v-if="o.quantity != null"> · 数量 {{ o.quantity }}</template></div>
+                <div v-if="o.spec" class="hint" :title="o.spec">{{ o.spec }}</div>
+              </div>
+            </template>
+            <span v-else class="hint">—</span>
+          </template>
+          <!-- 原图：待抠的就是这张。走 blob（图片标签带不了 X-API-Token，接口要鉴权） -->
+          <template v-else-if="column.key === 'src'">
+            <a-image
+              v-if="srcThumbs[record.name]"
+              :src="srcThumbs[record.name]"
+              :width="64"
+              :height="64"
+              style="object-fit: contain; background: #fafafa"
+            />
+            <a-spin v-else-if="srcInflight.has(record.name)" size="small" />
+            <a-button v-else size="small" type="link" @click="loadSrcThumb(record.name)">看原图</a-button>
+          </template>
+          <!-- 提示词：每个商品一份（按 SKC/stem 对应），可展开看全文 -->
+          <template v-else-if="column.key === 'prompt'">
+            <template v-if="record.prompt">
+              <div class="hint">{{ record.prompt.chars }} 字</div>
+              <a-typography-paragraph
+                :content="record.prompt.text"
+                :ellipsis="{ rows: 3, expandable: true, symbol: '展开全文' }"
+                style="margin-bottom: 0; font-size: 12px"
+              />
+            </template>
+            <span v-else class="hint">尚无（还没抠过）</span>
           </template>
           <template v-else-if="column.key === 'status'">
             <a-tag :color="statusColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
@@ -211,8 +245,15 @@
                 v-if="record.status !== 'processing'"
                 size="small"
                 type="link"
-                @click="runOne(record, false)"
+                @click="runOne(record)"
               >重抠</a-button>
+              <a-button
+                v-if="record.status !== 'processing'"
+                size="small"
+                type="link"
+                danger
+                @click="removeOne(record)"
+              >删除</a-button>
             </a-space>
           </template>
         </template>
@@ -223,17 +264,16 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { message } from 'ant-design-vue';
+import { Modal, message } from 'ant-design-vue';
 import {
-  fetchCutoutState, fetchCutoutThumb, startTask, fetchDoubaoStatus, openDoubaoWindow, runCutoutProbe,
+  fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus, saveCutoutAutoSettings,
+  removeCutoutItem, openCutoutFolder,
 } from '@/api/temu';
 
 const POLL_KEY = 'cutout_poll_minutes';
 const DEFAULT_MINUTES = 5;
 const MAX_MINUTES = 120;
-/** 首轮自动处理的上限：超过就当积压（只登记，让人点批量按钮） */
-const SMALL_BATCH_MAX = 20;
 /** 后端 start 会等整批跑完才返回：给足超时，否则默认 60s 会把「仍在正常跑」误报成失败 */
 const START_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -243,13 +283,21 @@ const lastChecked = ref('');
 const dirs = reactive({ inputDir: 'data/cutout/in', outDir: 'data/cutout/out', promptDir: 'data/cutout/prompts' });
 const counts = reactive({ total: 0, pending: 0, processing: 0, done: 0, failed: 0 });
 const items = ref([]);
+/** 表格多选：只存 name（row-key），批量删除靠它 */
+const selectedNames = ref([]);
+const removing = ref(false);
+/** 处理中的图不能删（后端还在写产物），勾选框给禁用掉 */
+const rowSelection = computed(() => ({
+  selectedRowKeys: selectedNames.value,
+  onChange: (keys) => { selectedNames.value = keys; },
+  getCheckboxProps: (record) => ({
+    disabled: record.status === 'processing',
+    name: record.name,
+  }),
+}));
 const task = ref(null);
 const doubao = reactive({ open: false, loggedIn: false });
 const doubaoLoading = ref(false);
-/** 当前背景口径（由实测证据决定；verified=false 说明还没跑探针，按白底跑） */
-const bg = reactive({ background: 'white', source: 'no-evidence', verified: false, probedAt: null });
-const probing = ref(false);
-const probeResult = ref(null);
 /** 图源（淘金出海「待整理」）状态：登录态 / 自动拉取开关与间隔 / 上次结果 */
 const taojin = reactive({ open: false, loggedIn: false, hint: null });
 const taojinLoading = ref(false);
@@ -278,10 +326,14 @@ const customMinutes = ref(initialMinutes);
 
 const hasWork = computed(() => counts.pending > 0 || counts.failed > 0);
 const columns = [
-  { title: '图片', key: 'name' },
-  { title: '状态', key: 'status', width: 160 },
-  { title: '产物预览', key: 'preview', width: 140 },
-  { title: '操作', key: 'action', width: 120 },
+  { title: '原图', key: 'src', width: 90 },
+  { title: '图片', key: 'name', width: 200 },
+  { title: '店铺 / 订单', key: 'shop', width: 180 },
+  { title: 'SKU / SKC / 规格', key: 'sku', width: 200 },
+  { title: '提示词', key: 'prompt', width: 240 },
+  { title: '状态', key: 'status', width: 120 },
+  { title: '产物预览', key: 'preview', width: 120 },
+  { title: '操作', key: 'action', width: 170 },
 ];
 
 const humanBytes = (n) => {
@@ -297,6 +349,9 @@ const statusColor = (s) => ({ pending: 'default', processing: 'blue', done: 'gre
    （产物 PNG 是 MB 级，不能对全量清单预加载，也不能只增不减） */
 const thumbs = reactive({});
 const inflight = new Set();
+// 原图缩略：<img> 带不了 X-API-Token，所以照样走 blob 拉
+const srcThumbs = reactive({});
+const srcInflight = reactive(new Set());
 
 async function loadThumb(name) {
   if (thumbs[name] || inflight.has(name)) return;
@@ -317,6 +372,27 @@ function dropThumb(name) {
   URL.revokeObjectURL(thumbs[name]);
   delete thumbs[name];
 }
+
+/** 原图缩略（点「看原图」才拉）：一张就几 MB，不该在列表初始化时全拉一遍 */
+async function loadSrcThumb(name) {
+  if (srcThumbs[name] || srcInflight.has(name)) return;
+  srcInflight.add(name);
+  try {
+    const blob = await fetchCutoutSource(name);
+    if (!blob) return;
+    if (srcThumbs[name]) URL.revokeObjectURL(srcThumbs[name]);
+    srcThumbs[name] = URL.createObjectURL(blob);
+  } catch (e) {
+    message.error('加载原图失败：' + e.message);
+  } finally {
+    srcInflight.delete(name);
+  }
+}
+function dropSrcThumb(name) {
+  if (!srcThumbs[name]) return;
+  URL.revokeObjectURL(srcThumbs[name]);
+  delete srcThumbs[name];
+}
 function revokeAllThumbs() {
   for (const k of Object.keys(thumbs)) dropThumb(k);
 }
@@ -324,14 +400,20 @@ function revokeAllThumbs() {
 function syncThumbs() {
   const alive = new Set(items.value.map((i) => i.name));
   for (const k of Object.keys(thumbs)) if (!alive.has(k)) dropThumb(k);
+  for (const k of Object.keys(srcThumbs)) if (!alive.has(k)) dropSrcThumb(k);
+}
+
+/** 列表刷新后清掉失效选中项：行没了或变成处理中，残留在 selectedRowKeys 里会让批量删除报错 */
+function syncSelection() {
+  if (!selectedNames.value.length) return;
+  const removable = new Set(items.value.filter((i) => i.status !== 'processing').map((i) => i.name));
+  const kept = selectedNames.value.filter((n) => removable.has(n));
+  if (kept.length !== selectedNames.value.length) selectedNames.value = kept;
 }
 
 /* ── 巡检：定时与「立即检查」共用同一个 poll() ───────────────── */
 /** 已**成功提交处理**的文件名。故意不用「见过」：没处理成功的名字下一轮仍要被当新图 */
 const processedNames = new Set();
-let firstRound = true;
-/** 自动处理防重入：一轮触发没结束时不再触发第二轮 */
-let arming = false;
 
 const laterTimers = new Set();
 function laterPoll(ms = 1500) {
@@ -347,7 +429,6 @@ async function poll() {
     for (const k of Object.keys(counts)) counts[k] = 0;   // 先清零：后端少回一键时不留旧值
     Object.assign(counts, st.counts ?? {});
     Object.assign(dirs, st.dirs ?? {});
-    Object.assign(bg, st.background ?? {});
     if (st.pull) {
       Object.assign(pull, st.pull);
       pullInterval.value = st.pull.intervalMinutes ?? pullInterval.value;
@@ -358,22 +439,16 @@ async function poll() {
     task.value = st.task ?? null;
     lastChecked.value = new Date().toLocaleTimeString();
     syncThumbs();
+    syncSelection();
 
     const fresh = items.value.filter((i) => i.status === 'pending' && !processedNames.has(i.name));
-    if (firstRound) {
-      firstRound = false;
-      if (!fresh.length) return;
-      // 首轮：少量待处理（例如自动拉取刚拉进来的几张）直接当新图处理；
-      // 积压很多时只登记并提示，避免一开页面就批量跑几百张
-      if (fresh.length > SMALL_BATCH_MAX) {
-        for (const i of fresh) processedNames.add(i.name);
-        message.info('发现 ' + fresh.length + ' 张待处理，已登记不自动跑；点「开始抠图」批量处理');
-        return;
-      }
-      await autoProcess(fresh);
-      return;
+    // **始终手动**：发现新图只提示，绝不自动起任务（Codex 反推 + 豆包出图都要额度，
+    // 轮询一进来就自动跟 = 没人看着也在烧 token）。
+    // 首轮和后续巡检行为一致：只登记 + 提示，等用户点「开始抠图」。
+    if (fresh.length) {
+      for (const i of fresh) processedNames.add(i.name);
+      message.info(`发现 ${fresh.length} 张待处理（${fresh.slice(0, 2).map((i) => i.name).join('、')}${fresh.length > 2 ? ' 等' : ''}），点「开始抠图」处理`);
     }
-    if (fresh.length) await autoProcess(fresh);
   } catch (e) {
     message.error('巡检失败：' + e.message);
   } finally {
@@ -381,64 +456,35 @@ async function poll() {
   }
 }
 
-/**
- * 新图到达：先演练（出提示词并落档）再真执行（复用同一段提示词）。
- * 只有**真执行提交成功**后才登记进 processedNames —— 任何提前登记都会让这批图
- * 在「任务运行中/未登录/防重入」等分支下被永久漏掉。
- */
-async function autoProcess(fresh) {
-  if (arming) return;
-  if (auto.enabled) return;                   // 服务端自动抠图开着时，页面不抢：避免两边同时起（会 409/双跑）
-  if (task.value?.running) return;          // 有任务在跑：不登记，等它结束后再当新图处理
-  if (!doubao.loggedIn) {
-    message.warning(`发现 ${fresh.length} 张新图，但豆包未登录——点「打开豆包窗口登录一次」，登录后会自动处理`);
-    return;                                  // 不登记：登录后的下一轮仍会被当新图
-  }
-  arming = true;
-  const payload = fresh.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
-  try {
-    const dry = await startTask('cutout', { items: payload, options: taskOptions('codex'), dryRun: true }, { timeout: START_TIMEOUT_MS });
-    if (dry?.started === false) { message.warning('演练没启动：' + (dry.reason ?? '已有任务在跑')); return; }
-    const real = await startTask('cutout', { items: payload, options: taskOptions('reuse'), dryRun: false }, { timeout: START_TIMEOUT_MS });
-    // 只有真执行**确实启动**了才登记；否则这批图下轮还要当新图（否则就永久漏掉）
-    if (real?.started === false) { message.warning('真执行没启动（' + (real.reason ?? '已有任务在跑') + '），下轮会重试'); return; }
-    for (const i of fresh) processedNames.add(i.name);
-    message.success(`已抠图 ${fresh.length} 张（免费通道）`);
-    laterPoll();
-  } catch (e) {
-    message.error('自动处理失败（下轮会重试）：' + e.message);
-  } finally {
-    arming = false;
-  }
-}
-
-/** promptMode：演练用 codex 生成并落档；真执行用 reuse 复用同一段提示词（Codex 非确定）
+/** promptMode：默认 codex（看图反推提示词 → 出图 → 落档，一次做完）
  *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
-function taskOptions(promptMode) {
+function taskOptions() {
   return {
     provider: 'doubao-web',
     inputDir: dirs.inputDir,
     outDir: dirs.outDir,
     promptDir: dirs.promptDir,
-    promptMode,
+    promptMode: 'codex',
     skipExisting: 'skip',
   };
 }
 
-/** 手动触发：全量演练或真执行 */
-async function runAll(dryRun) {
+/** 手动触发：直接出图（codex 模式一次搞定：看图反推提示词 → 出图 → 提示词留档）
+ *  以前是「演练出提示词 → 真执行 reuse 复用」两步，但 codex 模式在真执行里
+ *  本来就是先反推再出图，多跑一遍只是把同一件事做两次；且默认就是手动点，不需要预演。 */
+async function runAll() {
   const targets = items.value.filter((i) => i.status !== 'done');
   if (!targets.length) { message.info('没有待处理的图片'); return; }
-  if (!dryRun && !doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
+  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
   starting.value = true;
   try {
     const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
     const res = await startTask('cutout', {
-      items: payload, options: taskOptions(dryRun ? 'codex' : 'reuse'), dryRun,
+      items: payload, options: taskOptions(), dryRun: false,
     }, { timeout: START_TIMEOUT_MS });
     if (res?.started === false) { message.warning('没启动：' + (res.reason ?? '已有任务在跑，等它跑完')); return; }
-    if (!dryRun) for (const i of targets) processedNames.add(i.name);
-    message.success(`${dryRun ? '演练' : '已开始抠图'} ${payload.length} 张${dryRun ? '（只出提示词，不花钱）' : '（免费通道）'}`);
+    for (const i of targets) processedNames.add(i.name);
+    message.success(`已开始抠图 ${payload.length} 张（免费通道）`);
     laterPoll();
   } catch (e) {
     message.error('启动失败：' + e.message);
@@ -448,23 +494,80 @@ async function runAll(dryRun) {
 }
 
 /** 单张重抠：必须用 redo，否则会被 skipExisting 直接跳过（按钮语义落空） */
-async function runOne(record, dryRun) {
-  if (!dryRun && !doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
+async function runOne(record) {
+  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
   starting.value = true;
   try {
     await startTask('cutout', {
       items: [{ key: record.name, label: record.name, payload: { file: record.name } }],
-      options: { ...taskOptions(dryRun ? 'codex' : 'reuse'), skipExisting: 'redo' },
-      dryRun,
+      options: { ...taskOptions(), skipExisting: 'redo' },
+      dryRun: false,
     }, { timeout: START_TIMEOUT_MS });
     dropThumb(record.name);                  // 旧产物预览作废：重抠后要重新加载
-    message.success(`${dryRun ? '演练' : '已开始重抠'}：${record.name}`);
+    message.success(`已开始重抠：${record.name}`);
     laterPoll();
   } catch (e) {
     message.error('启动失败：' + e.message);
   } finally {
     starting.value = false;
   }
+}
+
+/** 删除一项：连带磁盘上的原图 / 产物 / 提示词留档，不可恢复，所以先弹确认 */
+function removeOne(record) {
+  Modal.confirm({
+    title: `确认删除「${record.name}」？`,
+    content: '会同时删掉磁盘上的原图、产物和提示词留档（data/cutout 下三处），删除后不可恢复。',
+    okType: 'danger',
+    okText: '删除',
+    onOk: async () => {
+      try {
+        const r = await removeCutoutItem(record.name);
+        dropThumb(record.name);
+        const skip = r?.skipped?.[0];
+        if (skip) message.warning(`未删除：${skip.reason}`);
+        else message.success(`已删除：${record.name}`);
+        await poll();
+      } catch (e) {
+        message.error('删除失败：' + e.message);
+      }
+    },
+  });
+}
+
+/** 批量删除：一次请求删掉所有选中项，失败项单独提示，不静默吞掉 */
+function removeSelected() {
+  const names = [...selectedNames.value];
+  if (!names.length) return;
+  Modal.confirm({
+    title: `确认删除选中的 ${names.length} 项？`,
+    content: '会同时删掉磁盘上的原图、产物和提示词留档（data/cutout 下三处），删除后不可恢复。',
+    okType: 'danger',
+    okText: `删除 ${names.length} 项`,
+    onOk: async () => {
+      removing.value = true;
+      try {
+        const r = await removeCutoutItem(names);
+        for (const n of names) dropThumb(n);
+        const okCount = r?.removed?.length ?? 0;
+        const skipped = r?.skipped ?? [];
+        if (okCount) message.success(`已删除 ${okCount} 项`);
+        if (skipped.length) {
+          // 有失败就逐条报出来，而不是只说「部分失败」
+          Modal.warning({
+            title: `${skipped.length} 项没删掉`,
+            content: skipped.map((x) => `${x.name}：${x.reason}`).join('\n'),
+          });
+        }
+        selectedNames.value = [];
+        await poll();
+      } catch (e) {
+        message.error('批量删除失败：' + e.message);
+      } finally {
+        removing.value = false;
+      }
+    },
+  });
 }
 
 /* ── 定时器：间隔改了就立刻重建 ─────────────────── */
@@ -514,25 +617,6 @@ async function openDoubao() {
     message.error('打开豆包窗口失败：' + e.message);
   } finally {
     doubaoLoading.value = false;
-  }
-}
-
-/** 检测透明底能力：服务端跑一次探针（Codex 反推 + 豆包免费生成 + alpha 校验），写证据并切口径 */
-async function runProbe() {
-  if (!counts.total) { message.warning('收件目录里没有图片，先放一张商品原图'); return; }
-  probing.value = true;
-  probeResult.value = null;
-  message.info('开始检测（约 1~4 分钟，期间会调 Codex 与豆包网页版，均免费）');
-  try {
-    const r = await runCutoutProbe();
-    probeResult.value = r;
-    if (r?.ok) message.success('透明底可用：已把背景口径切为「透明底」');
-    else message.warning('透明底不可用（' + (r?.error ?? '未知原因') + '）：已回退白底');
-    await poll();
-  } catch (e) {
-    message.error('检测失败：' + e.message);
-  } finally {
-    probing.value = false;
   }
 }
 
@@ -635,6 +719,16 @@ function copyText(text) {
   );
 }
 
+/** 在文件管理器里打开抠图目录（目录不存在时后端会先建） */
+async function openFolder(kind) {
+  try {
+    const r = await openCutoutFolder(kind);
+    message.success('已打开：' + (r?.dir ?? kind));
+  } catch (e) {
+    message.error('打开失败：' + e.message);
+  }
+}
+
 onMounted(async () => {
   await Promise.all([loadDoubaoStatus(), loadPullStatus()]);
   await poll();
@@ -653,9 +747,16 @@ onBeforeUnmount(() => {
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
 .mb { margin-bottom: 12px; }
+/* 紧凑条：只有一行内容的卡片（如豆包登录）不要占一整块的上下留白 */
+.strip { margin-bottom: 8px; }
 .dir-item { line-height: 1.6; }
 .dir-label { color: #666; font-size: 12px; }
 .dir-path { font-family: monospace; font-size: 12px; color: #333; word-break: break-all; }
+/* 路径可点：点一下直接在文件管理器里打开对应目录 */
+.dir-path.clickable { cursor: pointer; color: #1677ff; }
+.dir-path.clickable:hover { text-decoration: underline; }
+.src-row + .src-row { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #eee; }
+.mono { font-family: monospace; }
 .prev-box {
   width: 100px;
   height: 100px;

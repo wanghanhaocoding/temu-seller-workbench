@@ -43,7 +43,7 @@ export function loadAutoConfig() {
     const j = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
     const n = Number(j?.maxPerCycle);
     return {
-      enabled: j?.enabled !== false,
+      enabled: j?.enabled === true,
       maxPerCycle: Number.isFinite(n) && n >= 1 ? Math.min(AUTO_MAX_PER_CYCLE_LIMIT, Math.round(n)) : AUTO_DEFAULT_MAX_PER_CYCLE,
     };
   } catch {
