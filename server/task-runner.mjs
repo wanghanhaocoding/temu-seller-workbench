@@ -100,6 +100,9 @@ ensureColumn('task_config', 'confirm_token', 'confirm_token TEXT');
 
 const state = {
   running: false,
+  // 启动中的同步占位：startTask 的 running 守卫在 await getClient()/listCandidates 之前判定，
+  // 双开（连点/两个标签页）会都穿过守卫 → 撞同一个 batch_id 主键或互相踩状态。
+  starting: false,
   stopRequested: false,
   batchId: null,
   taskType: null,
@@ -260,7 +263,7 @@ export function getTaskStatus() {
 }
 
 export function stopTask() {
-  if (!state.running) return { stopped: false, reason: '当前没有正在跑的任务' };
+  if (!state.running && !state.starting) return { stopped: false, reason: '当前没有正在跑的任务' };
   diag.warn(`收到停止请求 ${state.taskType} batch=${state.batchId} 已完成 ${state.done}/${state.total}`);
   state.stopRequested = true;
   return { stopped: true, note: '已请求停止，当前项处理完后退出（可用 resume 续跑）' };
@@ -407,6 +410,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
 
   Object.assign(state, {
     running: true,
+    starting: false,
     status: 'running',
     stopRequested: false,
     batchId,
@@ -459,6 +463,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         state.error = `取客户端失败：${e.message}`;
         state.status = 'error';
         state.running = false;
+        state.starting = false;
         updateJob(batchId, { status: 'error' });
         return;
       }
@@ -491,6 +496,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         state.error = `预处理失败：${String(e.message).slice(0, 200)}`;
         state.status = 'error';
         state.running = false;
+        state.starting = false;
         updateJob(batchId, { status: 'error' });
         return;
       }
@@ -602,15 +608,23 @@ export async function startTask({
   taskId, getClient, items, options = {}, dryRun = true, confirm = '',
   batchSize, delayMs, batchPauseMs,
 } = {}) {
-  if (state.running) {
-    diag.warn(`拒绝启动 ${taskId}：已有任务在跑（${state.batchId}）`);
-    return { started: false, reason: '已有任务在跑，请等它结束或先停止' };
+  if (state.running || state.starting) {
+    diag.warn(`拒绝启动 ${taskId}：${state.running ? '已有任务在跑' : '已有任务正在启动'}（${state.batchId}）`);
+    return { started: false, reason: state.running ? '已有任务在跑，请等它结束或先停止' : '正在启动中，请稍候再试' };
   }
   const def = registry.get(taskId);
   if (!def) {
     diag.warn(`拒绝启动：未注册的任务类型 ${taskId}`);
     return { started: false, reason: `未注册的任务类型：${taskId}` };
   }
+
+  // 同步占位（在第一个 await 之前）：下面的 getClient()/listCandidates() 是真实异步窗口，
+  // 不占位的话并发双开都通过上面的守卫，最后撞 task_job.batch_id 主键或互相踩状态。
+  state.starting = true;
+  const bail = (reason) => {
+    state.starting = false;
+    return { started: false, reason };
+  };
 
   let list = (items ?? []).filter((it) => it && it.key != null);
   // 待办项留空 + 任务声明了 autoLoadCandidates → 先只读拉平台待办，再跑
@@ -631,27 +645,27 @@ export async function startTask({
       list = (fetched ?? []).filter((it) => it && it.key != null).slice(0, def.maxReal ?? 500);
     } catch (e) {
       diag.warn(`自动载入待办失败 ${def.id}：${e.message}`);
-      return { started: false, reason: `自动载入待办失败：${String(e.message).slice(0, 200)}` };
+      return bail(`自动载入待办失败：${String(e.message).slice(0, 200)}`);
     }
     if (!list.length) {
       diag.warn(`未启动 ${def.id}：候选为空`);
-      return { started: false, reason: `${def.label}：没有可处理项（候选为空）` };
+      return bail(`${def.label}：没有可处理项（候选为空）`);
     }
   }
   if (!list.length) {
     diag.warn(`未启动 ${def.id}：待处理项为空`);
-    return { started: false, reason: '待处理项为空' };
+    return bail('待处理项为空');
   }
 
   const isDry = dryRun !== false;
   if (!isDry) {
     if (def.confirmToken && String(confirm ?? '') !== def.confirmToken) {
       diag.warn(`拒绝 ${def.id} 真执行：confirm 不符`);
-      return { started: false, reason: `${def.label}的真执行必须带 confirm="${def.confirmToken}"（防误触/被调用）` };
+      return bail(`${def.label}的真执行必须带 confirm="${def.confirmToken}"（防误触/被调用）`);
     }
     if (def.maxReal && list.length > def.maxReal) {
       diag.warn(`拒绝 ${def.id} 真执行：${list.length} 项超出上限 ${def.maxReal}`);
-      return { started: false, reason: `${def.label}单次最多 ${def.maxReal} 项，当前 ${list.length} 项，请分批` };
+      return bail(`${def.label}单次最多 ${def.maxReal} 项，当前 ${list.length} 项，请分批`);
     }
   }
 
@@ -671,6 +685,9 @@ export async function startTask({
     updated_at: now,
   });
 
+  // 交棒给 runQueue：它在本 tick 内同步置 running=true（首个 await 之前），
+  // 所以 starting=false 与 running=true 之间没有 await 边界，双开窗口已闭合。
+  state.starting = false;
   await runQueue({
     def,
     getClient,

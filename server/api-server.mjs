@@ -41,6 +41,8 @@ import {
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
 import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS } from './cutout-task.mjs';
+import { DEFAULT_IN_DIR as SUIT_IN_DIR, DEFAULT_OUT_DIR as SUIT_OUT_DIR, DEFAULT_PROMPT_DIR as SUIT_PROMPT_DIR, DEFAULT_SCENE_TEMPLATE_DIR as SUIT_TEMPLATE_DIR, IMAGE_EXTS as SUIT_IMAGE_EXTS } from './suit-image-task.mjs';
+import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
@@ -1195,6 +1197,15 @@ const routes = {
    */
   async 'GET /api/cutout/state'() {
     return cutoutState();
+  },
+
+  /**
+   * 套图监控状态：素材清单 + 按素材组聚合的「一套」进度 + 模板登记 + 当前任务进度。
+   * 每次现算不缓存；目录不存在一律 200 + 空数组（空目录是常态，不该报错）。
+   * 只回计数与 basename，绝不回绝对路径（沿用既有 R-05 口径）。
+   */
+  async 'GET /api/suit/state'() {
+    return suitState();
   },
 
   /**
@@ -2697,6 +2708,149 @@ function cutoutState() {
   };
 }
 
+/* ── 套图监控（本地素材/产物/模板目录，只读；不碰 Temu，没登录态也能看）────── */
+
+/**
+ * 递归列出套图产物目录的全部文件（相对路径，正斜杠）。
+ *
+ * 为什么要缓存：产物按 nameRule 落在 <模板>/<素材组>--<变体>/ 子目录里，而缩略图是一个文件
+ * 一个请求 —— 不缓存时页面列 50 张缩略图 = 50 次全盘递归枚举（O(N·files) 次系统调用）。
+ * TTL 2s：轮询间隔远大于此，停止落盘后最多 2s 看到最新状态。
+ */
+let _suitOutWalk = { root: '', at: 0, files: [] };
+const SUIT_OUT_WALK_TTL_MS = 2000;
+function walkSuitOut(outAbs) {
+  const now = Date.now();
+  if (_suitOutWalk.root === outAbs && now - _suitOutWalk.at < SUIT_OUT_WALK_TTL_MS) return _suitOutWalk.files;
+  const walk = (dir) => {
+    const out = [];
+    if (!fs.existsSync(dir)) return out;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...walk(p));
+      else out.push(path.relative(outAbs, p).replace(/\\/g, '/'));
+    }
+    return out;
+  };
+  const files = walk(outAbs);
+  _suitOutWalk = { root: outAbs, at: now, files };
+  return files;
+}
+
+/**
+ * 套图状态：素材清单 + 按素材组聚合的一套进度 + 模板登记 + 当前任务进度。
+ * 与 cutoutState 同构（existsSync 兜底空目录 / taskType 隔离 / stripAbsPaths 复用），
+ * 但多两层：groups（按素材组把「一套」聚合出来）与 templates（场景模板登记只读投影）。
+ *
+ * ⚠ 产物布局：nameRule 默认把产物落到 <outDir>/<模板>/<素材组>--<变体>/<序号>.png **子目录**里，
+ *   所以「出没出图」必须**递归**枚举 out/ 并按素材组归属匹配（旧实现只列顶层 + 精确匹配
+ *   `${stem}.png` / `${stem}--`，导致真执行跑完也永远显示 pending、失败原因永远不显示）。
+ */
+function suitState() {
+  const inAbs = path.resolve(SUIT_IN_DIR);
+  const outAbs = path.resolve(SUIT_OUT_DIR);
+  const promptAbs = path.resolve(SUIT_PROMPT_DIR);
+  const tplAbs = path.resolve(SUIT_TEMPLATE_DIR);
+  const listDir = (abs, exts) => (fs.existsSync(abs)
+    ? fs.readdirSync(abs, { withFileTypes: true })
+      .filter((e) => e.isFile() && (!exts || exts.has(path.extname(e.name).toLowerCase())))
+      .map((e) => e.name)
+      .sort()
+    : []);
+  const assetFiles = listDir(inAbs, SUIT_IMAGE_EXTS);
+  // 产物按 nameRule 落到子目录，递归列出全部产物相对路径（带 2s TTL 缓存，缩略图轮询不重复全盘枚举）
+  const productRels = walkSuitOut(outAbs);
+
+  const st = getTaskStatus();
+  const isSuit = st.taskType === 'suitImage';
+  const runningThis = !!st.running && isSuit;
+  const currentName = runningThis ? String(st.current ?? '') : '';
+  // 只认本任务的当前项与失败清单：跨任务时 runItem 报的是别人的 key，会误标 failed
+  const failures = isSuit ? (st.failures ?? []) : [];
+  // item key 形态是 <素材组>--<模板>--<变体>；素材组可能是 a+b（多文件一组），
+  // 所以按「组部件 split('+') 含本 stem」匹配，而不是拿 stem 精确相等。
+  const failOf = (stem) => failures.find((f) => {
+    const k = String(f.key ?? '');
+    const groupPart = k.split('--')[0] ?? '';
+    return k === stem || groupPart === stem || groupPart.split('+').includes(stem);
+  }) ?? null;
+  /** 产物相对路径是否属于某个素材文件（素材名称部件 = <素材组>--<变体>，组内多文件用 + 拼接） */
+  const productOf = (stem) => productRels.filter((rel) => rel.split('/').some((seg) => {
+    const i = seg.lastIndexOf('--');
+    if (i < 0) return false;
+    const groupPart = seg.slice(0, i);
+    return groupPart === stem || groupPart.split('+').includes(stem);
+  }));
+
+  const items = assetFiles.map((name) => {
+    const stem = path.basename(name, path.extname(name));
+    const mine = productOf(stem);
+    const fail = failOf(stem);
+    const processing = runningThis && currentName && (currentName === name || currentName.startsWith(`${stem}--`)
+      || (currentName.split('--')[0] ?? '').split('+').includes(stem));
+    return {
+      name,
+      stem,
+      status: mine.length ? 'done' : (fail ? 'failed' : (processing ? 'processing' : 'pending')),
+      outputs: mine,
+      result: mine.length ? { file: mine[0], thumbUrl: `/api/suit/state?thumb=${encodeURIComponent(mine[0])}` } : null,
+      srcUrl: `/api/suit/state?src=${encodeURIComponent(name)}`,
+      failMessage: fail ? stripAbsPaths(fail.message ?? '失败') : null,
+    };
+  });
+
+  // 按素材组聚合（从产物路径与失败键反推组维度；total = 该组**已观测到**的模板×变体组合数，
+  // 未开始的组合在本端点视角下不可知，故不虚报 total）。
+  const groupMap = new Map();
+  const bump = (groupKey, field) => {
+    if (!groupKey) return;
+    const g = groupMap.get(groupKey) ?? { assetGroupKey: groupKey, done: 0, failed: 0, processing: 0, total: 0 };
+    g[field] += 1;
+    g.total += 1;
+    groupMap.set(groupKey, g);
+  };
+  for (const rel of productRels) {
+    const seg = rel.split('/').find((s) => s.includes('--')) ?? '';
+    bump(seg.slice(0, seg.lastIndexOf('--')), 'done');
+  }
+  for (const f of failures) {
+    bump(String(f.key ?? '').split('--')[0], 'failed');
+  }
+  const groups = [...groupMap.values()].sort((a, b) => (a.assetGroupKey < b.assetGroupKey ? -1 : 1));
+
+  let templates = [];
+  let templateErrors = [];
+  try {
+    const snap = sceneTemplateState(SUIT_TEMPLATE_DIR);
+    templates = snap.templates;
+    templateErrors = snap.conflicts ?? [];
+  } catch (e) {
+    // 模板目录坏掉不该让整个状态端点 500：回空清单 + 一条可读原因
+    templateErrors = [{ reason: stripAbsPaths(e?.message ?? '模板目录读取失败') }];
+  }
+
+  return {
+    items,
+    groups,
+    templates,
+    templateErrors,
+    counts: {
+      total: items.length,
+      pending: items.filter((i) => i.status === 'pending').length,
+      processing: items.filter((i) => i.status === 'processing').length,
+      done: items.filter((i) => i.status === 'done').length,
+      failed: items.filter((i) => i.status === 'failed').length,
+    },
+    dirs: { inputDir: SUIT_IN_DIR, outDir: SUIT_OUT_DIR, promptDir: SUIT_PROMPT_DIR, templateDir: SUIT_TEMPLATE_DIR },
+    task: isSuit ? {
+      running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
+      total: st.total, done: st.done, ok: st.ok, skipped: st.skipped, failed: st.failed,
+      startedAt: st.startedAt, finishedAt: st.finishedAt,
+    } : null,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 /**
  * 从待抠图列表删除一项：删磁盘上属于这个 stem 的三类文件（原图 / 产物 / 提示词留档）。
  * 列表是扫目录得来的，不删文件就删不掉那一行。
@@ -2773,11 +2927,11 @@ function streamCutoutSource(res, url, cors) {
     if (!whitelist.includes(name)) throw new Error(`原图不存在：${name}`);
     if (!CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) throw new Error('不是图片');
     const content = fs.readFileSync(path.join(inAbs, name));
-    const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+    const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp' }[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': mime, 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
     res.end(content);
   } catch (e) {
-    json(res, 404, { ok: false, error: e.message, message: e.message }, cors);
+    json(res, 404, { ok: false, error: '原图不存在', message: '原图不存在' }, cors);
   }
 }
 
@@ -2795,6 +2949,48 @@ function streamCutoutThumb(res, url, cors) {
     res.end(content);
   } catch (e) {
     json(res, 404, { ok: false, error: e.message, message: e.message }, cors);
+  }
+}
+
+/** 套图**原图**缩略：只认 in/ 里实际存在的文件（basename 收口挡路径穿越） */
+function streamSuitSource(res, url, cors) {
+  try {
+    const name = path.basename(url.searchParams.get('src') ?? '');
+    const inAbs = path.resolve(SUIT_IN_DIR);
+    const whitelist = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
+    if (!whitelist.includes(name)) throw new Error(`原图不存在：${name}`);
+    if (!SUIT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) throw new Error('不是图片');
+    const content = fs.readFileSync(path.join(inAbs, name));
+    const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp' }[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    // 不回 e.message：fs 的 ENOENT/EACCES 文案带服务器绝对路径（R-05 口径），只回固定文案
+    json(res, 404, { ok: false, error: '原图不存在', message: '原图不存在' }, cors);
+  }
+}
+
+/**
+ * 套图产物缩略：只认 out/ 里实际存在的文件（双层收口挡路径穿越）。
+ * 产物按 nameRule 落到子目录（<模板>/<素材组>--<变体>/<序号>.png），所以按**相对路径**匹配
+ * （复用 walkSuitOut 的 TTL 缓存，不为每个缩略请求全盘枚举）。
+ */
+function streamSuitThumb(res, url, cors) {
+  try {
+    const raw = String(url.searchParams.get('thumb') ?? '');
+    const relPath = raw.replace(/\\/g, '/').replace(/^\.\//, '');
+    const outAbs = path.resolve(SUIT_OUT_DIR);
+    const abs = path.resolve(outAbs, relPath);
+    // 双层收口：① 必须仍在 out/ 内（挡住 ../ 穿越）② 必须是枚举白名单里的真实文件
+    if (!abs.startsWith(`${outAbs}${path.sep}`)) throw new Error('产物不存在');
+    const relFromOut = path.relative(outAbs, abs).replace(/\\/g, '/');
+    if (!walkSuitOut(outAbs).includes(relFromOut)) throw new Error('产物不存在');
+    const content = fs.readFileSync(abs);
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    // 不回 e.message：fs 的 ENOENT/EACCES 文案带服务器绝对路径（R-05 口径），只回固定文案
+    json(res, 404, { ok: false, error: '产物不存在', message: '产物不存在' }, cors);
   }
 }
 
@@ -2935,6 +3131,13 @@ const server = http.createServer(async (req, res) => {
     // 抠图原图缩略（待抠的就是这张）
     if (url.pathname === '/api/cutout/state' && url.searchParams.get('src')) {
       return streamCutoutSource(res, url, cors);
+    }
+    // 套图产物/原图缩略：同样是二进制，不能走 JSON 通道（必须在 matchRoute 之前）
+    if (url.pathname === '/api/suit/state' && url.searchParams.get('thumb')) {
+      return streamSuitThumb(res, url, cors);
+    }
+    if (url.pathname === '/api/suit/state' && url.searchParams.get('src')) {
+      return streamSuitSource(res, url, cors);
     }
     if (url.pathname === '/api/sensenova/image') {
       return streamImage(res, url, cors, snReadGalleryImage);

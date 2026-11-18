@@ -145,7 +145,7 @@ registerTask({
         imagePath: src, prompt, outDir: absOut, basename,
         onStep: (s) => engine?.note?.(`豆包：${s}`),
       });
-      msg = `已出图（豆包网页版）${(r.bytes / 1048576).toFixed(1)}MB，${Math.round(r.ms / 1000)}s → ${rel(absOut)}/${basename}.png`;
+      msg = `已出图（豆包网页版）${(r.bytes / 1048576).toFixed(1)}MB，${Math.round(r.ms / 1000)}s → ${rel(absOut)}/${path.basename(r.file ?? `${basename}.png`)}`;
     }
 
     // 提示词留档：出了什么问题，至少能查到当时用的是哪段提示词

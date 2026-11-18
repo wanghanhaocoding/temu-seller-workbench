@@ -313,6 +313,85 @@ async function waitSent({ evaluate, expr, timeoutMs = 6000 }) {
 }
 
 /**
+ * PNG 结构完整性校验（TASK-000 截断缺陷修复的落地闸门）。
+ *
+ * 为什么必须做：POC 实证（run-4469d007832f/evidence/poc-suit-consistency.json）——
+ *   Page 域的 getResourceContent 取回大图会被截断（该路径 10/25 截断），而旧判据只校
+ *   `buf.length > 1024`，于是「声明 8192 字节 IDAT、实际只给 1024 字节」的截断文件被当成
+ *   成功落盘，之后解码才抛「PNG 块长度越界」。同一条取图路被 cutout 探针与 podImage 共用。
+ *
+ * 实现取「**逐块累加声明长度 vs 实际剩余字节**」而不是「zlib.inflateSync 解出来再按行数校验」：
+ *   · 前者 O(块数) 且能在第一个越界块上就报出精确字节数（"IDAT 声明 N 字节，实际只剩 M"），
+ *     错误信息直接告诉人「差多少字节」；
+ *   · 后者要把整个 IDAT 拼起来解压，截断时只会得到一句 "unexpected end of file"，
+ *     且对一张几 MB 的图白付一次 inflate 成本。
+ *   截断的本质就是「块声明长度 > 文件实际剩余」，所以逐块累加是**充分**的（不缺字节就不可能
+ *   在中途断掉）；另外补一条 `IEND` 必须见到，挡住「刚好断在块边界、缺结束块」那种截断。
+ *
+ * 覆盖范围**只到 PNG**（豆包结果图就是 PNG）：JPEG/WebP 不做结构深校验，由调用方的
+ * `isProbablyImage` 魔数 + 长度把关（不硬套 PNG 逻辑）。因此：
+ *   · 完整 PNG            → 返回 true
+ *   · 非 PNG（JPEG/WebP） → 返回 true（本函数不猜其它格式，交给魔数+长度）
+ *   · PNG 签名在不完整文件上 → **throw**（让调用方把这条路记成失败并落到下一条）
+ */
+export function assertPngComplete(buf) {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (!buf || buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) return true; // 非 PNG：不深校验
+  let off = 8;
+  let sawIhdr = false;
+  let sawIend = false;
+  let idatChunks = 0;
+  let idatBytes = 0;
+  while (off + 12 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const start = off + 8;
+    if (start + len + 4 > buf.length) {
+      const label = type === 'IDAT' ? 'IDAT' : `块 ${type}`;
+      throw new Error(`PNG 不完整：${label} 声明 ${len} 字节，实际只剩 ${Math.max(0, buf.length - start)}（文件被截断）`);
+    }
+    if (type === 'IHDR') sawIhdr = true;
+    else if (type === 'IDAT') { idatChunks += 1; idatBytes += len; }
+    else if (type === 'IEND') { sawIend = true; break; }
+    off = start + len + 4;
+  }
+  if (!sawIhdr) throw new Error('PNG 不完整：缺 IHDR（文件被截断）');
+  if (!idatChunks || idatBytes <= 0) throw new Error('PNG 不完整：没有 IDAT 数据块（文件被截断）');
+  if (!sawIend) throw new Error('PNG 不完整：缺 IEND 结束块（文件被截断）');
+  return true;
+}
+
+/**
+ * 魔数判定「这团字节是不是图片」，并对能廉价校验结构的格式**顺带校完整性**。
+ * 旧判据只校 `buf.length > 1024`，于是「豆包 CDN 的 ~82 字节占位/错误页 HTML」也能被当成
+ * 成功结果落盘。这里按 PNG / JPEG / WebP 三种魔数分流，非图片字节直接判失败。
+ *
+ * 为什么 WebP 也要校结构：POC 实测 getResourceContent 对大图会截断（10/25），而截断的 WebP
+ * 只有 RIFF/WEBP 头是完好的 —— 不校 RIFF 尺寸就会把「声明 900KB、实际 2KB」当成功落盘，
+ * 落盘名还硬编码 .png，直到下游解码才炸（TASK-000 同族缺陷）。
+ */
+export function isProbablyImage(b) {
+  if (!b || b.length < 12) return false;
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return true;      // PNG（深度校验走 assertPngComplete）
+  if (b[0] === 0xff && b[1] === 0xd8 && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9) return true; // JPEG SOI…EOI
+  if (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+    // RIFF 尺寸字段（LE u32，不含 'RIFF'+size 头 8 字节）必须与实收字节数吻合，否则就是截断
+    const riffLen = b.readUInt32LE(4) + 8;
+    return riffLen <= b.length;
+  }
+  return false;
+}
+
+/** 按魔数推导扩展名：落盘名必须与真实格式一致（旧代码硬编码 .png，JPEG/WebP 会被打错后缀）。 */
+export function imageExtOf(b) {
+  if (!b || b.length < 12) return '.png';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return '.png';
+  if (b[0] === 0xff && b[1] === 0xd8) return '.jpg';
+  if (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') return '.webp';
+  return '.png';
+}
+
+/**
  * 取回结果图的字节，返回 {buf, via, tried}。
  *
  * ⚠ 为什么**不开 Network 域**（不用那条看起来更直接的 getResponseBody 路）：
@@ -323,44 +402,68 @@ async function waitSent({ evaluate, expr, timeoutMs = 6000 }) {
  *   所以全程不开 Network 域：结果图从 DOM 里找 URL，字节用 Page 域要过来。
  *
  * 两条路，逐条试；全失败时把每条的原因一起报出来（比「失败了」三个字有用）：
- *   ① Page.getResourceContent —— 页面已加载资源的原始内容（DevTools「来源」面板同一条路）；
- *      图可能还没加载完，所以带轮询重试
- *   ② 带 Referer 的直连 —— 防盗链只差个来源头时能救
+ *   ① 带 Referer 的直连 —— 防盗链只差个来源头时能救；POC 实测 0/5 截断，对大图可靠
+ *      （原先它在第 ② 位，结果大图都从会截断的 getResourceContent 出来，见 TASK-000）
+ *   ② Page 域的 getResourceContent —— 页面已加载资源的原始内容（DevTools「来源」面板同一条路）；
+ *      POC 实测 10/25 截断，降为兜底；图可能还没加载完，所以带轮询重试
+ *
+ * ⚠ 每条路都要**独立 try**：完整性校验失败只是「这条路不行」，必须把原因记进 tried[]
+ *   再落到下一条路；让 assertPngComplete 的 throw 直接穿出函数，就等于把两条路合成了一条。
  */
 async function fetchResultBytes({ send, url, timeoutMs = 60000 }) {
   const tried = [];
-  const okBuf = (b) => b && b.length > 1024;
+  // deadline 覆盖**两条路的总耗时**（旧代码只在路径②前起算，路径①的直连可以无偿占用 60s，
+  // 调用方传的 timeoutMs 对直连毫无约束 —— 最坏 60+60=120s 远超名义值）。
+  const deadline = Date.now() + timeoutMs;
+  // 三道一起判：长度 + 魔数 + PNG 结构完整性。旧判据只校长度，是截断缺陷的根因。
+  const okBuf = (b) => b && b.length > 1024 && isProbablyImage(b) && assertPngComplete(b);
   let frameId = null;
 
-  const deadline = Date.now() + timeoutMs;
+  // ① 带 Referer 的直连（原路径②，POC 实测 0/5 截断 → 提前为第一条路）
+  try {
+    const remain = Math.max(1000, Math.min(60000, deadline - Date.now()));
+    const res = await fetch(url, { headers: { Referer: 'https://www.doubao.com/' }, signal: AbortSignal.timeout(remain) });
+    if (!res.ok) tried.push(`直连：HTTP ${res.status}`);
+    else {
+      const buf = Buffer.from(await res.arrayBuffer());
+      try {
+        if (okBuf(buf)) return { buf, via: 'direct-fetch', tried };
+        tried.push(`直连：${buf.length} 字节，未通过完整性校验`);
+      } catch (e) {
+        tried.push(`直连：${e.message ?? e}`);
+      }
+    }
+  } catch (e) {
+    tried.push(`直连：${e.message ?? e}`);
+  }
+
+  // ② Page.getResourceContent（原路径①，POC 实测 10/25 截断 → 降为轮询兜底）
   while (Date.now() < deadline) {
     if (frameId === null) {
       const tree = await cdpWithTimeout(send('Page.getResourceTree'));
-      if (tree.error) tried.push(`getResourceTree：${tree.error.message}`);
-      frameId = tree.result?.frameTree?.frame?.id ?? '';
+      if (tree.error) {
+        tried.push(`getResourceTree：${tree.error.message}`);
+        // frameId 保持 null：旧代码在 error 时把它置成 ''（非 null），此后 `frameId === null`
+        // 永假、`if (frameId)` 永假 → 路径②一次 getResourceContent 都不发，只剩空转到 deadline。
+        // 优先级对调后路径②是唯一兜底，这个既有缺陷被放大，必须让下一轮重新取 frameTree。
+      } else {
+        frameId = tree.result?.frameTree?.frame?.id ?? '';
+      }
     }
     if (frameId) {
       const g = await cdpWithTimeout(send('Page.getResourceContent', { frameId, url }), 20000);
       if (g.error) tried.push(`getResourceContent：${g.error.message}`);
       else {
         const buf = g.result.base64Encoded ? Buffer.from(g.result.content, 'base64') : Buffer.from(g.result.content, 'utf8');
-        if (okBuf(buf)) return { buf, via: 'cdp-getResourceContent', tried };
-        tried.push(`getResourceContent：只 ${buf.length} 字节`);
+        try {
+          if (okBuf(buf)) return { buf, via: 'cdp-getResourceContent', tried };
+          tried.push(`getResourceContent：只 ${buf.length} 字节，未通过完整性校验`);
+        } catch (e) {
+          tried.push(`getResourceContent：${e.message ?? e}`);
+        }
       }
     }
     await sleep(1500);
-  }
-
-  try {
-    const res = await fetch(url, { headers: { Referer: 'https://www.doubao.com/' }, signal: AbortSignal.timeout(60000) });
-    if (!res.ok) tried.push(`直连：HTTP ${res.status}`);
-    else {
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (okBuf(buf)) return { buf, via: 'direct-fetch', tried };
-      tried.push(`直连：只 ${buf.length} 字节`);
-    }
-  } catch (e) {
-    tried.push(`直连：${e.message ?? e}`);
   }
 
   throw new Error(`取回结果图失败（两条路都试过）：${[...new Set(tried)].join(' / ')}`);
@@ -487,15 +590,49 @@ export async function generateOne({
     step('取回结果图');
     const absOut = path.resolve(outDir);
     fs.mkdirSync(absOut, { recursive: true });
-    const dst = path.join(absOut, `${name}.png`);
-    const got = await fetchResultBytes({ send, url: pick });
-    if (got.buf.length < 1024) {
-      throw new Error(`取回的结果图只有 ${got.buf.length} 字节（${got.via}），显然不对；试过的路径：${[...new Set(got.tried)].join(' / ')}`);
-    }
-    fs.writeFileSync(dst, got.buf);
+    const r = await fetchAndSaveResult({ send, url: pick, name, absOut });
 
-    return { file: dst, url: pick, bytes: got.buf.length, via: got.via, ms: Date.now() - startedAt };
+    return { ...r, ms: Date.now() - startedAt };
   } finally {
     close();
   }
+}
+
+/**
+ * 取回结果图 → 落盘前完整性闸门 → 写盘。
+ *
+ * 为什么从 generateOne 里抽出来（TASK-000）：落盘前这第二道闸门是压力测试才发现的漏修点 ——
+ * 只修 fetchResultBytes 内的 okBuf，>1024 字节的截断图仍会从 generateOne 落盘。抽成独立函数
+ * 才能被离线回归用例（scripts/verify-doubao-fetch.mjs）直接驱动，不必为了跑一条断言去起真浏览器。
+ * 行为与抽出来之前逐字节一致：先 fetchResultBytes，再判完整性，最后才 writeFileSync。
+ *
+ * `_fetchResultBytes` 只给离线回归用例用：桩掉取图路，专测「落盘前这道闸门真的会拦」——
+ * 正常链路上 okBuf 已经把截断图挡在 fetchResultBytes 里了，不注入就摸不到这道闸门。
+ * 生产调用一律不传。
+ */
+export async function fetchAndSaveResult({ send, url, name, absOut, timeoutMs, _fetchResultBytes }) {
+  const fetchBytes = _fetchResultBytes ?? fetchResultBytes;
+  const got = await fetchBytes({ send, url, timeoutMs });
+  if (!got?.buf?.length) {
+    throw new Error(`取回结果图返回空（via=${got?.via ?? '未知'}）；试过的路径：${[...new Set(got?.tried ?? [])].join(' / ') || '（无）'}`);
+  }
+  // 扩展名按魔数推导：JPEG/WebP 结果若硬编码 .png 落盘，下游按 PNG 解析会得到打不开/后缀错标的文件。
+  const dst = path.join(absOut, `${name}${imageExtOf(got.buf)}`);
+  // 落盘前第二道闸门（TASK-000）：旧判据只校一个「够不够 1024 字节」，于是 >1024 字节的
+  // 截断图仍会被 writeFileSync 落盘 —— fetchResultBytes 内的 okBuf 修了也不够，必须在这里
+  // 再判一次。assertPngComplete 对不完整的 PNG 是 throw 而不是返回 false，所以包一层 try，
+  // 让两种失败形态都归到同一句「取回的结果图不完整」上，并带上 via / 字节数 / 双路原因。
+  let complete = false;
+  let why = '';
+  try {
+    complete = isProbablyImage(got.buf) && !!assertPngComplete(got.buf);
+  } catch (e) {
+    complete = false;
+    why = String(e?.message ?? e);
+  }
+  if (!complete) {
+    throw new Error(`取回的结果图不完整（${got.via}，${got.buf.length} 字节）${why ? `：${why}` : ''}；试过的路径：${[...new Set(got.tried)].join(' / ')}`);
+  }
+  fs.writeFileSync(dst, got.buf);
+  return { file: dst, url, bytes: got.buf.length, via: got.via };
 }

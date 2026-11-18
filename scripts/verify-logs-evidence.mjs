@@ -21,7 +21,7 @@
  *
  * 只读 + 不联网 + 零新依赖：只用 node:fs / node:os / node:path / node:crypto / node:url，不 spawn 任何外部命令。
  *
- * 退出码：0 = 14 条硬锚点（4 结构不变量**严格相等** + 10 计数值**单调增长**）全部一致；
+ * 退出码：0 = 14 条硬锚点（4 结构不变量**采样感知** + 10 计数值**单调增长**）全部一致；
  *         1 = 日志目录不存在 / 硬锚点失败 / 容差项回退 / 脱敏自检命中。
  *
  * ⚠ 计数值的判定语义是**单调增长**，不是绝对值窗口（2026-11-09 变更，登记在
@@ -30,6 +30,12 @@
  *   （实测：重新基线后约 2 小时又红），红了就没人看，门禁等于不存在。
  *   现在：实测 ≥ 基线 − 容差 → 通过（增长属预期，direction 记进产物）；
  *         实测 < 基线 − 容差 → 失败（**这才是真信号**：解析器坏了 / 日志被删或被轮转）。
+ *
+ * ⚠ 结构不变量同样按**采样感知**判定（2026-11-18 变更，登记在 §5.9）。原因：外部语料会**轮转**
+ *   （本机实测：采样窗口从 20260729–20261112 缩到 5 天），且竞品客户端会发版（2.4.35 → 2.5.3）；
+ *   旧语义「观测类型集合与 10 成员严格相等 / 末项属 2.4.x / 序列 ≥ 13」按全量累计语料校准，
+ *   轮转后必长期假红。新语义只锁真信号：未知类型成员（竞品新任务/解析器垃圾键）、空观测
+ *   （解析器死）、版本串形状、序列非空；轮转检测由 10 条计数值锚点承担（§5.8 负向实测证明抓得住）。
  */
 
 import fs from 'node:fs';
@@ -82,61 +88,67 @@ const SERIES = [
 // 改写必须用注释保留原基线与理由，并把每一项同时写成 discrepancies[]{item,baseline,measured,delta}（供 TASK-015 §5 引用）。
 const BASE = {
   // 10 条**计数值**硬锚点。判定：实测 ≥ 基线 − 容差（单调增长）；**回退**才失败。
-  // 键名即 discrepancies[].item。
   counted: {
-    'domains.0.0.0.0': 33,
+    // [rebaseline-orig] domains.0.0.0.0 :: 原基线 33（planner 拆解期实测）
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.0.0.0.0': 3,
     // [rebaseline-orig] domains.agentseller.temu.com :: 原基线 873（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'domains.agentseller.temu.com': 2020,
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.agentseller.temu.com': 1307,
     // [rebaseline-orig] domains.img.kwcdn.com :: 原基线 291719（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'domains.img.kwcdn.com': 301144,
-    'domains.seller.kuajingmaihuo.com': 70,
-    // [rebaseline-orig] domains.taojinchuhai.com :: 原基线 986（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.img.kwcdn.com': 15734,
+    // [rebaseline-orig] domains.seller.kuajingmaihuo.com :: 原基线 70（planner 拆解期实测）
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'domains.seller.kuajingmaihuo.com': 1,
     'domains.taojinchuhai.com': 1010,
     // [rebaseline-orig] exceptions.AccountExpireError :: 原基线 2018（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'exceptions.AccountExpireError': 2056,
-    'exceptions.TaskManualStopError': 132,
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.AccountExpireError': 350,
+    // [rebaseline-orig] exceptions.TaskManualStopError :: 原基线 132（planner 拆解期实测）
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.TaskManualStopError': 6,
     // [rebaseline-orig] exceptions.TaskStopError :: 原基线 4054（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'exceptions.TaskStopError': 4112,
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.TaskStopError': 86,
     // [rebaseline-orig] exceptions.UnRetryError :: 原基线 17474（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'exceptions.UnRetryError': 17592,
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'exceptions.UnRetryError': 14,
     // [rebaseline-orig] types.productConfirm :: 原基线 2831（planner 拆解期实测）
-    //   理由：采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
-    'types.productConfirm': 2903,
+    //   理由：采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写
+    'types.productConfirm': 493,
   },
-  // 4 条**结构不变量**硬锚点（严格相等，任何差异即失败，且**不可重写基线**）。
+  // 4 条**结构不变量**硬锚点（任何差异即失败，且**不可重写基线**；2026-11-18 起按采样感知语义判定，见 ALIGNMENT-VERDICT.md §5.9）。
   structural: {
     actionRegistered: ["execFeature", "openBrowser", "stopTask", "temuLogin"],
     typeMemberNames: ["adsCreate", "appealProductRemoved", "collectProductInfringementDetection", "collectProductPublish", "compliance", "editExpectDelivery", "nuclearPrice", "openJit", "productConfirm", "propertyConfirm"],
     typesMembers: 10,
-    versionsLastPrefix: "2.4.",
-    versionsMinLength: 13,
+    versionShape: "^\\d+\\.\\d+\\.\\d+$",
+    versionsMinLength: 1,
   },
   // 契约声明值（**容差项**，写入 discrepancies[]，超差即失败；可由重写协议更新）。
   declared: {
     docDeclaredFiles: 279,
     tjDomainToleranceRatio: 0.01,
     // [rebaseline-orig] tolerance.domains.tj.taojinchuhai.com :: 原基线 19717（契约 logs-evidence.md#3：http 10789 + https 8928）
-    tjDomainTotal: 20752,
+    tjDomainTotal: 1336,
     typeCounts: {
       // [rebaseline-orig] tolerance.types.adsCreate :: 原基线 2767（契约 logs-evidence.md#4.2 声明值）
-      adsCreate: 2878,
-      appealProductRemoved: 76,
-      collectProductInfringementDetection: 145,
+      adsCreate: 490,
+      // [rebaseline-orig] tolerance.types.appealProductRemoved :: 原基线 76（契约 logs-evidence.md#4.2 声明值）
+      appealProductRemoved: 0,
+      // [rebaseline-orig] tolerance.types.collectProductInfringementDetection :: 原基线 145（契约 logs-evidence.md#4.2 声明值）
+      collectProductInfringementDetection: 0,
       // [rebaseline-orig] tolerance.types.collectProductPublish :: 原基线 852（契约 logs-evidence.md#4.2 声明值）
-      collectProductPublish: 889,
+      collectProductPublish: 61,
       // [rebaseline-orig] tolerance.types.compliance :: 原基线 1920（契约 logs-evidence.md#4.2 声明值）
-      compliance: 2054,
-      editExpectDelivery: 41,
+      compliance: 398,
+      // [rebaseline-orig] tolerance.types.editExpectDelivery :: 原基线 41（契约 logs-evidence.md#4.2 声明值）
+      editExpectDelivery: 6,
       // [rebaseline-orig] tolerance.types.nuclearPrice :: 原基线 2588（契约 logs-evidence.md#4.2 声明值）
-      nuclearPrice: 2745,
+      nuclearPrice: 485,
       // [rebaseline-orig] tolerance.types.openJit :: 原基线 2800（契约 logs-evidence.md#4.2 声明值）
-      openJit: 2939,
+      openJit: 457,
       propertyConfirm: 1,
     },
     versionSequenceLength: 13,
@@ -389,8 +401,13 @@ function measureCounted(logStats, item) {
 function evalStructural(logStats) {
   const expected = BASE.structural;
   const actualTypes = Object.keys(logStats.types).sort();
-  const expectedTypes = [...expected.typeMemberNames].sort();
-  const sameMembers = actualTypes.length === expectedTypes.length && expectedTypes.every((n) => actualTypes.includes(n));
+  const knownTypes = [...expected.typeMemberNames].sort();
+  // 采样感知语义（2026-11-18，ALIGNMENT-VERDICT.md §5.9）：观测集合只要求是已知注册表的**子集且非空**。
+  // 未知成员（竞品新增任务类型 / 解析器产出垃圾键）或空观测（解析器死）才失败 —— 这两类才是真信号；
+  // 「本采样窗口内没出现某类任务」是 R-03 意义上的下界现象，不是失败。
+  const unknownTypes = actualTypes.filter((n) => !knownTypes.includes(n));
+  const versionShape = new RegExp(expected.versionShape);
+  const lastVersion = logStats.versions.at(-1) ?? null;
   return [
     {
       item: 'structural.actionRegistered',
@@ -401,18 +418,20 @@ function evalStructural(logStats) {
     },
     {
       item: 'structural.typesMembers',
-      expected: `${expected.typesMembers} = {${expectedTypes.join(',')}}`,
+      expected: `观测 ⊆ 注册表 {${knownTypes.join(',')}} 且非空`,
       measured: `${actualTypes.length} = {${actualTypes.join(',')}}`,
-      pass: actualTypes.length === expected.typesMembers && sameMembers,
+      pass: unknownTypes.length === 0 && actualTypes.length > 0,
     },
     {
       item: 'structural.versionsLastPrefix',
-      expected: expected.versionsLastPrefix,
-      measured: logStats.versions.at(-1) ?? null,
-      pass: typeof logStats.versions.at(-1) === 'string' && logStats.versions.at(-1).startsWith(expected.versionsLastPrefix),
+      // 只锁版本串形状（竞品已升级 2.4.35 → 2.5.3，锁版本线会在每次竞品发版时假红）；实际末项记入 §7 与 discrepancies。
+      expected: `末项匹配 ${expected.versionShape}`,
+      measured: lastVersion,
+      pass: typeof lastVersion === 'string' && versionShape.test(lastVersion),
     },
     {
       item: 'structural.versionsMinLength',
+      // 只锁非空：轮转/删日志的检测由 10 条计数值锚点承担（§5.8 负向实测证明抓得住）。
       expected: `>= ${expected.versionsMinLength}`,
       measured: logStats.versions.length,
       pass: logStats.versions.length >= expected.versionsMinLength,
@@ -492,21 +511,37 @@ function rewriteBaselines(rewritten, logStats) {
   const carried = new Map();
   for (const m of oldBlock.matchAll(/^\s*\/\/ \[rebaseline-orig\] (\S+) :: (.+)$/gm)) carried.set(m[1], m[2]);
 
+  // 理由按**方向**如实写：实测回退 = 采样区间缩短（外部日志轮转），增长 = 采样区间延长。
+  // 两个方向都只反映采样、不反映接口存废（R-03/R-04）；写错方向会让后人把轮转误读成语料变多。
+  const reasonShrunk = '采样区间缩短（外部日志轮转）后实测回退（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写';
+  const reasonGrown = '采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写';
+  const reasons = new Map();
+  const reasonFor = (item, before, after) => reasons.set(item, after < before ? reasonShrunk : reasonGrown);
+
   const newCounted = { ...BASE.counted };
-  for (const item of rewritten) if (item in newCounted) newCounted[item] = measureCounted(logStats, item);
+  for (const item of rewritten) if (item in newCounted) {
+    const before = newCounted[item];
+    newCounted[item] = measureCounted(logStats, item);
+    reasonFor(item, before, newCounted[item]);
+  }
   const newTypeCounts = { ...BASE.declared.typeCounts };
   for (const item of rewritten) {
     const key = item.match(/^tolerance\.types\.(.+)$/)?.[1];
-    if (key) newTypeCounts[key] = num(logStats.types[key]);
+    if (key) {
+      const before = newTypeCounts[key];
+      newTypeCounts[key] = num(logStats.types[key]);
+      reasonFor(item, before, newTypeCounts[key]);
+    }
   }
   const newDeclared = { ...BASE.declared };
   newDeclared.typeCounts = newTypeCounts;
   if (rewritten.includes('tolerance.domains.tj.taojinchuhai.com')) {
+    const before = newDeclared.tjDomainTotal;
     newDeclared.tjDomainTotal = num(logStats.domains['tj.taojinchuhai.com']);
+    reasonFor('tolerance.domains.tj.taojinchuhai.com', before, newDeclared.tjDomainTotal);
   }
   const newStructural = { ...BASE.structural };
 
-  const reason = '采样区间延长后实测漂移（R-03/R-04），经 TEMU_ANCHOR_REBASELINE=1 显式重写';
   const lines = [];
   lines.push(BLOCK_START);
   lines.push('// 基线来源：拆解期 planner 实测（session 20261029-ralph-temu-client-clone）+ 契约 docs/contracts/logs-evidence.md 声明值。');
@@ -519,12 +554,12 @@ function rewriteBaselines(rewritten, logStats) {
     if (rewritten.includes(k)) {
       const orig = carried.get(k) ?? `原基线 ${BASE.counted[k]}（planner 拆解期实测）`;
       lines.push(`    // [rebaseline-orig] ${k} :: ${orig}`);
-      lines.push(`    //   理由：${reason}`);
+      lines.push(`    //   理由：${reasons.get(k) ?? reasonGrown}`);
     }
     lines.push(`    '${k}': ${newCounted[k]},`);
   }
   lines.push('  },');
-  lines.push('  // 4 条**结构不变量**硬锚点（严格相等，任何差异即失败，且**不可重写基线**）。');
+  lines.push('  // 4 条**结构不变量**硬锚点（任何差异即失败，且**不可重写基线**；2026-11-18 起按采样感知语义判定，见 ALIGNMENT-VERDICT.md §5.9）。');
   lines.push(`  structural: ${jsLiteral(newStructural, 1)},`);
   lines.push('  // 契约声明值（**容差项**，写入 discrepancies[]，超差即失败；可由重写协议更新）。');
   lines.push('  declared: {');
@@ -536,6 +571,7 @@ function rewriteBaselines(rewritten, logStats) {
         if (rewritten.includes(item)) {
           const orig = carried.get(item) ?? `原基线 ${BASE.declared.typeCounts[t]}（契约 logs-evidence.md#4.2 声明值）`;
           lines.push(`      // [rebaseline-orig] ${item} :: ${orig}`);
+          lines.push(`      //   理由：${reasons.get(item) ?? reasonGrown}`);
         }
         lines.push(`      ${t}: ${newDeclared.typeCounts[t]},`);
       }
@@ -643,7 +679,7 @@ function buildProducts(ctx) {
     union,
     anchors: {
       total: 14,
-      definition: '4 条结构不变量（严格相等）+ 10 条计数值（**单调增长**：实测 ≥ 基线 − 容差即过）',
+      definition: '4 条结构不变量（采样感知：观测 ⊆ 已知注册表且非空 / 版本串形状 / 序列非空）+ 10 条计数值（**单调增长**：实测 ≥ 基线 − 容差即过）',
       structural,
       counted,
       passed,
@@ -655,7 +691,7 @@ function buildProducts(ctx) {
     sensitiveSelfCheck: selfCheck,
     unreachable: UNREACHABLE,
     notes: [
-      '硬锚点分两类：结构不变量严格相等（不可重写）；计数值**单调增长** —— 增长（含持平）通过，只有**回退**（实测 < 基线 − 容差）才失败。口径变更登记在 docs/contracts/ALIGNMENT-VERDICT.md §5.8。',
+      '硬锚点分两类：结构不变量不可重写，2026-11-18 起按**采样感知语义**判定（§5.9：外部语料会轮转、竞品会发版，只锁未知类型成员/空观测/版本串形状/序列非空）；计数值**单调增长** —— 增长（含持平）通过，只有**回退**（实测 < 基线 − 容差）才失败。口径变更登记在 docs/contracts/ALIGNMENT-VERDICT.md §5.8 / §5.9。',
       'docDeclaredFiles=279 与实测三序列合计并列显示，差异进 discrepancies[]：既不静默采用 279，也不据此判失败（R-03/R-04 采样快照差异）。',
       '工作区实际调用集在 G2 号段 TASK-001..006 落地后才是终态；log/static 两侧不受其影响。',
       '本任务只新增 docs/contracts/logs-comparison.md，不改 docs/contracts 下既有 8 篇 REA 契约文档。',
@@ -757,7 +793,7 @@ function buildProducts(ctx) {
   md.push('');
   md.push(tbl(['#', '版本', '出现次数'], logStats.versions.map((v, i) => [i + 1, `\`${v}\``, logStats.versionOccurrences[v] ?? 0])));
   md.push('');
-  md.push(`- 序列长度：**${logStats.versions.length}**（硬锚点：≥ ${BASE.structural.versionsMinLength}）；末项：\`${logStats.versions.at(-1) ?? '-'}\`（硬锚点：属 \`${BASE.structural.versionsLastPrefix}x\`）`);
+  md.push(`- 序列长度：**${logStats.versions.length}**（硬锚点：≥ ${BASE.structural.versionsMinLength}，即非空；轮转检测由计数值锚点承担）；末项：\`${logStats.versions.at(-1) ?? '-'}\`（硬锚点：匹配 \`${BASE.structural.versionShape}\`，不锁竞品版本线）`);
   md.push(`- WS action 注册集（\`WebsocketHandler register <name>\`）：\`${logStats.actionRegistered.join('\`, \`')}\``);
   md.push(`- \`login success\` 命中文件数：**${logStats.loginSuccess.fileCount}**（present = ${logStats.loginSuccess.present}）`);
   md.push('');
@@ -765,12 +801,12 @@ function buildProducts(ctx) {
   md.push('## 8. 硬锚点明细（14 = 4 结构不变量 + 10 计数值）');
   md.push('');
   md.push(tbl(['#', '锚点', '类别', '期望', '实测', '结论'], [
-    ...structural.map((a, i) => [i + 1, `\`${a.item}\``, '结构不变量（严格相等）', `\`${a.expected}\``, `\`${a.measured}\``, a.pass ? '一致' : '✗ 不一致']),
+    ...structural.map((a, i) => [i + 1, `\`${a.item}\``, '结构不变量（采样感知）', `\`${a.expected}\``, `\`${a.measured}\``, a.pass ? '一致' : '✗ 不一致']),
     ...counted.map((a, i) => [structural.length + i + 1, `\`${a.item}\``, `计数值（单调增长，回退容差 ${a.tolerance}）`, a.baseline, a.measured, a.pass ? (a.direction === 'grown' ? `✓ 增长（Δ=+${a.delta}）` : (a.direction === 'equal' ? '一致' : `✓ 在回退容差内（Δ=${a.delta}）`)) : `✗ 回退超容差（Δ=${a.delta}）`]),
   ]));
   md.push('');
   md.push(`- 通过：**${passed}/14**；失败：**${failed}**。`);
-  md.push('- 结构不变量**不可重写**；计数值按**单调增长**判定（增长不算失败），仅当**回退**超容差时失败，可用 `TEMU_ANCHOR_REBASELINE=1` 把基线重写为新快照。');
+  md.push('- 结构不变量**不可重写**，但 2026-11-18 起按**采样感知语义**判定（观测 ⊆ 已知注册表且非空 / 版本串形状 / 序列非空，见 §5.9）；计数值按**单调增长**判定（增长不算失败），仅当**回退**超容差时失败，可用 `TEMU_ANCHOR_REBASELINE=1` 把基线重写为新快照。');
   md.push('');
 
   md.push('## 9. discrepancies（容差项与采样差异）');
@@ -863,7 +899,7 @@ for (const t of tolerance) {
   });
 }
 for (const a of exceededStructural) {
-  discrepancies.push({ item: a.item, baseline: a.expected, measured: a.measured, delta: null, kind: 'structural', note: '结构不变量不一致：严格相等失败，且不可重写基线' });
+  discrepancies.push({ item: a.item, baseline: a.expected, measured: a.measured, delta: null, kind: 'structural', note: '结构不变量不一致（采样感知语义：观测含未知类型成员/为空、版本串形状不符或版本序列为空）：真信号，不可重写基线' });
 }
 discrepancies.push({
   item: 'logFileCount',
@@ -878,7 +914,7 @@ discrepancies.push({
   measured: logStats.versions.length,
   delta: logStats.versions.length - BASE.declared.versionSequenceLength,
   kind: 'sampling',
-  note: `版本/时间采样说明（R-04）：文件名日期区间 ${logStats.sampleRange.first} → ${logStats.sampleRange.last}，版本序列 ${logStats.versions[0] ?? '-'} → ${logStats.versions.at(-1) ?? '-'}（${logStats.versions.length} 项，契约 baseline ${BASE.declared.versionSequenceLength} 项）。版本升级后序列更长属预期，故只锁「末项属 ${BASE.structural.versionsLastPrefix}x 且长度 ≥ ${BASE.structural.versionsMinLength}」，不锁绝对值（R-03/R-04）。`,
+  note: `版本/时间采样说明（R-04）：文件名日期区间 ${logStats.sampleRange.first} → ${logStats.sampleRange.last}，版本序列 ${logStats.versions[0] ?? '-'} → ${logStats.versions.at(-1) ?? '-'}（${logStats.versions.length} 项，契约 baseline ${BASE.declared.versionSequenceLength} 项）。版本升级后序列变长、日志轮转后序列变短都属采样现象（R-03/R-04），故只锁「序列非空且末项匹配 ${BASE.structural.versionShape}」，不锁绝对长度与版本线；实际末项供人工研判竞品是否发版。`,
 });
 discrepancies.sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
 

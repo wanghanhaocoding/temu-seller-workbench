@@ -878,6 +878,35 @@ Temu 素材 CDN 直传、类目/规格模板）都在 Temu 侧，客户端只做
 | 出图前必须先过积分校验，且「积分不足」会让任务**自行移除运行标记** | `utils__taskAi.js#L44-L66`；`taotu.js#L142`、`#L223` |
 | `generateTaotuTitle` 的标题也来自服务端（`/temu/task/generate_taotu_title`），不是本地生成 | `service__temu__task__taotu.js#L495`；`api__server__task.js#L154-L159` |
 
+#### 4.3.1 本次复核补记（2026-11-18，suitImage / mockupRender 两个新任务落地后）
+
+上面 4.3 的卡死结论**只针对竞品的 `taotu` 那条腿**（本机 Photoshop 远程脚本 + 服务端 AI 算力/积分）。
+本 Session 新增的两个任务走的是**另一条路**，因此在这里把边界写清楚，避免后人把两者混为一谈：
+
+| 补记点 | 结论 | 依据 |
+|---|---|---|
+| ① 混合架构决策 | 套图（`suitImage`）改为**模板驱动的确定性变体管线**：白底 = rembg 本地抠图（Node onnxruntime 移植）、细节 = 纯代码裁剪放大、场景 = 模板透视合成（共享渲染底座 `server/image-render/pipeline.mjs`）。**AI 生图降为可选增强、默认关闭**。依据：商品主体必须与实物一致，AI 生成有改色/变形/失真风险；行业主流本来就是 PS/模板合成 | 用户在 2b-plan-revise 的架构决策；`run-75eb8b4af85b/evidence/poc-suit-deterministic.json`（scene 20 张 2K：角点误差 0.8547px、区域外泄漏 0、黑边 0、P95 312ms） |
+| ② rembg 白底口径 | `onnxruntime-node` **只进 package.json 的 optionalDependencies**（dependencies 键不动，仍 7 项）；模型权重 `u2net.onnx` 约 170MB 一次性下载到 `data/models/u2net/` + sha256 离线校验 + 本地缓存，之后零成本零额度。模型或 onnxruntime 任一不可用 → 显式 throw（不自动回退 AI 抠图） | `server/suit-image/rembg.mjs`；`run-75eb8b4af85b/evidence/poc-rebg-cutout.json`（模型 175,997,641 字节、sha256 8d10d2f3…、单张 P95 598ms） |
+| ③ 豆包取图截断缺陷（已修） | 根因：`server/doubao-web.mjs` 的 `fetchResultBytes` 路径①（`Page.getResourceContent`）取回大图会被截断（POC 实测 10/25 截断），而旧判据只校 `buf.length > 1024`，截断文件被当成成功落盘；`generateOne` 落盘前还有第二个只校长度的闸门，只修一处不够。修复归属 **TASK-000**（本 Session）：落地前 PNG 完整性校验（`assertPngComplete`）+ 魔数分流 + 两条路径优先级对调（直连提前为路径①）+ 落盘前第二闸门。回归脚本 `scripts/verify-doubao-fetch.mjs`（纯桩，五条场景 + 源码级断言）。该缺陷**同样影响 cutout 探针与 podImage 两条在用链路** | `run-75eb8b4af85b/work/checkpoint.md` TASK-000 小节；`run-4469d007832f/evidence/poc-suit-consistency.json`（decodableRate 0.6667 的根因） |
+| ④ 豆包多图能力边界（降级为可选证据） | 豆包网页版一轮多张 / 多参考图上传 / 多结果归属顺序的能力边界**未人工确认**，且混合架构下默认路径根本不调豆包，故对首版无约束力：`blocksSuitFirstVersion` 硬为 false，只做文档化记录（TASK-002，`--record-only` 不联网不起浏览器；`--probe` 需人工登录态旗标硬闸）。不得因为它未做而阻塞 `suitImage` | `run-75eb8b4af85b/evidence/poc-doubao-capability.json` |
+| ⑤ 竞品 whole / free 两模式对照 | whole（模板驱动套图）由 `suitImage` 承担，free（SKU 样机逐个贴）由 `mockupRender` 承担，二者**共享同一渲染底座** `server/image-render/pipeline.mjs`（RV3：不再各自维护一份单应数学副本）。竞品 `generateTaotuTitle`（服务端 VL、6 积分/次、checkTaskAiPoint 前置检查）本 Session **不实现**（超出范围），仅在此记录对照结论 | plan RV3/RV4；`server/mockup/render.mjs`（facade）**尚未落地**（截至 2026-11-18：`server/mockup/` 目录不存在、`mockupRender` 任务未注册、无 HTTP 入口）—— 「唯一像素原语来源」目前只对套图侧成立，样机侧落地时须让 facade 真正转发 `renderIntoQuad`/`renderLayersIntoQuad`，不得另写一份单应数学 |
+| ⑥ Photoshop 腿主动放弃 | 本工具不引入 Photoshop 远程脚本腿；样机模板资产层（`data/mockup/templates`）目前 `blocked-no-licensed-asset`（仓库无授权底图，唯一候选是 AI 生成图，按 plan 不得冒充模板） | `run-75eb8b4af85b/work/checkpoint.md` TASK-004 小节 |
+
+**`suitImage` 任务登记**：
+
+| 项 | 值 |
+|---|---|
+| id / label | `suitImage` / 商品套图 |
+| 实现模块 | `server/suit-image-task.mjs`（任务定义 + runItem）、`server/suit-image/scene-matrix.mjs`（变体矩阵 + 每张完成元数据）、`server/suit-image/scene-templates.mjs`（模板加载/校验/分组/交叉/命名）、`server/suit-image/rembg.mjs`（白底）、`server/suit-image/detail.mjs`（细节）、`server/image-render/pipeline.mjs`（共享渲染底座）；回归 `scripts/verify-suit-image.mjs` |
+| needsTemu | `false`（不碰 Temu 登录态） |
+| maxReal / retry | `200` / `{maxRetry:0}`（关闭引擎自动重试，避免重复生成/重复计费） |
+| confirmToken | **不声明**（无需令牌；AI 增强的显式确认改由 `aiSceneEnhance` + `provider==='ark'` 双开关 + 页面付费警示实现） |
+| dryRun 口径 | 只写 `data/suit/prompts/<key>.prompt.txt`，不调 generators、不调 renderers、不写 outDir；返回「演练：素材组 …｜模板 …@v1｜变体 …｜产物 …」 |
+| 候选粒度 | 一个预期输出 = 素材组 × 模板 × 变体；`key = <素材组>--<模板>--<变体>` |
+| 目录 | `data/suit/{in,out,prompts,templates}` |
+| 参数面 | `templateDir` / `assetDir` / `outDir` / `promptDir` / `variantIds`（默认三变体全选）/ `layerPrefixName` / `scaleMode`（默认 proportional）/ `alignmentMode`（默认 middleCenter，九值）/ `keepCanvasSize`（默认 false）/ `ppiAdjust`（默认 true）/ `useImageSize`（默认 false）/ `nameRule`（默认四占位符）/ `templateSelectMode`（默认 all）/ `skuMockupEnabled`（默认 false）/ `aiSceneEnhance`（默认 false）/ `provider`（默认 none）/ `subject` / `ratio` / `skipExisting` / `maxCandidates`（默认 100） |
+| 失败语义（四条，竞品 #L317/#L388/#L495 + rembg） | 模板图层数无效 → `模板图层数量无效：<id> 声明 <n> 层，允许 1..9`；素材不足 → `最后一组图片素材数量不足，需要N实际M张`；产物为空 → `未找到套图成功的图片`；rembg 模型不可用 → `rembg 模型不可用：<detail>（不自动回退 AI 抠图）` |
+
 **卡死原因（task service 视角）**：出图链路要么落到本机 Photoshop（外部桌面软件，非本工具可控），
 要么落到服务端 AI 算力 + 积分（客户端无推理能力、无额度）。**只记录结论：不可在本工具内闭环实现。**
 

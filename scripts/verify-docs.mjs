@@ -79,9 +79,10 @@ await import('../server/tasks-all.mjs');
 const liveTasks = listTaskTypes();
 const catLabels = [...catalogSrc.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
 // 任务总数派生式（2026-11-15 更新）：
-//   21 = 全部 ready、零占位（+1 新增 ready：cutout「自动抠图」）
-//   历史演进：20 = publishFromCollect「采集商品发布」（draft-only）；publish 由占位转为真任务（克隆发布）；adsCreate / taotu 从任务中心下线（见 task-catalog.mjs 注释）。
-ok(`任务总数 ${liveTasks.length}（占位 ${catLabels.length} + 已接入 ${liveTasks.length - catLabels.length}）`, liveTasks.length === 21, `实际 ${liveTasks.length}`);
+//   22 = 全部 ready、零占位（+2 新增 ready：suitImage 商品套图）
+//   历史演进：21 = cutout「自动抠图」；20 = publishFromCollect「采集商品发布」（draft-only）；
+//   publish 由占位转为真任务（克隆发布）；adsCreate / taotu 从任务中心下线（见 task-catalog.mjs 注释）。
+ok(`任务总数 ${liveTasks.length}（占位 ${catLabels.length} + 已接入 ${liveTasks.length - catLabels.length}）`, liveTasks.length === 22, `实际 ${liveTasks.length}`);
 const missingLabels = liveTasks.map((t) => t.label).filter((l) => !doc1.includes(l));
 ok('任务中心文档覆盖全部任务类型', missingLabels.length === 0, missingLabels.length ? '文档缺: ' + missingLabels.join(', ') : '');
 ok('文档标「下架商品」为可用', /下架商品 \| ✅ \*\*可用\*\*/.test(doc1));
