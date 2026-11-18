@@ -12,6 +12,7 @@
  *   T5 skipExisting：skip 跳过不调通道；redo 照样重抠
  *   T6 候选：扫收件目录（只读）+ 扩展名白名单 + 同主干冲突明确报错
  *   T7 背景口径证据派生：有证据按证据，无证据默认白底
+ *   T11 品类反推指令：配置读写/归一化/关键词识别/拼装/按图识别/没配库时零影响
  *   T8 GET /api/cutout/state（临时 cwd 起 api-server 子进程）：
  *      空目录/非空清单/pending/done+缩略/失败态+失败信息去绝对路径/
  *      thumb 200/404、**真诱饵路径穿越**、无令牌 401
@@ -35,6 +36,7 @@ process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
 process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
+process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 delete process.env.ARK_API_KEY;
 fs.writeFileSync(process.env.AI_CONFIG_PATH, '{}\n');
 
@@ -55,7 +57,7 @@ await import('../server/cutout-task.mjs');
 const {
   generators, buildCutoutPrompt, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
   resolveOptions, backgroundFromEvidence, IMAGE_EXTS, REAL_MAX, PROBE_EVIDENCE,
-  ASK_TEMPLATE_FILE, readAskTemplate, buildAsk,
+  ASK_TEMPLATE_FILE, readAskTemplate, buildAsk, composeCutoutAsk,
 } = await import('../server/cutout-task.mjs');
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
 
@@ -476,6 +478,79 @@ try {
 } catch (e) {
   assertOk('SKC 去重：模块可导入', false, e.message);
 }
+
+/* ── T11 品类反推指令：配置读写 / 归一化 / 识别 / 拼装 / 按图识别 ───────── */
+console.log('\n=== T11 品类自定义反推指令 ===');
+const {
+  loadCategories, saveCategories, detectCategory, categoryForImage, categoryMapFor,
+  categoryAskSuffix, CATEGORIES_CONFIG_FILE, MAX_INSTRUCTION_CHARS,
+} = await import('../server/cutout-categories.mjs');
+assertOk('配置路径走环境隔离（不碰真实 data/cutout/categories.json）', CATEGORIES_CONFIG_FILE === process.env.CUTOUT_CATEGORIES_CONFIG, CATEGORIES_CONFIG_FILE);
+assertOk('指令长度上限 2000（拼进反推的不能太长）', MAX_INSTRUCTION_CHARS === 2000);
+
+// 没配过：一切照旧（与加这个功能之前完全一致）
+assertOk('没配过品类 → 空列表', loadCategories().length === 0);
+assertOk('没配过品类 → 识别为 null', detectCategory('收纳箱25cm * 25cm * 35cm') === null);
+assertOk('没配过品类 → 反推指令零影响', categoryAskSuffix(null) === '' && composeCutoutAsk({ ask: 'X', subject: 'Y', category: null }) === 'X');
+
+// 保存 + 归一化
+const savedCats = saveCategories([
+  { name: '收纳箱', keywords: ['收纳箱', '整理箱'], instruction: '必须描述折叠结构与尺寸规格。' },
+  { name: '地垫', keywords: '防滑地垫，法兰绒', instruction: '必须描述防滑底与绒高。' },
+  { name: '  毛巾  ', keywords: ['  毛巾  '], instruction: '必须描述克重与缝边。' },
+]);
+assertOk('保存后读回 3 个品类', loadCategories().length === 3, String(loadCategories().length));
+assertOk('品类名/关键词都 trim', savedCats[2].name === '毛巾' && savedCats[2].keywords[0] === '毛巾', JSON.stringify(savedCats[2]));
+assertOk('关键词收字符串形式（逗号分隔）', savedCats[1].keywords.join(',') === '防滑地垫,法兰绒', JSON.stringify(savedCats[1].keywords));
+assertOk('落盘到隔离配置路径', fs.existsSync(CATEGORIES_CONFIG_FILE));
+
+// 非法输入：整体报错 + 不动已有库（不做半保存）
+let catThrew = false;
+try { saveCategories([{ name: '只有名', keywords: [], instruction: '' }]); } catch { catThrew = true; }
+assertOk('缺反推要求 → 报错', catThrew);
+catThrew = false;
+try { saveCategories([{ name: 'A', keywords: [], instruction: 'x' }, { name: 'A', keywords: [], instruction: 'y' }]); } catch { catThrew = true; }
+assertOk('品类名重复 → 报错', catThrew);
+catThrew = false;
+try { saveCategories('不是数组'); } catch { catThrew = true; }
+assertOk('非数组 → 报错', catThrew);
+assertOk('保存失败不改动已有库（无半保存）', loadCategories().length === 3, String(loadCategories().length));
+
+// 识别：订单规格命中关键词
+assertOk('规格命中第一个关键词', detectCategory('收纳箱25cm * 25cm * 35cm')?.name === '收纳箱');
+assertOk('规格命中第二个关键词', detectCategory('布艺整理箱 大号')?.name === '收纳箱');
+assertOk('地垫独立命中', detectCategory('防滑地垫 40x60cm')?.name === '地垫');
+assertOk('没命中 → null（走通用指令）', detectCategory('不锈钢保温杯 500ml') === null);
+assertOk('空/undefined 文本 → null', detectCategory('') === null && detectCategory(undefined) === null);
+
+// 拼装：通用指令在前，品类段追加并声明优先级
+const catBox = detectCategory('收纳箱30cm * 30cm * 42cm');
+const askWithCat = composeCutoutAsk({ subject: '收纳箱', category: catBox });
+assertOk('拼装：通用指令在前（未被替换）', askWithCat.startsWith(buildAsk({ subject: '收纳箱' })));
+assertOk('拼装：品类段含品类名', askWithCat.includes('【品类专项要求】') && askWithCat.includes('「收纳箱」'));
+assertOk('拼装：品类段含用户写的要求', askWithCat.includes('折叠结构与尺寸规格'));
+assertOk('拼装：声明优先级（冲突以品类为准）', /冲突时以这里为准/.test(askWithCat));
+assertOk('没写要求的品类 → 空段（零影响）', categoryAskSuffix({ name: 'x', instruction: '   ' }) === '');
+assertOk('{{SUBJECT}} 仍被替换（品类段不影响占位）', composeCutoutAsk({ ask: '描述{{SUBJECT}}', subject: '地垫', category: catBox }).startsWith('描述地垫'));
+
+// 按图识别（读 in/index.json 的订单规格）
+const CAT_IN = path.join(TMP, 'cat-in');
+fs.mkdirSync(CAT_IN, { recursive: true });
+fs.writeFileSync(path.join(CAT_IN, 'index.json'), JSON.stringify({ images: [
+  { file: 'SKC1.jpg', orders: [{ orderNo: 'A', spec: '收纳箱25cm * 25cm * 35cm' }] },
+  { file: 'SKC2.jpg', orders: [{ orderNo: 'B', spec: '法兰绒地垫 40x60' }] },
+  { file: 'SKC3.jpg', orders: [{ orderNo: 'C', spec: '不锈钢保温杯 500ml' }] },
+] }));
+assertOk('SKC1 → 收纳箱', categoryForImage('SKC1.jpg', CAT_IN)?.name === '收纳箱');
+assertOk('SKC2 → 地垫', categoryForImage('SKC2.jpg', CAT_IN)?.name === '地垫');
+assertOk('SKC3 规格没命中 → null', categoryForImage('SKC3.jpg', CAT_IN) === null);
+assertOk('账本里没有的图 → null', categoryForImage('nope.jpg', CAT_IN) === null);
+assertOk('目录不存在 → null（不炸）', categoryForImage('x.jpg', path.join(TMP, 'no-such-dir')) === null);
+assertOk('一次建表：Map 覆盖账本里全部图', categoryMapFor(CAT_IN).size === 3, String(categoryMapFor(CAT_IN).size));
+
+// 反推调用点真用了品类（源码级契约：composeCutoutAsk 不能是个没人调的函数）
+const taskSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-task.mjs'), 'utf8');
+assertOk('runItem 的反推调用传入品类', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(taskSrc));
 
 console.log('');
 if (bad === 0) {

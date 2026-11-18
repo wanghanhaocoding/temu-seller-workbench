@@ -46,6 +46,7 @@ import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
+import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
@@ -1197,6 +1198,23 @@ const routes = {
    */
   async 'GET /api/cutout/state'() {
     return cutoutState();
+  },
+
+  /**
+   * 品类反推指令库（页面「品类提示词」编辑器用）。
+   * GET 回列表；POST 整份替换（编辑器提交整个列表，后端统一归一化校验）。
+   * 校验失败 → 400 带原因（半保存比报错更难排查，所以 saveCategories 要么全写要么不写）。
+   */
+  async 'GET /api/cutout/categories'() {
+    return { ok: true, categories: loadCategories() };
+  },
+
+  async 'POST /api/cutout/categories'(url, params, body = {}) {
+    try {
+      return { ok: true, categories: saveCategories(body?.categories) };
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
   },
 
   /**
@@ -2647,6 +2665,9 @@ function cutoutState() {
     : [];
   // 图源账本：哪张图属于哪个店铺/订单/SKU/SKC（拉取时落的，页面以前没展示）
   const metaOf = cutoutOrderMeta(inAbs);
+  // 品类识别（按订单规格命中关键词）：页面显示用，也让用户直接看到
+  // 「我写的品类指令对哪张图生效、哪张图还没归类」
+  const catOf = categoryMapFor(inAbs);
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   const st = getTaskStatus();
   const isCutout = st.taskType === 'cutout';
@@ -2658,6 +2679,7 @@ function cutoutState() {
 
   const items = entries.map((e) => {
     const stem = path.basename(e.name, path.extname(e.name));
+    const cat = catOf.get(e.name) ?? null;
     let bytes = null;
     let mtimeMs = null;
     try {
@@ -2679,6 +2701,8 @@ function cutoutState() {
       result: done ? { file: `${stem}.png`, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
       // 原图缩略：待抠的就是这张（产物预览只能看结果，看不到输入）
       srcUrl: `/api/cutout/state?src=${encodeURIComponent(e.name)}`,
+      // 品类（按订单规格识别）：null = 没匹配到关键词，反推仍用通用指令
+      category: cat ? { name: cat.name } : null,
       failMessage: fail ? stripAbsPaths(fail.message ?? '失败') : null,
       // 图源归因：店铺/SKU/SKC/规格/订单号（来自 in/index.json；没拉取过就是 null）
       source: metaOf.get(e.name) ?? null,

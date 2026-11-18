@@ -1,39 +1,23 @@
 <template>
   <div class="cutout-page">
-    <!-- 顶部：目录一览。主线是「图丢进收件目录 → 自动抠图 → 产物拿去发货」 -->
-    <a-card size="small" class="mb">
-      <a-row :gutter="12" align="middle">
-        <a-col :span="8">
-          <div class="dir-item">
-            <div class="dir-label">收件目录（待抠的商品原图放这里）</div>
-            <div class="dir-path clickable" :title="'点一下打开：' + dirs.inputDir" @click="openFolder('input')">{{ dirs.inputDir }}</div>
-            <a-space size="small">
-              <a-button size="small" type="link" @click="openFolder('input')">打开</a-button>
-              <a-button size="small" type="link" @click="copyText(dirs.inputDir)">复制</a-button>
-            </a-space>
-          </div>
-        </a-col>
-        <a-col :span="8">
-          <div class="dir-item">
-            <div class="dir-label">产物目录（原样还原的成品图）</div>
-            <div class="dir-path clickable" :title="'点一下打开：' + dirs.outDir" @click="openFolder('out')">{{ dirs.outDir }}</div>
-            <a-space size="small">
-              <a-button size="small" type="link" @click="openFolder('out')">打开</a-button>
-              <a-button size="small" type="link" @click="copyText(dirs.outDir)">复制</a-button>
-            </a-space>
-          </div>
-        </a-col>
-        <a-col :span="8">
-          <div class="dir-item">
-            <div class="dir-label">提示词留档</div>
-            <div class="dir-path clickable" :title="'点一下打开：' + dirs.promptDir" @click="openFolder('prompt')">{{ dirs.promptDir }}</div>
-            <a-space size="small">
-              <a-button size="small" type="link" @click="openFolder('prompt')">打开</a-button>
-              <a-button size="small" type="link" @click="copyText(dirs.promptDir)">复制</a-button>
-            </a-space>
-          </div>
-        </a-col>
-      </a-row>
+    <!-- 三个目录压成一行：原来是三张卡片，占一大块但平时用得少。路径可点，旁边打开/复制 -->
+    <a-card size="small" class="mb strip" :body-style="{ padding: '6px 12px' }">
+      <a-space size="small" wrap>
+        <span class="dir-label" title="待抠的商品原图放这里">收件目录</span>
+        <span class="dir-path" :title="'点一下打开：' + dirs.inputDir" @click="openFolder('input')">{{ dirs.inputDir }}</span>
+        <a-button size="small" type="link" @click="openFolder('input')">打开</a-button>
+        <a-button size="small" type="link" @click="copyText(dirs.inputDir)">复制</a-button>
+        <a-divider type="vertical" />
+        <span class="dir-label" title="原样还原的成品图">产物目录</span>
+        <span class="dir-path" :title="'点一下打开：' + dirs.outDir" @click="openFolder('out')">{{ dirs.outDir }}</span>
+        <a-button size="small" type="link" @click="openFolder('out')">打开</a-button>
+        <a-button size="small" type="link" @click="copyText(dirs.outDir)">复制</a-button>
+        <a-divider type="vertical" />
+        <span class="dir-label" title="每个商品一份，抠图时自动留档">提示词留档</span>
+        <span class="dir-path" :title="'点一下打开：' + dirs.promptDir" @click="openFolder('prompt')">{{ dirs.promptDir }}</span>
+        <a-button size="small" type="link" @click="openFolder('prompt')">打开</a-button>
+        <a-button size="small" type="link" @click="copyText(dirs.promptDir)">复制</a-button>
+      </a-space>
     </a-card>
 
     <!-- 豆包登录状态条：只有一行状态，用紧凑条以免白占一整块地方 -->
@@ -107,6 +91,9 @@
         />
         <a-tag v-else>每 {{ pollMinutes }} 分钟自动巡检一次</a-tag>
         <a-divider type="vertical" />
+        <a-button size="small" @click="openCatModal">
+          品类反推提示词<span v-if="categories.length" class="hint">（{{ categories.length }}）</span>
+        </a-button>
         <a-button size="small" :loading="loading" @click="poll">立即检查</a-button>
         <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll">
           开始抠图（豆包自动出图）
@@ -169,10 +156,11 @@
         :columns="columns"
         :data-source="items"
         :loading="loading"
-        :pagination="{ pageSize: 20, showSizeChanger: false, showTotal: (n) => `共 ${n} 张` }"
+        :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false, showTotal: (n) => `共 ${n} 张` }"
         row-key="name"
         :row-selection="rowSelection"
         :scroll="{ y: 420 }"
+        @change="onTableChange"
       >
         <template #emptyText>
           <a-empty description="收件目录里还没有图片">
@@ -216,17 +204,21 @@
             <a-spin v-else-if="srcInflight.has(record.name)" size="small" />
             <a-button v-else size="small" type="link" @click="loadSrcThumb(record.name)">看原图</a-button>
           </template>
-          <!-- 提示词：每个商品一份（按 SKC/stem 对应），可展开看全文 -->
+          <!-- 提示词：每个商品一份（按 SKC/stem 对应）。品类标签 + 两行预览，全文走弹窗
+               （原来在 240px 窄列里行内展开，行高被撑爆，也看不全） -->
           <template v-else-if="column.key === 'prompt'">
-            <template v-if="record.prompt">
-              <div class="hint">{{ record.prompt.chars }} 字</div>
-              <a-typography-paragraph
-                :content="record.prompt.text"
-                :ellipsis="{ rows: 3, expandable: true, symbol: '展开全文' }"
-                style="margin-bottom: 0; font-size: 12px"
-              />
-            </template>
-            <span v-else class="hint">尚无（还没抠过）</span>
+            <div class="prompt-cell">
+              <a-space size="small" wrap>
+                <a-tag v-if="record.category" color="geekblue" size="small">{{ record.category.name }}</a-tag>
+                <a-tooltip v-else title="订单规格没匹配到任何品类关键词，反推用通用指令；点「品类反推提示词」可添加">
+                  <a-tag size="small">未分类</a-tag>
+                </a-tooltip>
+                <span v-if="record.prompt" class="hint">{{ record.prompt.chars }} 字</span>
+              </a-space>
+              <div v-if="record.prompt" class="prompt-preview">{{ record.prompt.text }}</div>
+              <span v-else class="hint">尚无（还没抠过）</span>
+              <a-button v-if="record.prompt" size="small" type="link" @click="openPrompt(record)">全文</a-button>
+            </div>
           </template>
           <template v-else-if="column.key === 'status'">
             <a-tag :color="statusColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
@@ -259,6 +251,75 @@
         </template>
       </a-table>
     </a-card>
+
+    <!-- 品类反推提示词编辑器：按品类各写一段要求，抠图时拼进 Codex 反推指令后面 -->
+    <a-modal
+      v-model:open="catModalOpen"
+      title="品类反推提示词"
+      width="860"
+      :confirm-loading="catSaving"
+      ok-text="保存"
+      cancel-text="取消"
+      @ok="saveCatModal"
+    >
+      <a-alert type="info" show-icon message="怎么生效" style="margin-bottom: 14px">
+        <template #description>
+          抠图时按<b>订单规格</b>（如「收纳箱25cm * 25cm * 35cm」）识别品类：命中关键词，就把这段要求拼到 Codex 反推指令后面，优先级高于通用指令。
+          页面抠图和<b>服务端自动抠图</b>都走这套；没匹配到品类的图，仍用原来的通用反推指令。
+        </template>
+      </a-alert>
+      <div v-for="(c, i) in catDraft" :key="i" class="cat-row">
+        <div class="cat-row-line">
+          <a-input v-model:value="c.name" placeholder="品类名，如：收纳箱" style="width: 150px" />
+          <a-input
+            v-model:value="c.keywordsText"
+            placeholder="规格命中词，逗号分隔，如：收纳箱, 整理箱"
+            allow-clear
+            style="flex: 1; min-width: 0"
+          />
+          <a-button size="small" type="text" danger @click="removeCatRow(i)">删除</a-button>
+        </div>
+        <div class="cat-kw-preview">
+          <a-tag v-for="(k, ki) in splitKeywords(c.keywordsText)" :key="ki" size="small">{{ k }}</a-tag>
+          <span v-if="!splitKeywords(c.keywordsText).length" class="hint">还没填命中词 → 这个品类永远不会被匹配到</span>
+        </div>
+        <a-textarea
+          v-model:value="c.instruction"
+          :rows="3"
+          :maxlength="2000"
+          show-count
+          placeholder="这一类商品的反推要求，如：必须描述折叠结构、透气网格与尺寸规格；表面印花文字逐字给出原文与位置。"
+        />
+      </div>
+      <a-button type="dashed" block @click="addCatRow">+ 添加品类</a-button>
+    </a-modal>
+
+    <!-- 提示词全文：最终提示词（留档）+ 拼进反推指令的品类要求 -->
+    <a-modal
+      v-model:open="promptModalOpen"
+      :title="`提示词留档 · ${promptRow?.name ?? ''}`"
+      width="760"
+      :footer="null"
+    >
+      <template v-if="promptRow">
+        <a-descriptions size="small" bordered :column="2">
+          <a-descriptions-item label="品类">
+            <a-tag v-if="promptRow.category" color="geekblue">{{ promptRow.category.name }}</a-tag>
+            <span v-else class="hint">未分类（反推用通用指令）</span>
+          </a-descriptions-item>
+          <a-descriptions-item label="字数">{{ promptRow.prompt?.chars ?? 0 }} 字</a-descriptions-item>
+        </a-descriptions>
+        <div class="prompt-block-label">拼进反推指令的品类要求</div>
+        <pre v-if="catInstrOf(promptRow)" class="prompt-pre">{{ catInstrOf(promptRow) }}</pre>
+        <div v-else class="hint">这张图没有品类自定义要求（未分类，或该品类没填要求）——反推只用通用指令。</div>
+        <div class="prompt-block-label">最终提示词（抠图实际用的，已留档 prompts/&lt;图名&gt;.prompt.txt）</div>
+        <pre class="prompt-pre">{{ promptRow.prompt?.text }}</pre>
+        <a-space style="margin-top: 12px">
+          <a-button type="primary" @click="copyText(promptRow?.prompt?.text ?? '')">复制最终提示词</a-button>
+          <a-button @click="promptModalOpen = false">关闭</a-button>
+        </a-space>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -268,12 +329,16 @@ import { Modal, message } from 'ant-design-vue';
 import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus, saveCutoutAutoSettings,
-  removeCutoutItem, openCutoutFolder,
+  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories,
 } from '@/api/temu';
 
 const POLL_KEY = 'cutout_poll_minutes';
 const DEFAULT_MINUTES = 5;
 const MAX_MINUTES = 120;
+/** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
+const PAGE_SIZE = 20;
+/** 原图列预拉并发上限：一页同时开太多连接会把本地服务连接占满 */
+const SRC_PRELOAD_CONCURRENCY = 4;
 /** 后端 start 会等整批跑完才返回：给足超时，否则默认 60s 会把「仍在正常跑」误报成失败 */
 const START_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -285,6 +350,8 @@ const counts = reactive({ total: 0, pending: 0, processing: 0, done: 0, failed: 
 const items = ref([]);
 /** 表格多选：只存 name（row-key），批量删除靠它 */
 const selectedNames = ref([]);
+/** 表格当前页码：原图缩略只预拉当前页，靠 @change 回填 */
+const page = ref(1);
 const removing = ref(false);
 /** 处理中的图不能删（后端还在写产物），勾选框给禁用掉 */
 const rowSelection = computed(() => ({
@@ -305,6 +372,17 @@ const pulling = ref(false);
 const pull = reactive({ enabled: true, intervalMinutes: 15, intervals: [5, 15, 30, 60], running: false, progress: null, lastAt: null, lastResult: null, lastError: null });
 const pullInterval = ref(15);
 const pullStatus = ref(0);
+/** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令
+ *  （页面抠图与服务端自动抠图共用同一份配置，见 server/cutout-categories.mjs） */
+const categories = ref([]);
+const catModalOpen = ref(false);
+const catSaving = ref(false);
+/** 编辑器里的可改副本：keywordsText 是原始字符串（避免一边输入一边被规范化打断光标），
+ *  保存时再按「逗号/分号/空格」拆成关键词数组交给后端 */
+const catDraft = ref([]);
+/** 「全文」弹窗：正在看的那一行（最终提示词 + 拼进反推指令的品类要求） */
+const promptModalOpen = ref(false);
+const promptRow = ref(null);
 /** 服务端自动抠图状态（开关/每轮上限/上次结果） */
 const auto = reactive({ enabled: true, maxPerCycle: 20, maxPerCycleLimit: 200, lastRunAt: null, lastResult: null, lastError: null });
 
@@ -373,8 +451,9 @@ function dropThumb(name) {
   delete thumbs[name];
 }
 
-/** 原图缩略（点「看原图」才拉）：一张就几 MB，不该在列表初始化时全拉一遍 */
-async function loadSrcThumb(name) {
+/** 原图缩略（原图列直接显示）：一张就几 MB，所以按页预拉、失败留按钮重试，不弹 toast。
+ *  silent 给预加载用：一页 20 张同时失败会刷出 20 条错误提示 */
+async function loadSrcThumb(name, silent = false) {
   if (srcThumbs[name] || srcInflight.has(name)) return;
   srcInflight.add(name);
   try {
@@ -383,10 +462,37 @@ async function loadSrcThumb(name) {
     if (srcThumbs[name]) URL.revokeObjectURL(srcThumbs[name]);
     srcThumbs[name] = URL.createObjectURL(blob);
   } catch (e) {
-    message.error('加载原图失败：' + e.message);
+    if (!silent) message.error('加载原图失败：' + e.message);
   } finally {
     srcInflight.delete(name);
   }
+}
+
+/** 原图列直接显示：列表就位后把**当前页**的原图缩略拉出来（不再等用户点「看原图」）。
+ *  只拉当前页（一页 PAGE_SIZE 张）：每张 MB 级，全量预拉会把内存和连接都占满。
+ *  并发限 SRC_PRELOAD_CONCURRENCY；加载失败的留着「看原图」按钮，点了重试。 */
+function preloadSrcThumbs() {
+  const start = (page.value - 1) * PAGE_SIZE;
+  const queue = items.value
+    .slice(start, start + PAGE_SIZE)
+    .map((i) => i.name)
+    .filter((n) => !srcThumbs[n] && !srcInflight.has(n));
+  let running = 0;
+  let idx = 0;
+  const pump = () => {
+    while (running < SRC_PRELOAD_CONCURRENCY && idx < queue.length) {
+      const name = queue[idx++];
+      running++;
+      loadSrcThumb(name, true).finally(() => { running--; pump(); });
+    }
+  };
+  pump();
+}
+
+/** 翻页/筛选后按新的可见页补拉原图缩略（页码以表格自己的为准，回填给预加载用） */
+function onTableChange(pag) {
+  page.value = pag?.current ?? 1;
+  preloadSrcThumbs();
 }
 function dropSrcThumb(name) {
   if (!srcThumbs[name]) return;
@@ -440,6 +546,7 @@ async function poll() {
     lastChecked.value = new Date().toLocaleTimeString();
     syncThumbs();
     syncSelection();
+    preloadSrcThumbs();
 
     const fresh = items.value.filter((i) => i.status === 'pending' && !processedNames.has(i.name));
     // **始终手动**：发现新图只提示，绝不自动起任务（Codex 反推 + 豆包出图都要额度，
@@ -729,8 +836,59 @@ async function openFolder(kind) {
   }
 }
 
+/* ── 品类反推指令（按订单规格自动识别 → 拼进 Codex 反推指令）────────────── */
+async function loadCategories() {
+  try {
+    categories.value = (await fetchCutoutCategories())?.categories ?? [];
+  } catch { /* 读不到品类库不该打断页面：当作没有自定义指令，反推照旧走通用指令 */ }
+}
+
+function openCatModal() {
+  // 深拷贝成编辑器副本：改到一半取消，不该影响已保存的库
+  catDraft.value = categories.value.map((c) => ({
+    name: c.name,
+    keywordsText: c.keywords.join('，'),
+    instruction: c.instruction,
+  }));
+  catModalOpen.value = true;
+}
+function addCatRow() {
+  catDraft.value.push({ name: '', keywordsText: '', instruction: '' });
+}
+function removeCatRow(i) {
+  catDraft.value.splice(i, 1);
+}
+async function saveCatModal() {
+  catSaving.value = true;
+  try {
+    // keywordsText 在这里才拆成数组（后端 normalizeKeywords 认字符串，也认数组）
+    const payload = catDraft.value.map((c) => ({ name: c.name, keywords: c.keywordsText, instruction: c.instruction }));
+    const r = await saveCutoutCategories(payload);
+    categories.value = r?.categories ?? [];
+    catModalOpen.value = false;
+    message.success(`已保存 ${categories.value.length} 个品类（下次抠图生效；服务端自动抠图同样生效）`);
+    await poll();   // 品类标签要按新库重新识别一遍
+  } catch (e) {
+    message.error('保存失败：' + e.message);
+  } finally {
+    catSaving.value = false;
+  }
+}
+/** 命中词预览用：与后端 normalizeKeywords 同一套分隔符，避免「看到的」和「生效的」不一致 */
+const splitKeywords = (t) => String(t ?? '').split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean);
+/** 某一行的品类指令（「全文」弹窗里展示：让用户看到这段要求确实拼进去了） */
+function catInstrOf(row) {
+  const name = row?.category?.name;
+  if (!name) return '';
+  return categories.value.find((c) => c.name === name)?.instruction ?? '';
+}
+function openPrompt(record) {
+  promptRow.value = record;
+  promptModalOpen.value = true;
+}
+
 onMounted(async () => {
-  await Promise.all([loadDoubaoStatus(), loadPullStatus()]);
+  await Promise.all([loadDoubaoStatus(), loadPullStatus(), loadCategories()]);
   await poll();
   restartTimer();
 });
@@ -749,12 +907,10 @@ onBeforeUnmount(() => {
 .mb { margin-bottom: 12px; }
 /* 紧凑条：只有一行内容的卡片（如豆包登录）不要占一整块的上下留白 */
 .strip { margin-bottom: 8px; }
-.dir-item { line-height: 1.6; }
 .dir-label { color: #666; font-size: 12px; }
-.dir-path { font-family: monospace; font-size: 12px; color: #333; word-break: break-all; }
-/* 路径可点：点一下直接在文件管理器里打开对应目录 */
-.dir-path.clickable { cursor: pointer; color: #1677ff; }
-.dir-path.clickable:hover { text-decoration: underline; }
+/* 路径可点：点一下直接在文件管理器里打开对应目录（三个目录压成一行，样式常驻） */
+.dir-path { font-family: monospace; font-size: 12px; color: #1677ff; cursor: pointer; word-break: break-all; }
+.dir-path:hover { text-decoration: underline; }
 .src-row + .src-row { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #eee; }
 .mono { font-family: monospace; }
 .prev-box {
@@ -770,4 +926,32 @@ onBeforeUnmount(() => {
 }
 .prev-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .prev-empty { color: #bbb; font-size: 12px; }
+.prompt-cell { line-height: 1.5; }
+/* 提示词预览：窄列里只露两行，全文走弹窗（原来行内展开会把行高撑爆） */
+.prompt-preview {
+  font-size: 12px;
+  color: #595959;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+.prompt-block-label { font-size: 12px; color: #8c8c8c; margin: 12px 0 4px; }
+.prompt-pre {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.cat-row { margin-bottom: 14px; }
+.cat-row-line { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.cat-kw-preview { margin-bottom: 6px; }
 </style>

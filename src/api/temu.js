@@ -500,6 +500,16 @@ export function fetchCutoutSource(name) {
   return http.get('/api/cutout/state', { params: { src: name }, responseType: 'blob' });
 }
 
+/** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
+export function fetchCutoutCategories() {
+  return http.get('/api/cutout/categories');
+}
+
+/** 保存品类库（整份替换：页面编辑器提交整个列表） */
+export function saveCutoutCategories(categories) {
+  return http.post('/api/cutout/categories', { categories });
+}
+
 /** 跑一次免费抠图探针（页面按钮入口）：服务端会写证据并把背景口径切过去。
  *  会调 Codex 反推 + 豆包网页版出图（免费、約 1~4 分钟），所以给 15 分钟超时。 */
 export function runCutoutProbe(image) {

@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
+import { categoryForImage, categoryAskSuffix } from './cutout-categories.mjs';
 import { generateOne } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
@@ -52,7 +53,8 @@ export const TEMPLATE_FILE = fileURLToPath(new URL('./cutout/prompt-template.txt
 
 /**
  * 「给 GPT 的反推指令」默认文案（同目录 txt，改文案不用改代码）。
- * 页面上的「给 GPT 的反推指令」留空时就用它；填了就以页面上的为准。
+ * askPrompt 是**任务选项**（CLI / API / 任务面板可传），抠图页面不暴露这个字段：
+ * 留空 = 用本文件默认；按品类另写的要求走 cutout-categories.mjs，拼在本默认值后面。
  */
 export const ASK_TEMPLATE_FILE = fileURLToPath(new URL('./cutout/ask-template.txt', import.meta.url));
 
@@ -156,6 +158,14 @@ export function readAskTemplate() {
 export function buildAsk({ ask, subject = '商品' } = {}) {
   const raw = String(ask ?? '').trim() || readAskTemplate();
   return raw.replaceAll('{{SUBJECT}}', subject);
+}
+
+/**
+ * 实际发给 Codex 的反推指令 = 通用指令（页面填的 / 文件默认）+ 品类专项段。
+ * 拆成纯函数：品类要求按订单规格自动识别，拼装逻辑可离线断言，不依赖 Codex。
+ */
+export function composeCutoutAsk({ ask, subject = '商品', category } = {}) {
+  return buildAsk({ ask, subject }) + categoryAskSuffix(category);
 }
 
 /** 用「模板 + 主体描述 + 背景口径」拼出最终提示词（连续一段，无换行） */
@@ -298,6 +308,11 @@ registerTask({
     const absOut = path.resolve(cfg.outDir);
     const absPromptDir = path.resolve(cfg.promptDir);
     const savedPrompt = path.join(absPromptDir, `${basename}.prompt.txt`);
+    // 品类专项要求：按订单规格认出品类别（收纳箱/地垫/毛巾…），把用户为这个类别单独写的
+    // 反推要求拼进去。不同品类的描述重点完全不同，通用指令只能给个平均水准。
+    // 识别不到（没配库/账本没这张图/规格没命中）→ null，行为与加这个功能之前一致。
+    const cat = categoryForImage(basename, path.resolve(cfg.inputDir));
+    if (cat?.name) engine?.note?.(`品类：${cat.name}`);
 
     // 1) 提示词
     //    · codex  ：Codex 看图反推（演练也做 —— 走已有订阅，不额外花钱，正好出图前审阅）
@@ -313,7 +328,7 @@ registerTask({
         engine?.note?.(`Codex 正在看图：${item.label}`);
         detail = await askCodex({
           imagePath: src,
-          ask: buildAsk({ ask: cfg.askPrompt, subject: cfg.subject }),
+          ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
         });
         engine?.note?.(null);
       }
