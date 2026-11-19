@@ -2,7 +2,7 @@
 /**
  * 反混淆解码器 —— 把 app.asar 里的 obfuscator.io 混淆模块还原成可读 JS
  *
- * 配方见 docs/DEVELOPMENT-NOTES.md §三：
+ * 配方见核心手册第六篇（开发笔记）§三：
  *   1) 抓字符串数组函数  function _0xNNNN() {...}      （补 return _0xNNNN();）
  *   2) 抓解码函数        function _0xXXXX(idx, key)   （字符串感知的括号匹配）
  *   3) 抓数组旋转 IIFE   (function(_0x,_0x){...}(ARR, 0xNN))

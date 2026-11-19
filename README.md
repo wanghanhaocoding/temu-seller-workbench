@@ -8,14 +8,14 @@
 
 ## 知识库（按需翻阅）
 
+> 功能与使用文档已合并成**单一核心手册** [`docs/FEATURES-OUR-TOOL.md`](docs/FEATURES-OUR-TOOL.md)，按「篇」组织
+> （功能手册 / 使用手册 / 手动验证 / 自动抠图操作+方案 / 采集详情 / 开发笔记 / 竞品拆解 / 第三方工具调研）。
+> 下表剩下的都是**证据链材料**，独立存放是因为门禁脚本按文件断言它们的结构。
+
 | 文档 | 内容 |
 |---|---|
-| [`docs/USER-MANUAL.md`](docs/USER-MANUAL.md) | **使用手册（怎么用）**：启动/停止、界面地图、第一次使用、按「我要做什么」找的日常操作、演练 vs 真执行、常见问题、安全须知 |
-| [`docs/FEATURES-OUR-TOOL.md`](docs/FEATURES-OUR-TOOL.md) | **本工具的功能手册**：架构、访问控制、功能模块、API 一览、数据模型与字段语义、实测约束与坑、运维手册、如何新增一个任务 |
-| [`docs/FEATURES-COMPETITOR.md`](docs/FEATURES-COMPETITOR.md) | **竞品（淘金出海）功能拆解**：15 个任务 tab 的行为/接口/复刻状态/风险、可抄的接口清单、接口解码配方、复刻优先级 |
-| [`docs/THIRD-PARTY-TOOLS.md`](docs/THIRD-PARTY-TOOLS.md) | **第三方工具调研**：市面"直接可用"的 Temu 工具（插件档/ERP 档/开源档）、三个坑、推荐组合（分工而非替换） |
-| [`docs/DEVELOPMENT-NOTES.md`](docs/DEVELOPMENT-NOTES.md) | 开发踩坑记录（反混淆、发布卡点、采集限流、销量单位等） |
-| [`docs/MANUAL-VERIFICATION.md`](docs/MANUAL-VERIFICATION.md) | **手动验证手册**：照着点就能验 —— 逐页操作 / 预期结果 / 演练报文核对 / 判定标准 / 排错表 / 实测基线数字 |
+| [`docs/FEATURES-OUR-TOOL.md`](docs/FEATURES-OUR-TOOL.md) | **核心手册（唯一入口，八篇合一）**：架构与访问控制、22 个任务的功能清单、139 条 API 一览、使用手册（怎么用）、手动验证、自动抠图操作与方案、采集详情落地、开发踩坑、竞品（淘金出海）拆解与复刻对照、第三方工具调研 |
+| [`docs/contracts/`](docs/contracts/) | **契约与对齐结论（证据链）**：`endpoints.md`（竞品端点点集 A–E 五表）、`task-services.md`（队列语义）、`stuck-items.md`（不可闭环项）、`ALIGNMENT-VERDICT.md`（对齐裁决）、`logs-comparison.md`（日志对照）。`scripts/verify-contract-alignment.mjs` 按这些文件的锚点断言 |
 | [`docs/research/`](docs/research/) | 逆向研究原始材料：`temu-seller-api.md`（接口清单）、`login-mechanism.md`（登录机制）、`PUBLISH_VERDICT.md`、`STOCK-PRICE-FINDINGS.md`、`knowledge-base.md`、`PROXY-ISOLATION.md`（IP 隔离/代理池：竞品做法、我方实现、未做项） |
 
 ---

@@ -13,12 +13,29 @@ import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const docs = ['docs/FEATURES-OUR-TOOL.md', 'docs/FEATURES-COMPETITOR.md', 'docs/THIRD-PARTY-TOOLS.md', 'README.md'];
+// 2026-11-19：原 9 篇（功能手册 / 使用手册 / 手动验证 / 自动抠图操作+方案 / 采集详情 /
+// 开发笔记 / 竞品拆解 / 第三方工具）已合并成单一核心文档，按「篇」组织。
+// 因此这里只读两个文件：核心手册 + README。原先按文件分别断言的竞品表、
+// 工具调研、使用手册，现在改为在核心手册内按「篇」定位后断言（强度不减）。
+const CORE = 'docs/FEATURES-OUR-TOOL.md';
+const docs = [CORE, 'README.md'];
 const docText = Object.fromEntries(docs.map((d) => [d, fs.readFileSync(d, 'utf8')]));
-const doc1 = docText['docs/FEATURES-OUR-TOOL.md'];
-const doc2 = docText['docs/FEATURES-COMPETITOR.md'];
+const doc1 = docText[CORE];
 const apiSrc = fs.readFileSync('server/api-server.mjs', 'utf8');
 const catalogSrc = fs.readFileSync('server/task-catalog.mjs', 'utf8');
+
+/** 取某一「篇」的正文（从 `## 第N篇 …` 到下一个 `## 第` 或文件尾）——合并后按篇定位用 */
+function partOf(text, n) {
+  const start = text.indexOf(`## 第${['一', '二', '三', '四', '五', '六', '七', '八'][n - 1]}篇`);
+  if (start < 0) return '';
+  const rest = text.slice(start + 1);
+  const next = rest.indexOf('\n## 第');
+  return next < 0 ? rest : rest.slice(0, next);
+}
+// 合并前各自独立成篇的文档，现在对应核心手册里的这些篇
+const docCompetitor = partOf(doc1, 7);   // 原 FEATURES-COMPETITOR.md
+const docThirdParty = partOf(doc1, 8);   // 原 THIRD-PARTY-TOOLS.md
+const docManual = partOf(doc1, 2);       // 原 USER-MANUAL.md
 
 let bad = 0;
 const ok = (label, cond, extra = '') => {
@@ -87,20 +104,19 @@ const missingLabels = liveTasks.map((t) => t.label).filter((l) => !doc1.includes
 ok('任务中心文档覆盖全部任务类型', missingLabels.length === 0, missingLabels.length ? '文档缺: ' + missingLabels.join(', ') : '');
 ok('文档标「下架商品」为可用', /下架商品 \| ✅ \*\*可用\*\*/.test(doc1));
 
-// 使用手册（docs/USER-MANUAL.md）也要盖全任务类型。
+// 使用手册（原 docs/USER-MANUAL.md，现为第二篇）也要盖全任务类型。
 // 为什么单独守：这本是「我要做 X 该点哪里」的手册，任务清单漂了就等于手册在说谎——
 // 而它不像 API 那样有代码可自动对照，因此必须专门盯。
-const MANUAL = 'docs/USER-MANUAL.md';
-const manualText = fs.existsSync(MANUAL) ? fs.readFileSync(MANUAL, 'utf8') : '';
-ok(`使用手册存在（${MANUAL}）`, !!manualText, manualText ? '' : '文件缺失');
+const manualText = docManual;
+ok('使用篇存在（第二篇）', !!manualText.trim(), manualText.trim() ? '' : '篇缺失');
 const manualMissing = manualText ? liveTasks.map((t) => t.label).filter((l) => !manualText.includes(l)) : [];
-ok('使用手册覆盖全部任务类型', !!manualText && manualMissing.length === 0,
+ok('使用篇覆盖全部任务类型', !!manualText && manualMissing.length === 0,
   manualMissing.length ? '手册缺: ' + manualMissing.join(', ') : '');
 // 手册里写的确认令牌必须与任务定义一致（写错了会让人真执行时卡在“令牌不对”）
 const tokenMismatch = liveTasks
   .filter((t) => t.confirmToken && manualText.includes(`\`${t.label}\``))
   .filter((t) => !manualText.includes(t.confirmToken));
-ok('使用手册里的确认令牌与代码一致', tokenMismatch.length === 0,
+ok('使用篇里的确认令牌与代码一致', tokenMismatch.length === 0,
   tokenMismatch.length ? '手册缺令牌: ' + tokenMismatch.map((t) => `${t.label}=${t.confirmToken}`).join(', ') : '');
 
 // 竞品对照表的「我方状态」列防漂移：15 个 tab 行里未接入必须恰好 2 个并写明原因，
@@ -109,24 +125,40 @@ ok('使用手册里的确认令牌与代码一致', tokenMismatch.length === 0,
 // 2026-10-30 变更：商品发布由「❌ 未接入」→「⚠️ 克隆路径已实测可建草稿」→ **「✅ 已接入」**
 // （克隆路径已在真实平台验证，并已注册为真任务 server/publish-clone-task.mjs）。
 // 因此未接入数 3 → 2（ads 推广 / 套图 AI 出图），已接入数 11 → 12，部分实现标记归 0。
-const doneCount = (doc2.match(/✅ \*\*已接入\*\*/g) ?? []).length;
-const missCount = (doc2.match(/❌ \*\*未接入\*\*/g) ?? []).length;
-const partialCount = (doc2.match(/⚠️ \*\*克隆路径已实测可建草稿\*\*/g) ?? []).length;
+const doneCount = (docCompetitor.match(/✅ \*\*已接入\*\*/g) ?? []).length;
+const missCount = (docCompetitor.match(/❌ \*\*未接入\*\*/g) ?? []).length;
+const partialCount = (docCompetitor.match(/⚠️ \*\*克隆路径已实测可建草稿\*\*/g) ?? []).length;
 ok('竞品表：已接入行数 = 12（11 个 tab + 订单合规）', doneCount === 12, `实际 ${doneCount}`);
-ok('竞品表：未接入恰好 2 个且都带原因', missCount === 2 && !/\| 待接入 \||\| 待抓包 \|/.test(doc2), `未接入 ${missCount}`);
+ok('竞品表：未接入恰好 2 个且都带原因', missCount === 2 && !/\| 待接入 \||\| 待抓包 \|/.test(docCompetitor), `未接入 ${missCount}`);
 ok('竞品表：商品发布已升为「已接入」（不再残留部分实现标记）', partialCount === 0, `实际 ${partialCount}`);
 const readyNotDoc = liveTasks.filter((t) => t.interfaceStatus === 'ready'
   && !new RegExp(`${t.label} \\| ✅ \\*\\*可用\\*\\*`).test(doc1)).map((t) => t.label);
 ok('已接入（ready）的任务在文档里都标了 ✅ 可用', readyNotDoc.length === 0, readyNotDoc.length ? '文档仍是待接入: ' + readyNotDoc.join(', ') : '');
-ok('竞品文档覆盖 15 个 tab', (doc2.match(/^\| \d+ \| /gm) ?? []).length === 15, `实际 ${(doc2.match(/^\| \d+ \| /gm) ?? []).length}`);
-ok('两篇文档互相引用 + 引用既有研究文档', doc1.includes('FEATURES-COMPETITOR.md') && doc2.includes('FEATURES-OUR-TOOL.md'));
-const doc3 = docText['docs/THIRD-PARTY-TOOLS.md'];
-ok('工具调研文档：结论+组合建议+局限声明齐备',
-  doc3.includes('一句话结论') && doc3.includes('推荐组合') && doc3.includes('局限声明'));
-ok('工具调研文档已列入 README 知识库索引', docText['README.md'].includes('THIRD-PARTY-TOOLS.md'));
-ok('工具调研文档已标注未实测（不得冒充已验证）', /均\*\*未安装实测\*\*|未安装实测/.test(doc3));
+ok('竞品文档覆盖 15 个 tab', (docCompetitor.match(/^\| \d+ \| /gm) ?? []).length === 15, `实际 ${(docCompetitor.match(/^\| \d+ \| /gm) ?? []).length}`);
+// 合并前的「两篇文档互相引用」断言，等价替换为：八篇齐全（合并没丢篇）+ 仍指向 research/ 的既有研究
+ok('核心手册八篇齐全（合并后无丢篇）',
+  [1, 2, 3, 4, 5, 6, 7, 8].every((n) => partOf(doc1, n).trim().length > 200),
+  [1, 2, 3, 4, 5, 6, 7, 8].filter((n) => partOf(doc1, n).trim().length <= 200).map((n) => `第${n}篇过短`).join(', '));
+ok('仍引用 research/ 下的既有研究文档',
+  doc1.includes('research/temu-seller-api.md') && doc1.includes('research/login-mechanism.md'));
+ok('工具调研（第八篇）：结论+组合建议+局限声明齐备',
+  docThirdParty.includes('一句话结论') && docThirdParty.includes('推荐组合') && docThirdParty.includes('局限声明'));
+ok('工具调研已并入核心手册、README 索引指向核心手册', docText['README.md'].includes('FEATURES-OUR-TOOL.md'));
+ok('工具调研已标注未实测（不得冒充已验证）', /均\*\*未安装实测\*\*|未安装实测/.test(docThirdParty));
 
 // ── 4) 文档提到的路径是否存在（按各自文档目录解析） ─────────
+//
+// 豁免名单：文档里合法提到、但**不该要求此刻存在**的路径。两类——
+//   ① SQLite  sidecar（`-wal` / `-shm`）：只在数据库开着时存在，干净关闭后被 checkpoint
+//      掉就消失。文档在「备份三件套」表里记它们的典型字节数/帧数，内容是对的。
+//   ② 被**否决**的名字：正文解释「为什么不叫这个」时提到的方案名（如 verify-collect-detail.mjs
+//      最终命名成 check- 前缀，理由写在原文里）。
+// 加白名单而不是放宽规则：规则本身要一直能抓住「文档指向已移动/已删除的文件」。
+const PATH_EXEMPT = new Set([
+  'data/temu.db-wal',
+  'data/temu.db-shm',
+  'scripts/verify-collect-detail.mjs',
+]);
 const missingFiles = [];
 let checked = 0;
 for (const d of docs) {
@@ -139,6 +171,7 @@ for (const d of docs) {
     cands.add(path.normalize(path.join(dir, m[1])));
   }
   for (const p of cands) {
+    if (PATH_EXEMPT.has(p)) continue;
     checked++;
     if (!fs.existsSync(path.join(ROOT, p))) missingFiles.push(`${d} → ${p}`);
   }
@@ -186,8 +219,8 @@ if (fs.existsSync(extractDir)) {
   const files = fs.readdirSync(extractDir);
   const taskMods = new Set(files.filter((f) => f.includes('service__temu__task__')).map((f) => strip(f, 'public__electron__service__temu__task__')));
   const apiMods = new Set(files.filter((f) => f.startsWith('public__electron__api__temu__')).map((f) => strip(f, 'public__electron__api__temu__')));
-  ok('竞品 task 模块数 = 文档写的 27', taskMods.size === 27 && doc2.includes('27 个'), `实际 ${taskMods.size}`);
-  ok('竞品 api 模块数 = 文档写的值', doc2.includes(`${apiMods.size} 个 API 模块`) || new RegExp(`（${apiMods.size} 个）`).test(doc2), `实际 ${apiMods.size}，文档: ${doc2.match(/(\d+) 个 API 模块/)?.[1] ?? '未标注'}`);
+  ok('竞品 task 模块数 = 文档写的 27', taskMods.size === 27 && docCompetitor.includes('27 个'), `实际 ${taskMods.size}`);
+  ok('竞品 api 模块数 = 文档写的值', docCompetitor.includes(`${apiMods.size} 个 API 模块`) || new RegExp(`（${apiMods.size} 个）`).test(docCompetitor), `实际 ${apiMods.size}，文档: ${docCompetitor.match(/(\d+) 个 API 模块/)?.[1] ?? '未标注'}`);
 } else {
   console.log('  ⚠️ docs/research/app-extract 不存在，跳过竞品模块数核对');
 }

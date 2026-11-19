@@ -59,17 +59,17 @@
 
 | TASK | 波次 | 主目标 | 交付物（主） | 状态 | 证据指针 |
 |---|---|---|---|---|---|
-| TASK-001 | w1 | G2 | `server/db.mjs` 幂等补列 + `scripts/backup-temu-db.mjs` + `scripts/rollback-detail-json.mjs` + `docs/COLLECT-DETAIL.md` | completed | A·`stages[migrate]`、A·`stages[rollback]`、A·`safetyArgument`、A·`rollbackSteps` |
+| TASK-001 | w1 | G2 | `server/db.mjs` 幂等补列 + `scripts/backup-temu-db.mjs` + `scripts/rollback-detail-json.mjs` + 核心手册第五篇（采集详情落地） | completed | A·`stages[migrate]`、A·`stages[rollback]`、A·`safetyArgument`、A·`rollbackSteps` |
 | TASK-002 | w2 | G2 | `server/detail-extract.mjs` | completed | A·`stages[extract]` |
 | TASK-003 | w3 | G2 | `server/api-server.mjs` 详情门禁 + 两条只读/写入路由 + `server/db.mjs` 读写函数 | completed | A·`stages[gate]`、`docs/FEATURES-OUR-TOOL.md#3.4` |
-| TASK-004 | w4 | G5 | `scripts/check-collect-detail.mjs` + `scripts/verify-new-tasks.mjs` 追加 T23 段 + `docs/COLLECT-DETAIL.md#7` | completed | §4 台账行 17、`docs/COLLECT-DETAIL.md#7` |
+| TASK-004 | w4 | G5 | `scripts/check-collect-detail.mjs` + `scripts/verify-new-tasks.mjs` 追加 T23 段 + 核心手册第五篇 §7 | completed | §4 台账行 17、核心手册第五篇 §7 |
 | TASK-005 | w1 | G3 | `server/temu-client.mjs` 两个 anniston 富化端点（`queryOrSaveSpec` / `queryCategoryTemplateProperties`） | completed | A·`stages[merge].evidence.enrichCalls = 1` |
 | TASK-006 | w1 | G3 | `server/publish-align.mjs` + `server/publish-builder.mjs` 顶层权威口径修正（29+3 键、无顶层 `extCode`） | completed | A·`stages[merge]`、`data/evidence/collect-publish-e2e.json` |
 | TASK-007 | w3 | G3 | `server/publish-template-merge.mjs` 骨架×肉合并构造器（换算 + 区间断言 + not_available 回退） | completed | A·`stages[merge]`（factors 100/10/1000） |
 | TASK-008 | w4 | G4 | `server/publish-from-collect-task.mjs`（draft-only 执行器） | completed | A·`stages[dryrun]`、A·`stages[materialize]` |
 | TASK-009 | w5 | G4 | `server/publish-status.mjs` + `GET /api/collect/publish-status` 只读路由 + `src/views/collect/index.vue` 五态垂直切片 | completed | A·`stages[status]` |
 | TASK-010 | w6 | G5 | `scripts/check-collect-publish-e2e.mjs` + `data/evidence/collect-publish-e2e.json` | completed_with_deviations | A（全量） |
-| TASK-011 | w7 | G5 | `docs/contracts/COLLECT-PUBLISH-VERDICT.md`（本页）+ `docs/COLLECT-DETAIL.md#8` + `docs/FEATURES-OUR-TOOL.md` 验收小节 | completed_with_deviations | 本页 |
+| TASK-011 | w7 | G5 | `docs/contracts/COLLECT-PUBLISH-VERDICT.md`（本页）+ 核心手册第五篇 §8 + `docs/FEATURES-OUR-TOOL.md` 验收小节 | completed_with_deviations | 本页 |
 
 **G1（plan 自身）**：产物 `run-0c4ac3fb75b3/outputs/plan.json`、`dependency-graph.json`、`collision-report.json`、`waves.json`、`tasks/TASK-001..011.json`（11 个任务，7 个波次，`task_ids` 顺序见 `plan.json`）。
 

@@ -16,7 +16,7 @@
 > | 本工具 | **不做**（自用单店工具，无支付/分账体系）；顶栏该项置灰并注明原因 | 已实现 |
 >
 > 初次实现时误把 IP 隔离弹窗挂在顶栏「代理中心」上，已纠正为店铺页「IP管理」。
-> 相关：功能手册 → [`../FEATURES-OUR-TOOL.md`](../FEATURES-OUR-TOOL.md)；竞品拆解 → [`../FEATURES-COMPETITOR.md`](../FEATURES-COMPETITOR.md)。
+> 相关：功能手册 → [`../FEATURES-OUR-TOOL.md`](../FEATURES-OUR-TOOL.md)（核心手册第一篇）；竞品拆解 → 同手册第七篇。
 
 ---
 
