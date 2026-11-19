@@ -542,6 +542,12 @@ export function saveCutoutAutoSettings(body) {
   return http.post('/api/cutout/auto/settings', body);
 }
 
+/** 预设提示词：开关（开着 = 不调 Codex，直接用这段话）+ 提示词正文。
+ *  两个字段都可单独传，未传的那个保持原值；当前值由 /api/cutout/state 的 preset 带回 */
+export function saveCutoutPreset(body) {
+  return http.post('/api/cutout/preset', body);
+}
+
 /** 打开淘金出海窗口并停在订单页（登录一次用） */
 export function openTaojinLogin() {
   return http.post('/api/cutout/pull/open-login', {}, { timeout: 60000 });

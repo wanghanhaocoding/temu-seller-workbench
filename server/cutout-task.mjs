@@ -15,6 +15,8 @@
  *     codex 模式本身串行做「看图反推 → 出图 → 落档」，多跑一遍演练只是把同一件事做两次。
  *     演练保留为底层能力（接口/自检用）。
  *   · promptMode='reuse' 仍在：给「想用上次那段提示词重抠」和自检（避开 Codex 非确定性）用
+ *   · promptMode='preset'：用监控页开关里那份预设提示词（server/cutout-preset.mjs），
+ *     整链路不调 Codex —— 提示词已经调稳、或这批图是同一种商品时用它
  *   · 默认通道走豆包网页版（免费）；ark 是按张付费的备选，默认不用
  *
  * ⚠ 抠图模板是**正向**的（保留商品主体、去掉背景），与 taojin-pull.mjs 里那段
@@ -31,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix } from './cutout-categories.mjs';
+import { loadPreset, applyPresetSubject } from './cutout-preset.mjs';
 import { generateOne } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
@@ -69,8 +72,9 @@ export const PROVIDERS = [
   { value: 'ark', label: '火山方舟 API（按张付费，需 Ark Key；用默认模型/尺寸）' },
 ];
 
-/** 提示词来源：codex 反推 / reuse 复用留档 / 只用模板骨架 */
+/** 提示词来源：preset 预设 / codex 反推 / reuse 复用留档 / 只用模板骨架 */
 export const PROMPT_MODES = [
+  { value: 'preset', label: '用预设提示词（监控页开关打开时生效，不调 Codex）' },
   { value: 'codex', label: 'Codex 看图反推商品描述（走已有订阅）' },
   { value: 'reuse', label: '复用留档提示词（prompts/<图名>.prompt.txt，缺失才回退 Codex）' },
   { value: 'template', label: '只用模板骨架（不反推，最省事）' },
@@ -185,7 +189,7 @@ export function buildCutoutPrompt({ template, detail = '', subject = '商品' } 
 export function resolveOptions(options = {}) {
   const o = options ?? {};
   const provider = o.provider === 'ark' ? 'ark' : 'doubao-web';
-  const mode = ['codex', 'reuse', 'template'].includes(o.promptMode) ? o.promptMode : 'codex';
+  const mode = ['preset', 'codex', 'reuse', 'template'].includes(o.promptMode) ? o.promptMode : 'codex';
   return {
     provider,
     inputDir: o.inputDir || DEFAULT_IN_DIR,
@@ -243,7 +247,7 @@ registerTask({
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
   // 所以本任务关掉引擎重试（原样报错，让人看到并决定）。
   retry: { maxRetry: 0 },
-  note: `商品原图 → 原样还原的成品图。真执行默认走豆包网页版（免费，需先在页面里登录一次），自动驱动网页版出图并把结果图取回落盘；不依赖 Temu 登录态。也可以只用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。`,
+  note: `商品原图 → 原样还原的成品图。真执行默认走豆包网页版（免费，需先在页面里登录一次），自动驱动网页版出图并把结果图取回落盘；不依赖 Temu 登录态。提示词来源四种：①「用预设提示词」——用你在监控页开关里填的那段话，不调 Codex（默认关）；②「Codex 看图反推」（默认）——看图产出商品描述再拼进正向模板；③「复用留档」；④「只用模板骨架」。也可以只用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。`,
   // 逐项要等 Codex 看图 + 豆包网页版出图，比调接口慢，所以批次小、批间隔短
   batchSize: 3,
   delayMs: 2000,
@@ -311,16 +315,30 @@ registerTask({
     // 品类专项要求：按订单规格认出品类别（收纳箱/地垫/毛巾…），把用户为这个类别单独写的
     // 反推要求拼进去。不同品类的描述重点完全不同，通用指令只能给个平均水准。
     // 识别不到（没配库/账本没这张图/规格没命中）→ null，行为与加这个功能之前一致。
-    const cat = categoryForImage(basename, path.resolve(cfg.inputDir));
+    // preset 模式整段不透 Codex，品类那段无处可拼，所以直接不认（顺带省一次 index.json 读）。
+    const cat = cfg.promptMode === 'preset'
+      ? null
+      : categoryForImage(basename, path.resolve(cfg.inputDir));
     if (cat?.name) engine?.note?.(`品类：${cat.name}`);
 
     // 1) 提示词
+    //    · preset ：用监控页开关里那份预设提示词，整段不透 Codex（快、省，且每次措辞完全一致）
     //    · codex  ：Codex 看图反推（演练也做 —— 走已有订阅，不额外花钱，正好出图前审阅）
     //    · reuse  ：复用留档提示词（缺失才回退 codex）—— 让「先演练后真执行」用同一段提示词
     //    · template：只用骨架，不调 Codex
     let detail = '';
     let prompt = '';
-    if (cfg.promptMode === 'reuse' && fs.existsSync(savedPrompt)) {
+    if (cfg.promptMode === 'preset') {
+      const preset = loadPreset();
+      if (!preset.enabled) {
+        return { ok: false, message: '预设提示词开关没打开：到监控页控制条把「用预设提示词」拨开（或改用 Codex 反推）' };
+      }
+      if (!preset.prompt.trim()) {
+        return { ok: false, message: '预设提示词是空的：到监控页控制条「编辑预设提示词」填一段' };
+      }
+      prompt = applyPresetSubject(preset.prompt, cfg.subject);
+      engine?.note?.('用预设提示词（未调 Codex）');
+    } else if (cfg.promptMode === 'reuse' && fs.existsSync(savedPrompt)) {
       prompt = fs.readFileSync(savedPrompt, 'utf8').trim();
       engine?.note?.(`复用留档提示词：${basename}.prompt.txt`);
     } else {

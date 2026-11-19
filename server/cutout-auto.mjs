@@ -19,6 +19,7 @@ import path from 'node:path';
 
 import { startTask, getTaskStatus } from './task-runner.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR, DEFAULT_PROMPT_DIR, IMAGE_EXTS } from './cutout-task.mjs';
+import { loadPreset } from './cutout-preset.mjs';
 import { doubaoStatus } from './doubao-web.mjs';
 
 /** 配置文件。CUTOUT_AUTO_CONFIG 可覆盖路径（测试隔离用，同 TEMU_DB_PATH 的理由） */
@@ -144,11 +145,15 @@ export async function runAutoCut({ reason = 'schedule', onProgress, inputDir, ou
       promptDir: promptDir ?? DEFAULT_PROMPT_DIR,
       skipExisting: 'skip',
     };
-    // 单步真执行（promptMode:'codex' 同时出提示词与图）。
+    // 单步真执行（同时出提示词与图）。
     // 刻意**不做「先演练再真执行」两步**：两批之间引擎可能还没清掉 running，
     // 第二步会被拒（已有任务在跑）—— 那就会变成「只演练不出图」的空转（实测踩过：43 次演练 / 0 张产物）。
-    step(`真执行 ${items.length} 张（出提示词 + 出图）…`);
-    const r = await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode: 'codex' }, dryRun: false });
+    //
+    // 提示词来源跟着监控页那个开关走：开着 = 用预设提示词（不调 Codex），关着 = Codex 反推。
+    // 两条路读同一份配置（cutout-preset.mjs），不会出现「页面用预设、服务端还在调 Codex」。
+    const promptMode = loadPreset().enabled ? 'preset' : 'codex';
+    step(`真执行 ${items.length} 张（${promptMode === 'preset' ? '预设提示词' : 'Codex 反推'} + 出图）…`);
+    const r = await startTask({ taskId: 'cutout', getClient: () => null, items, options: { ...options, promptMode }, dryRun: false });
     if (r?.started !== true) {
       state.lastRunAt = new Date().toISOString();
       state.lastError = `启动失败：${r?.reason ?? '未知原因'}`;

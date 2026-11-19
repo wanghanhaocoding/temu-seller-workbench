@@ -13,6 +13,7 @@
  *   T6 候选：扫收件目录（只读）+ 扩展名白名单 + 同主干冲突明确报错
  *   T7 背景口径证据派生：有证据按证据，无证据默认白底
  *   T11 品类反推指令：配置读写/归一化/关键词识别/拼装/按图识别/没配库时零影响
+ *   T12 预设提示词：默认关/开关与提示词联动/preset 模式不调 Codex（用的就是那段话）
  *   T8 GET /api/cutout/state（临时 cwd 起 api-server 子进程）：
  *      空目录/非空清单/pending/done+缩略/失败态+失败信息去绝对路径/
  *      thumb 200/404、**真诱饵路径穿越**、无令牌 401
@@ -37,6 +38,7 @@ process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
+process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');
 delete process.env.ARK_API_KEY;
 fs.writeFileSync(process.env.AI_CONFIG_PATH, '{}\n');
 
@@ -115,7 +117,7 @@ assertOk('不声明 sleepMs（D-EXEC-2）', def.sleepMs === 0, String(def.sleepM
 const fieldOf = (n) => (def.fields ?? []).find((f) => f.name === n);
 assertOk('provider 默认 = doubao-web（免费通道）', fieldOf('provider')?.default === 'doubao-web', String(fieldOf('provider')?.default));
 assertOk('inputDir 带 check:\'dir\'（前端「校验目录」按钮）', fieldOf('inputDir')?.check === 'dir');
-assertOk('promptMode 三态含 reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
+assertOk('promptMode 四态含 preset 与 reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'preset,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
 assertOk('导出面齐全（计划点名要求值级断言可执行）', [
   ['resolveOptions', typeof resolveOptions],
   ['CUTOUT_TEMPLATE', typeof CUTOUT_TEMPLATE],
@@ -551,6 +553,84 @@ assertOk('一次建表：Map 覆盖账本里全部图', categoryMapFor(CAT_IN).s
 // 反推调用点真用了品类（源码级契约：composeCutoutAsk 不能是个没人调的函数）
 const taskSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-task.mjs'), 'utf8');
 assertOk('runItem 的反推调用传入品类', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(taskSrc));
+
+/* ── T12 预设提示词：开关 + 一段话，整链路不调 Codex ───────── */
+console.log('\n=== T12 预设提示词（不调 Codex）===');
+const {
+  loadPreset, savePreset, applyPresetSubject, PRESET_CONFIG_FILE, MAX_PROMPT_CHARS,
+} = await import('../server/cutout-preset.mjs');
+assertOk('配置路径走环境隔离（不碰真实 data/cutout/preset.json）', PRESET_CONFIG_FILE === process.env.CUTOUT_PRESET_CONFIG, PRESET_CONFIG_FILE);
+assertOk('长度上限 20000', MAX_PROMPT_CHARS === 20000, String(MAX_PROMPT_CHARS));
+
+// 没配过：一切照旧（与加这个功能之前完全一致）
+assertOk('没配过 → 默认关 + 空', loadPreset().enabled === false && loadPreset().prompt === '');
+assertOk('没配过 → 页面 taskOptions 仍走 codex', resolveOptions({}).promptMode === 'codex', resolveOptions({}).promptMode);
+
+// 开关没开就跑 preset → 明确报错，且**不调出图通道**（早退，不白跑）
+calls = [];
+generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 1 }; };
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'preset' }, dryRun: false, ...FAST,
+});
+st = await waitDone();
+assertOk('开关没开 → 启动即被拒/该项失败（不猜着跑）', r.started === false || st.failed === 1, `started=${r.started} failed=${st.failed}`);
+assertOk('开关没开 → 出图通道 0 次', calls.length === 0, `实际 ${calls.length}`);
+
+// 保存 + 归一化
+const PRESET_TEXT = '生成图片：把画面中的{{SUBJECT}}主体完整抠出来，只保留商品本身，去掉背景与拍摄环境；表面印花逐字保留、不改字不改色；商品居中，背景纯白。';
+const savedPreset = savePreset({ prompt: PRESET_TEXT });
+assertOk('只传 prompt → 开关保持关（拨开关不用连提示词一起提交）', savedPreset.enabled === false);
+assertOk('prompt 已 trim 落盘', savedPreset.prompt === PRESET_TEXT.trim());
+assertOk('读回一致', loadPreset().prompt === PRESET_TEXT.trim());
+assertOk('落盘到隔离配置路径', fs.existsSync(PRESET_CONFIG_FILE));
+assertOk('只拨开关 → prompt 不被抹掉', savePreset({ enabled: true }).prompt === PRESET_TEXT.trim());
+assertOk('开关已开', loadPreset().enabled === true);
+
+// 非法输入：空提示词直接挡掉（开着时它是唯一话术来源，空串会让每张都失败）
+let presetThrew = false;
+try { savePreset({ prompt: '   ' }); } catch { presetThrew = true; }
+assertOk('空提示词 → 报错', presetThrew);
+presetThrew = false;
+try { savePreset({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) }); } catch { presetThrew = true; }
+assertOk('超长 → 报错', presetThrew);
+assertOk('保存失败不改动已有配置（无半保存）', loadPreset().prompt === PRESET_TEXT.trim() && loadPreset().enabled === true);
+
+// {{SUBJECT}} 占位：与模板/反推指令同一套口径
+assertOk('{{SUBJECT}} 被替换', applyPresetSubject('抠出{{SUBJECT}}', '收纳箱') === '抠出收纳箱');
+assertOk('没有占位时原样返回', applyPresetSubject('整段话', '收纳箱') === '整段话');
+assertOk('resolveOptions 认 preset', resolveOptions({ promptMode: 'preset' }).promptMode === 'preset');
+assertOk('非法 promptMode 仍回退 codex', resolveOptions({ promptMode: 'nope' }).promptMode === 'codex');
+
+// 行为：preset 模式跑真执行，发给豆包的就是那段话本身
+calls = [];
+fs.rmSync(path.join(OUT_DIR, 'a.png'), { force: true });   // 清掉可能存在的产物，否则会被 skipExisting 跳过
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'preset' }, dryRun: false, ...FAST,
+});
+assertOk('preset 模式启动成功', r.started === true, r.reason ?? '');
+st = await waitDone();
+assertOk('出图通道被调 1 次（该出图照样出图）', calls.length === 1, `实际 ${calls.length}`);
+assertOk('**发给豆包的就是预设那段话**（SUBJECT 已替换）',
+  String(calls[0]?.prompt ?? '') === applyPresetSubject(PRESET_TEXT, '商品'),
+  String(calls[0]?.prompt ?? '').slice(0, 80));
+assertOk('不是模板拼出来的（证明没用 codex 反推的描述）',
+  !/请以我提供的图片为唯一视觉参考/.test(String(calls[0]?.prompt ?? '')));
+assertOk('preset 模式同样落提示词留档', fs.existsSync(path.join(PROMPT_DIR, 'a.prompt.txt'))
+  && fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim() === applyPresetSubject(PRESET_TEXT, '商品'));
+
+// 源码级契约：「不调 Codex」不能只靠人读代码 —— preset 必须是 else-if 链的一支，
+// 且 askCodex 那个调用点排在它后面（即被挡在另一支里）
+const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
+const askIdx = runItemSrc.indexOf('await askCodex(');
+const presetIdx = runItemSrc.indexOf("cfg.promptMode === 'preset'");
+assertOk('preset 分支挡住了 askCodex（askCodex 在它之后的另一支里）',
+  presetIdx >= 0 && askIdx > presetIdx && /else if \(cfg\.promptMode === 'reuse'/.test(runItemSrc.slice(presetIdx, askIdx)),
+  `presetIdx=${presetIdx} askIdx=${askIdx}`);
+// 服务端自动抠图那条路也要认这个开关，否则会出现「页面用预设、服务端还在调 Codex」
+const autoSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-auto.mjs'), 'utf8');
+assertOk('服务端自动抠图按开关切 promptMode', /loadPreset\(\)\.enabled \? 'preset' : 'codex'/.test(autoSrc));
 
 console.log('');
 if (bad === 0) {

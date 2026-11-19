@@ -47,6 +47,7 @@ import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
+import { loadPreset, savePreset } from './cutout-preset.mjs';
 import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
@@ -1212,6 +1213,19 @@ const routes = {
   async 'POST /api/cutout/categories'(url, params, body = {}) {
     try {
       return { ok: true, categories: saveCategories(body?.categories) };
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
+  },
+
+  /**
+   * 预设提示词（监控页控制条那个开关）：开着就用这段、不调 Codex；关着照旧反推。
+   * GET 挂在 /api/cutout/state 里（每次巡检都带回最新值，省一次请求）；POST 走这里。
+   * 开关与提示词可以分开传：未传的字段保持原值，所以拨开关不用连提示词一起提交。
+   */
+  async 'POST /api/cutout/preset'(url, params, body = {}) {
+    try {
+      return { ok: true, ...savePreset({ enabled: body?.enabled, prompt: body?.prompt }) };
     } catch (e) {
       throw new ApiError(400, String(e?.message ?? e));
     }
@@ -2723,6 +2737,7 @@ function cutoutState() {
     dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
     pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
     auto: autoState(),                 // 服务端自动抠图（页面关着也会跑）的开关/上次结果
+    preset: loadPreset(),              // 预设提示词开关：开着 = 不调 Codex，直接用这段
     task: st.taskType === 'cutout' ? {
       running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
       total: st.total, done: st.done, ok: st.ok, skipped: st.skipped, failed: st.failed,
