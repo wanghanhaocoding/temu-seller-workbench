@@ -75,6 +75,12 @@
         <a-tag color="green">已完成 {{ counts.done }}</a-tag>
         <a-tag color="red">失败 {{ counts.failed }}</a-tag>
         <a-divider type="vertical" />
+        <span>口径：</span>
+        <a-select v-model:value="promptMode" style="width: 190px" @change="onPromptModeChange">
+          <a-select-option value="codex">去背景商品图</a-select-option>
+          <a-select-option value="panel">满版印刷面板</a-select-option>
+        </a-select>
+        <a-divider type="vertical" />
         <a-button size="small" @click="openCatModal">
           品类反推提示词<span v-if="categories.length" class="hint">（{{ categories.length }}）</span>
         </a-button>
@@ -297,6 +303,34 @@ import {
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
 const PAGE_SIZE = 20;
+
+/**
+ * 抠图口径：两个**不同的产物**，不是松紧差别。
+ *   codex → 去背景商品图（商品居中、四边留干净留白、纯白底）—— 商品主图用
+ *   panel → 满版印刷面板（只取印字那块面板、透视矫正、底色铺满四角、无白边）—— 印刷稿用
+ * 选错口径不会报错，只会安静地给出另一张图，所以做成显式下拉而不是猜。
+ * 存 localStorage：这是每次开工都要用的选择，不该每刷一次页面就重置。
+ */
+const MODE_KEY = 'cutout_prompt_mode';
+const MODE_OPTIONS = [
+  { value: 'codex', label: '去背景商品图' },
+  { value: 'panel', label: '满版印刷面板' },
+];
+function readInitialMode() {
+  try {
+    const v = localStorage.getItem(MODE_KEY);
+    if (MODE_OPTIONS.some((o) => o.value === v)) return v;
+  } catch { /* 隐私模式下读不了就用默认 */ }
+  return 'codex';
+}
+const promptMode = ref(readInitialMode());
+function onPromptModeChange(v) {
+  try { localStorage.setItem(MODE_KEY, String(v)); } catch { /* 写不了就算了，不影响本次 */ }
+  const label = MODE_OPTIONS.find((o) => o.value === v)?.label ?? v;
+  message.info(v === 'panel'
+    ? `口径：${label} —— 只取印字那块面板出满版印刷稿，无白边`
+    : `口径：${label} —— 抠出商品主体、去背景、居中留白`);
+}
 /** 原图列预拉并发上限：一页同时开太多连接会把本地服务连接占满 */
 const SRC_PRELOAD_CONCURRENCY = 4;
 /** 后端 start 会等整批跑完才返回：给足超时，否则默认 60s 会把「仍在正常跑」误报成失败 */
@@ -504,7 +538,7 @@ async function poll() {
   }
 }
 
-/** promptMode：固定 codex（看图反推提示词 → 出图 → 落档，一次做完）
+/** promptMode：默认 codex（看图反推提示词 → 出图 → 落档，一次做完）
  *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
 function taskOptions() {
   return {
@@ -512,7 +546,7 @@ function taskOptions() {
     inputDir: dirs.inputDir,
     outDir: dirs.outDir,
     promptDir: dirs.promptDir,
-    promptMode: 'codex',
+    promptMode: promptMode.value,
     skipExisting: 'skip',
   };
 }

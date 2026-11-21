@@ -182,7 +182,7 @@
 | 关闭Jit | ✅ **可用** | 对齐竞品 tab 的两个动作：①「关闭 jit」→ `POST /mms/scp/sale/strategy/api/supplier/close/jit/doCloseJit`，body `{productSkcIdList}`；②「顺带改价」→ `POST /api/kiana/mms/gmp/bg/magneto/api/price/priceAdjust/gmpProductBatchAdjustPrice`，body `{adjustReason:1, operateSource:30, adjustItems:[{productName,productSkcId,productId,supplierId,skuAdjustList:[{targetPriceCurrency,oldPriceCurrency,oldSupplyPrice,skuId,targetSupplyPrice,syncPurchasePrice:1}]}]}`；`calcPrice` 已复刻（type1 = 原价×百分比/100、type2 = 原价−元×100），**只处理 `forbid!==true` 且拿得到 `originSupplyPrice` 的 SKU**（拿不到只跳过改价、仍关 JIT）。JIT 商品行由 `beforeRun` 分页预载。真执行需 `confirm="CLOSE_JIT"` |
 | 开通JIT任务 | ✅ **可用** | 对齐竞品 tab 的两个勾选项：①「是否开通 jit 功能」→ `POST /visage-agent-seller/product/skc/batchOpenJit`，body `{productSkcSubSellModeReqList:[{productId,productSkcId}]}`；②「修改库存数量」→ `POST /darwin-mms/api/kiana/foredawn/sales/stock/updateMmsProductSalesStock`，body `{productId, skcVirtualStockChangeDTOList:[{productSkcId, stockUpdateSource:1, skuVirtualStockChangeList:[{productSkuId, currentStockAvailable, virtualStockDiff}]}]}`，**只补 `virtualStock===0` 的 SKU**、diff=目标值（竞品默认 999）。SKU 行由 `beforeRun` 整批预载。真执行需 `confirm="OPEN_JIT"`，上限 500/次。⚠改变履约方式、改库存是真实写操作 |
 | 修改期望到货 | ✅ **可用** | `POST /mms/turbo/supplier/pick/out/config/editExpectReceiveArea`，body `{exceptReceiveAreaConfigType, productSkcIdList}`（字段名是 **except**）；真执行需 `confirm="EDIT_DELIVERY"`，上限 500/次。区域取值目前只确认竞品默认值 `1` |
-| 自动抠图 | ✅ **可用** | 商品实拍图 → **去掉背景、只保留商品主体**（卧室/门口等场景图 → 干净纯底的商品图）。**免费通道**：`provider: doubao-web`（豆包网页版自动化，**免费**，需人工登录一次）+ `askCodex` 看图反推商品主体描述 → 正向模板（`server/cutout/prompt-template.txt`，去背景只留主体、印花与参考图一致、不裁切不变形）。**不碰 Temu、不依赖登录态**。**提示词来源**（任务配置的「提示词来源」）：**② Codex 看图反推**（默认）；**③ 复用留档提示词**；**④ 只用模板骨架**。（①「预设」整段不透 Codex 那条**已从监控页下线**，后端 `cutout-preset.mjs` 与路由仍在但无入口、`preset.json` 为关。）**两种用法**：① **真执行**（默认）——自动驱动豆包网页版出图并把结果图取回落盘，约 30~90 秒/张（豆包窗口会被带到前台：页面不可见时豆包的 React 不会提交渲染，回复和结果图都不会进 DOM）；② **演练**——只出提示词并写进留档目录（`promptMode:'codex'` → `prompts/<主干>.prompt.txt`；Codex 走 `~/.codex/config.toml` 里已配好的 provider，不新增密钥），把提示词贴到豆包网页版手工出图。**给 GPT 的反推指令可自定义**（默认文案 `server/cutout/ask-template.txt`；任务配置里的「给 GPT 的反推指令」优先于文件；按品类另写的要求走品类库）。服务端自动抠图**默认关闭**、真执行上限 200/次、关闭引擎重试（不重试轰炸免费额度）。**图源**：页面「图源（待整理）」卡可「立即拉取待整理图片」——复用淘金出海管线（专用窗口登录一次，orderStatus 0 = 待整理 → **商品实拍图**（`productSkcPicture`，1:1 高清 2400×2400；印刷稿仅兜底）→ **按 SKC 去重**（同 SKC 重复上传的不同 objectKey 只留一份）→ 按 `SKC<id>.<ext>` 命名落进收件目录），并支持**服务端定时自动拉取**（开关 + 间隔 5/15/30/60 分钟；**默认关闭 = 手动拉取**）。**拉取状态可选**（待整理/待推送/生产中/已打包，默认待整理）。**抠图触发**：服务端一路**默认关闭**（需要时在页面显式打开）；页面开着时可用「演练」或「真执行」。⚠ **背景口径已下线**：豆包网页版实测给不出透明底（返回无 alpha 通道），且满版图案本无「背景」可去，故抠图任务不再有 background 参数、页面也不再显示该选项。探针 `node scripts/probe-cutout-free.mjs` 保留为独立诊断工具。前台监控页 `/pod/cutout`（顶栏「AI设计」→侧栏「自动抠图」）：**无定时轮询** —— 收件目录 `data/cutout/in` 只在「立即检查」时扫，发现新图只提示不自动处理（额度相关，不能趁没人看着时跑）、「开始抠图」手动触发、四态列表（待处理/处理中/已完成/失败）+ 产物缩略按需预览 + **每行展示该商品自己的提示词**（逐商品一份，不共用）。`provider: ark` 为按张付费备选，默认不用 |
+| 自动抠图 | ✅ **可用** | 商品实拍图 → **去掉背景、只保留商品主体**（卧室/门口等场景图 → 干净纯底的商品图）。**免费通道**：`provider: doubao-web`（豆包网页版自动化，**免费**，需人工登录一次）+ `askCodex` 看图反推商品主体描述 → 正向模板（`server/cutout/prompt-template.txt`，去背景只留主体、印花与参考图一致、不裁切不变形）。**不碰 Temu、不依赖登录态**。**提示词来源**（任务配置的「提示词来源」/ 监控页「口径」下拉）：**② 满版印刷面板 `panel`**——只取商品上印着图案文字的那一块面板，矫正透视、相邻底色铺满四边四角、无白边，产物是**印刷稿**；**③ Codex 看图反推**（默认）——把商品主体抠出来去背景、居中留白、纯白底，产物是**商品图**；**④ 复用留档提示词**；**⑤ 只用模板骨架**。⚠ **`panel` 与 `codex` 是两个不同的产物，不是松紧差别**：选错口径不报错，只会安静地给出另一张图。（①「预设」整段不透 Codex 那条已从监控页下线，后端 `cutout-preset.mjs` 与路由仍在但无入口、`preset.json` 为关。）**两种用法**：① **真执行**（默认）——自动驱动豆包网页版出图并把结果图取回落盘，约 30~90 秒/张（豆包窗口会被带到前台：页面不可见时豆包的 React 不会提交渲染，回复和结果图都不会进 DOM）；② **演练**——只出提示词并写进留档目录（`promptMode:'codex'` → `prompts/<主干>.prompt.txt`；Codex 走 `~/.codex/config.toml` 里已配好的 provider，不新增密钥），把提示词贴到豆包网页版手工出图。**给 GPT 的反推指令可自定义**（默认文案 `server/cutout/ask-template.txt`；任务配置里的「给 GPT 的反推指令」优先于文件；按品类另写的要求走品类库）。服务端自动抠图**默认关闭**、真执行上限 200/次、关闭引擎重试（不重试轰炸免费额度）。**图源**：页面「图源（待整理）」卡可「立即拉取待整理图片」——复用淘金出海管线（专用窗口登录一次，orderStatus 0 = 待整理 → **商品实拍图**（`productSkcPicture`，1:1 高清 2400×2400；印刷稿仅兜底）→ **按 SKC 去重**（同 SKC 重复上传的不同 objectKey 只留一份）→ 按 `SKC<id>.<ext>` 命名落进收件目录），并支持**服务端定时自动拉取**（开关 + 间隔 5/15/30/60 分钟；**默认关闭 = 手动拉取**）。**拉取状态可选**（待整理/待推送/生产中/已打包，默认待整理）。**抠图触发**：服务端一路**默认关闭**（需要时在页面显式打开）；页面开着时可用「演练」或「真执行」。⚠ **背景口径已下线**：豆包网页版实测给不出透明底（返回无 alpha 通道），且满版图案本无「背景」可去，故抠图任务不再有 background 参数、页面也不再显示该选项。探针 `node scripts/probe-cutout-free.mjs` 保留为独立诊断工具。前台监控页 `/pod/cutout`（顶栏「AI设计」→侧栏「自动抠图」）：**无定时轮询** —— 收件目录 `data/cutout/in` 只在「立即检查」时扫，发现新图只提示不自动处理（额度相关，不能趁没人看着时跑）、「开始抠图」手动触发、四态列表（待处理/处理中/已完成/失败）+ 产物缩略按需预览 + **每行展示该商品自己的提示词**（逐商品一份，不共用）。`provider: ark` 为按张付费备选，默认不用 |
 | 商品套图 | ✅ **可用** | 商品实拍图/主图 → 同商品多风格场景图（白底 rembg 本地抠图 / 细节特写纯代码裁剪 / 场景模板透视合成）。**默认路径零 AI 调用、零额度消耗**：白底走本地 u2net.onnx（`server/suit-image/rembg.mjs`，`onnxruntime-node` 只进 optionalDependencies，模型一次性下载到 `data/models/u2net/` 并 sha256 校验，之后零成本）；细节与场景走纯代码（`server/suit-image/detail.mjs` 的双线性裁剪 / `server/image-render/pipeline.mjs` 的透视合成，零新 npm 依赖）。产品形态对齐竞品 whole 模式：模板定义版式（`data/suit/templates/*.json`，图层数 = 每组素材数），素材组 × 模板交叉产出，`nameRule` 控制输出结构（默认 `%输出目录%/%模板名称%/%素材名称%/%序号%`，变体维度进素材名）。四条失败语义显式抛错（模板图层数无效 / 素材不足 / 产物为空 / rembg 模型不可用），不静默失败、不回退 AI。逐张维护 suite meta（`<outDir>/<素材组>.suite.json`），续跑只补缺失/失败的变体，**不照搬「同名即跳过」**。**AI 场景增强 = 可选开关默认关闭**（`aiSceneEnhance` + `provider` 双开关，启用才走付费 Ark 且带 maxReal=200 护栏）。真执行上限 200/次、关闭引擎重试。监控页 `/pod/suit`（顶栏「AI设计」→侧栏「套图场景生成」）：四目录卡 + 按素材组分组的「一套」进度 + 竞品参数面表单（图层前缀 / 对齐九值 / 缩放三值 / 保留画布 / PPI 自适应 / 使用图片尺寸 / 命名规则 / 模板选择模式 / SKU 样机开关）+ 变体开关 + AI 增强付费警示 |
 | 批量取消报活动 | ✅ **可用** | `POST /api/kiana/gamblers/marketing/enroll/cancel`，body `{enrollIds, cancelReason}`（默认原因「申报错了」）；真执行需 `confirm="CANCEL_ENROLL"`，上限 500/次。只读列活动：`enroll/list` |
 | 批量报活动 | ✅ **可用** | `POST /api/kiana/gamblers/marketing/enroll/submit`（semi 模式走 `/enroll/semi/submit`），body `{activityType, activityThematicId?, productList:[{productId, activityStock, activityEnrollPrivilegeType:0, sessionIds, skcList | siteInfoList:[{siteId,skcList}]}]}`；真执行需 `confirm="ENROLL_ACTIVITY"`，上限 200/次。⚠**报名会锁定价格/库存承诺**，`activityStock` 必须填真实值（不设默认） |
@@ -1601,24 +1601,49 @@ npm test -- --list       # 只看脚本清单，不执行
 
 配置落盘：`data\cutout\pull.json`（拉取）。
 
-> 「**提示词来源**」（预设 / Codex）与「**自动抠图（服务端）**」两行已从监控页下线：抠图固定走 Codex 看图反推，服务端不再自动跑图（`auto.json` / `preset.json` 均为关）。后端模块与路由保留但无页面入口。
+> 「**自动抠图（服务端）**」一行已从监控页下线：服务端不再自动跑图（`auto.json` 为关），抠图固定由你点「开始抠图」触发。后端模块与路由保留但无页面入口。
+>
+> 「**口径**」下拉决定产物是哪种图，见 [第 7 节](#7-两种口径满版印刷面板-vs-去背景商品图)。
 
 ---
 
-### 7. 想改提示词，改哪里
+### 7. 两种口径：满版印刷面板 vs 去背景商品图
+
+控制条「**口径**」下拉切这两个。**它们是两个不同的产物，不是同一个任务的松紧差别**——选错口径不报错，只会安静地给出另一张图，所以做成显式选择而不是猜。
+
+| | `panel` 满版印刷面板 | `codex` 去背景商品图（默认） |
+|---|---|---|
+| 产物 | 一张**印刷稿**（可直接送印） | 一张**商品图**（主图/详情页用） |
+| 取景 | 只取商品上**印着图案文字的那一块面板** | **整个商品主体** |
+| 透视 | 梯形透视/倾斜/布面弯曲 → 矫正为四角方正的平视矩形 | 只提「变形斜置的部分校正」 |
+| 剔除 | 商品其它面、拉链、提手、包边、接缝 + 整个拍摄环境 | 背景、床品、家具、墙面、地板、道具、手、人物 |
+| 底色 | 从受光均匀处取样，**同一底色连续铺满画布四边和四角** | **纯白底**（优先） |
+| 白边 | **无白边、全幅满版** | 四边留少量干净留白 |
+| 文件 | `server\cutout\ask-panel.txt` + `server\cutout\prompt-panel.txt` | `server\cutout\ask-template.txt` + `server\cutout\prompt-template.txt` |
+
+**怎么选**：要送印刷厂/做 POD 印花 → `panel`；要商品主图/白底图 → `codex`。
+
+**为什么是两个口径而不是一个**：`panel` 要求「只取一块面板、铺满无白边」，`codex` 要求「取整个商品、居中留白、白底」——这两组要求在提示词里直接互相矛盾，塞进同一个模板只会互相稀释。历史上曾把模板写成「满版平铺」，结果床、家具、地板全被写进提示词（见 `933ed5f`）；也曾在「去背景」口径下想要印刷稿，拿到的是白底整箱图。所以分开，各自一套话术 + 模板。
+
+> 口径选择存 `localStorage`（键 `cutout_prompt_mode`），刷页面不重置。任务配置里的「提示词来源」同样有 `panel` 可选；两处一致。
+
+---
+
+### 8. 想改提示词，改哪里
 
 | 想改什么 | 改哪里 |
 |---|---|
 | **给 GPT 的反推指令**（默认文案） | `server\cutout\ask-template.txt` —— 改这个文件，监控页和任务都跟着变 |
 | 给 GPT 的反推指令（一次性覆盖） | 任务中心（Temu → 店铺管理 → 某店铺卡片 → 功能中心 → 任务 tab「自动抠图」）配置里的「给 GPT 的反推指令」，**优先于文件** |
-| **最终发给豆包的提示词骨架** | `server\cutout\prompt-template.txt`（`{{DETAIL}}` = GPT 反推出的商品描述，`{{BACKGROUND}}` = 背景口径） |
+| **最终发给豆包的提示词骨架** | 按口径分两份：去背景商品图 → `server\cutout\prompt-template.txt`；满版印刷面板 → `server\cutout\prompt-panel.txt`（`{{DETAIL}}` = Codex 反推出的面板描述） |
+| **问 Codex 的话（反推指令）** | 同样分两份：`server\cutout\ask-template.txt` / `server\cutout\ask-panel.txt`。任务配置里的「给 GPT 的反推指令」可一次性覆盖（两种口径都吃这个覆盖） |
 | 商品名 | 任务配置里的「商品名」（填进 `{{SUBJECT}}`） |
 
 **注意**：演练出的提示词会落档并**被真执行复用**，所以改了反推指令（或模板）之后，**要重新演练一次**，真执行才会用上新文案。
 
 ---
 
-### 8. 完整验收清单（照着勾）
+### 9. 完整验收清单（照着勾）
 
 | # | 步骤 | 判定标准 | 结果 |
 |---|---|---|---|
@@ -1633,10 +1658,12 @@ npm test -- --list       # 只看脚本清单，不执行
 | 9 | （可选）图源登录后「立即拉取待整理图片」 | 出现拉取结果行 + 列表新增图 | ☐ |
 | 10 | 行「重抠」 | 产物被重跑（不会被跳过） | ☐ |
 | 11 | 点「立即检查」 | 「上次检查」时间刷新 | ☐ |
+| 12 | 「口径」切到**满版印刷面板** → 演练看一眼提示词 | 提示词里出现「只提取…面板」「铺满画布四边和四角」「无白边」，且**没有**「商品居中」「纯白」 | ☐ |
+| 13 | 「口径」切回**去背景商品图** → 再演练 | 提示词回到「去掉背景」「商品居中」「背景为纯色」 | ☐ |
 
 ---
 
-### 9. 故障排查速查
+### 10. 故障排查速查
 
 | 现象 | 最可能原因 | 处理 |
 |---|---|---|
@@ -1649,11 +1676,13 @@ npm test -- --list       # 只看脚本清单，不执行
 | 失败原因写「同名主干不同扩展名…」 | 同一个主干有两张图（如 `A.jpg` 与 `A.png`） | 改名（加 `-1`/`-2`）后重跑 |
 | 产物是白底但我想要透明底 | 豆包网页版出不了 alpha（见第 3 节实测） | 这套通道做不到；需要换路线 |
 | 改了提示词但出图没变化 | 真执行复用的是已落档的提示词 | **重新演练一次**，再真执行 |
+| 产物是白底整箱图，但我要的是满版印花稿 | 「口径」还在**去背景商品图** | 控制条「口径」切到**满版印刷面板**再抠 |
+| 出来的提示词里有「商品居中」「纯白」 | 同上（那是 `codex` 口径的模板） | 切到 `panel`；或检查任务配置的「提示词来源」是不是被设成了 `codex` |
 | 想清掉旧结果重来 | —— | 删 `data\cutout\out` 里的对应 `<主干>.png`，再「重抠」或点「真执行」 |
 
 ---
 
-### 10.（可选）技术自检
+### 11.（可选）技术自检
 
 日常操作**不需要**这些；只在「怀疑功能有问题」时跑：
 

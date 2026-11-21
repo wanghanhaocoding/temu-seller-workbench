@@ -60,6 +60,7 @@ const {
   generators, buildCutoutPrompt, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
   resolveOptions, backgroundFromEvidence, IMAGE_EXTS, REAL_MAX, PROBE_EVIDENCE,
   ASK_TEMPLATE_FILE, readAskTemplate, buildAsk, composeCutoutAsk,
+  PANEL_ASK_FILE, PANEL_TEMPLATE_FILE, readPanelAsk, readPanelTemplate,
 } = await import('../server/cutout-task.mjs');
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
 
@@ -117,7 +118,7 @@ assertOk('不声明 sleepMs（D-EXEC-2）', def.sleepMs === 0, String(def.sleepM
 const fieldOf = (n) => (def.fields ?? []).find((f) => f.name === n);
 assertOk('provider 默认 = doubao-web（免费通道）', fieldOf('provider')?.default === 'doubao-web', String(fieldOf('provider')?.default));
 assertOk('inputDir 带 check:\'dir\'（前端「校验目录」按钮）', fieldOf('inputDir')?.check === 'dir');
-assertOk('promptMode 四态含 preset 与 reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'preset,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
+assertOk('promptMode 五态含 preset / panel / reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'preset,panel,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
 assertOk('导出面齐全（计划点名要求值级断言可执行）', [
   ['resolveOptions', typeof resolveOptions],
   ['CUTOUT_TEMPLATE', typeof CUTOUT_TEMPLATE],
@@ -162,6 +163,33 @@ assertOk('askPrompt 字段为 textarea 并提示留空', fieldOf('askPrompt')?.t
 // 商品名此前被 resolveOptions 丢掉，永远只填「商品」（既有 bug，顺手修）
 assertOk('resolveOptions 归一化 subject', resolveOptions({ subject: ' 收纳箱 ' }).subject === '收纳箱' && resolveOptions({}).subject === '商品');
 assertOk('页面上的商品名真进了提示词', buildCutoutPrompt({ template: '保留{{SUBJECT}}主体', subject: resolveOptions({ subject: '床品' }).subject }).includes('保留床品主体'));
+
+/* ── T2d panel 口径：满版印刷面板（与 codex 口径是两个产物，不是松紧差别）── */
+console.log('\n=== T2d panel 口径（满版印刷面板）===');
+// 这一节守的是「两个口径必须真的分开」：只要任一份文件/兜底常量漂成另一口径的措辞，
+// 用户拿到的就不是自己要的那张图，而且不报错、只是安静地出错图。
+const panelAskText = readPanelAsk();
+const panelTemplateText = readPanelTemplate();
+assertOk('panel 反推指令来自 ask-panel.txt', panelAskText === fs.readFileSync(PANEL_ASK_FILE, 'utf8').trim());
+assertOk('panel 正向模板来自 prompt-panel.txt', panelTemplateText === fs.readFileSync(PANEL_TEMPLATE_FILE, 'utf8').trim());
+assertOk('panel 话术要的是满版平面图', /满版平面图/.test(panelAskText));
+assertOk('panel 话术点名只取印字那块面板', /印着图案或文字的那一块面板/.test(panelAskText));
+assertOk('panel 话术要求透视矫正', /透视/.test(panelAskText));
+assertOk('panel 话术要求底色铺满四角', /铺满/.test(panelAskText));
+assertOk('panel 模板输出满版平面图（不是商品图）', /满版印刷平面图/.test(panelTemplateText));
+assertOk('panel 模板明确无白边', /无白边/.test(panelTemplateText));
+assertOk('panel 模板要求底色铺满四边和四角', /铺满画布四边和四角/.test(panelTemplateText));
+assertOk('panel 模板要求矫正透视（梯形透视→方正）', /梯形透视/.test(panelTemplateText));
+assertOk('panel 模板不要求商品居中留白（那是 codex 口径）', !/商品居中/.test(panelTemplateText));
+assertOk('resolveOptions(panel) 取到面板模板', resolveOptions({ promptMode: 'panel' }).template === panelTemplateText);
+assertOk('resolveOptions(panel) 话术默认切到面板指令', buildAsk({ mode: 'panel' }).includes('满版平面图') && !buildAsk({ mode: 'panel' }).includes('我要把商品主体抠出来'));
+assertOk('buildAsk 默认（codex）没被 panel 污染', buildAsk({}).includes('商品主体'));
+assertOk('composeCutoutAsk(panel) 仍注入 {{SUBJECT}}', composeCutoutAsk({ subject: '收纳箱', mode: 'panel' }).includes('收纳箱'));
+assertOk('codex 口径的模板与话术分毫未动', resolveOptions({}).template.includes('去掉背景') && readAskTemplate().includes('商品主体'));
+assertOk('显式 promptTemplate 仍优先于口径默认', resolveOptions({ promptMode: 'panel', promptTemplate: 'CUSTOM' }).template === 'CUSTOM');
+assertOk('panel 留空 askPrompt 时不落到 codex 默认', !buildAsk({ mode: 'panel' }).includes('我要把商品主体抠出来'));
+// 品类段照旧拼在面板话术后面（面板图同样有品类差异）
+assertOk('panel 也拼品类专项段', composeCutoutAsk({ mode: 'panel', category: { name: '地垫', instruction: '圆角' } }).includes('圆角'));
 
 /* ── T2c 豆包真执行的实现契约（源码级，不联网、不跑浏览器）── */
 console.log('\n=== T2c 豆包真执行实现契约 ===');
