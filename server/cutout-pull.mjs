@@ -20,7 +20,8 @@ import path from 'node:path';
 import { pullOrders } from './taojin-pull.mjs';
 import { ORDER_STATUS, PENDING_STATUS } from './taojin-client.mjs';
 import { taojinStatus, ensureTaojinBrowser, connect, TAOJIN_ORDER_URL } from './taojin-web.mjs';
-import { DEFAULT_IN_DIR } from './cutout-task.mjs';
+import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR } from './cutout-task.mjs';
+import { recordSkcPulled, skcRegistrySummary } from './cutout-skc.mjs';
 
 /** 配置文件。CUTOUT_PULL_CONFIG 可覆盖路径（与 TEMU_DB_PATH / AI_CONFIG_PATH 同一个理由：
  *  验证脚本必须能把配置写到临时文件，否则一跑就把使用者真实的开关/间隔改掉）。 */
@@ -139,10 +140,19 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
     const r = await pullOrders({
       orderStatus: cfg.orderStatus,
       outDir: DEFAULT_IN_DIR,
+      // 产物目录：判「这个 SKC 抠过没」要看 out/，收件目录里当然没有产物
+      productDir: DEFAULT_OUT_DIR,
       maxOrders,
       download: true,
+      skipExisting: true,
       onProgress: step,
     });
+    // SKC 登记：一个 SKC 一张图，后续同 SKC 的订单直接复用产物
+    const skcRec = recordSkcPulled((r.index?.images ?? []).map((im) => ({
+      skcId: im.skcId,
+      sourceFile: im.file,
+      orderNos: (im.orders ?? []).map((o) => o.orderNo ?? o.orderId),
+    })));
     const result = {
       at: new Date().toISOString(),
       reason,
@@ -151,13 +161,17 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
       imageCount: r.index?.imageCount ?? 0,
       downloaded: r.index?.downloaded ?? 0,
       failed: r.index?.failed ?? 0,
+      reused: r.index?.reused ?? 0,
+      present: r.index?.present ?? 0,
+      skcTotal: skcRec.total,
+      skc: skcRegistrySummary(DEFAULT_OUT_DIR),
       dir: path.relative(process.cwd(), path.resolve(DEFAULT_IN_DIR)).replace(/\\/g, '/'),
     };
     state.lastAt = result.at;
     state.lastResult = result;
     state.lastError = null;
     persist();
-    step(`完成：订单 ${result.orderCount} 条 → 图 ${result.imageCount} 张（成功 ${result.downloaded}）`);
+    step(`完成：订单 ${result.orderCount} 条 → 图 ${result.imageCount} 张（新下 ${result.downloaded}，跳过 ${result.reused + result.present}：已有产物 ${result.reused} / 已有输入 ${result.present}）`);
     return { ok: true, ...result };
   } catch (e) {
     state.lastAt = new Date().toISOString();

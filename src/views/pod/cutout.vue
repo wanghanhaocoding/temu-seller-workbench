@@ -57,12 +57,15 @@
         >
           <a-select-option v-for="m in (pull.intervals || [5, 15, 30, 60])" :key="m" :value="m">每 {{ m }} 分钟</a-select-option>
         </a-select>
-        <span class="hint">拉进收件目录后由本页定时抠图（页面开着才会自动抠）</span>
+        <span class="hint">
+          拉进收件目录后由本页定时抠图（页面开着才会自动抠）
+          <template v-if="pull.skc && pull.skc.total">｜SKC 已收录 {{ pull.skc.total }} 个，其中 {{ pull.skc.cut }} 个已出图（同 SKC 复用，不重复拉）</template>
+        </span>
       </a-space>
       <div class="hint" style="margin-top: 6px">
         <template v-if="pulling">{{ pull.progress || '正在拉取…' }}</template>
         <template v-else-if="pull.lastError">上次拉取失败：{{ pull.lastError }}</template>
-        <template v-else-if="pull.lastResult">上次拉取 {{ (pull.lastResult.at || '').slice(0, 19).replace('T', ' ') }}：订单 {{ pull.lastResult.orderCount }} 条 → 图 {{ pull.lastResult.imageCount }} 张（成功 {{ pull.lastResult.downloaded }}，失败 {{ pull.lastResult.failed }}）</template>
+        <template v-else-if="pull.lastResult">上次拉取 {{ (pull.lastResult.at || '').slice(0, 19).replace('T', ' ') }}：订单 {{ pull.lastResult.orderCount }} 条 → 图 {{ pull.lastResult.imageCount }} 张（新下 {{ pull.lastResult.downloaded }}<template v-if="pull.lastResult.reused || pull.lastResult.present">，跳过 {{ (pull.lastResult.reused || 0) + (pull.lastResult.present || 0) }}：已有产物 {{ pull.lastResult.reused || 0 }} / 已有输入 {{ pull.lastResult.present || 0 }}</template><template v-if="pull.lastResult.failed">，失败 {{ pull.lastResult.failed }}</template>）</template>
         <template v-else>还没拉过；点「立即拉取待整理图片」试一次</template>
       </div>
     </a-card>

@@ -198,6 +198,44 @@ export function groupSourcesBySkc(orders = []) {
 }
 
 /**
+ * 一个 SKC 在「收件目录 / 产物目录」里已经有什么。
+ *
+ * 命名约定（本模块自己定的，别处不要另起一套）：
+ *   · 输入   `SKC<id><ext>`   —— ext 取自实际 URL，同 SKC 多次拉取可能不同
+ *   · 产物   `SKC<id>.png`    —— 抠图产物，主干 = 输入主干
+ * 所以「抠过没」要去**产物目录**看，「拉过没」看收件目录有没有同主干的输入。
+ *
+ * ⚠ 两个目录必须分开传：拉取写的是收件目录，产物在另一个目录。只传一个目录
+ *   会让「已抠过」永远判不出来（实测踩过：in/ 里当然没有 out/ 的产物）。
+ *
+ * @param {string} inDir 收件目录（待抠的输入）
+ * @param {string|null} [productDir=inDir] 产物目录；不传就认为同一个
+ * @param {string|number} skcId
+ * @returns {{input:string|null, product:string|null}}
+ */
+export function skcFilesIn(inDir, productDir, skcId) {
+  const id = String(skcId ?? '').trim();
+  if (!id) return { input: null, product: null };
+  const list = (d) => {
+    try {
+      const abs = path.resolve(d);
+      return fs.existsSync(abs) ? fs.readdirSync(abs) : [];
+    } catch {
+      return [];
+    }
+  };
+  const inFiles = list(inDir);
+  const productFiles = list(productDir ?? inDir);
+  const product = `SKC${id}.png`;
+  const prefix = `SKC${id}.`;
+  return {
+    input: inFiles.find((f) => f.startsWith(prefix) && f.toLowerCase() !== product.toLowerCase()) ?? null,
+    // 产物也算一种「输入已在」：有产物必然有过输入，别把两种情况报混
+    product: productFiles.includes(product) ? product : null,
+  };
+}
+
+/**
  * 拉取指定状态的订单并下载图片。
  *
  * @param {object} opts
@@ -205,6 +243,8 @@ export function groupSourcesBySkc(orders = []) {
  * @param {string} [opts.outDir=LAST_PULL_DIR]
  * @param {number} [opts.maxOrders=200] 上限，防止状态传错时无声拉爆
  * @param {boolean} [opts.download=true] 只列清单不下图时设 false
+ * @param {boolean} [opts.skipExisting=true] **跨次**跳过：已有产物的 SKC 不再下一遍
+ * @param {string|null} [opts.productDir] 产物目录（判「这个 SKC 抠过没」用；不传 = 就当和 outDir 同一个）
  * @param {(msg:string)=>void} [opts.onProgress]
  */
 export async function pullOrders({
@@ -212,6 +252,8 @@ export async function pullOrders({
   outDir = LAST_PULL_DIR,
   maxOrders = 200,
   download: doDownload = true,
+  skipExisting = true,
+  productDir = null,
   onProgress = () => {},
 } = {}) {
   const dir = ensureDir(outDir);
@@ -237,6 +279,26 @@ export async function pullOrders({
   // ── 2) 收集图源并按 SKC 去重（实现见 groupSourcesBySkc，导出以便单测）─────
   const byKey = groupSourcesBySkc(capped);
   onProgress(`${capped.length} 条订单 → ${byKey.size} 张不同的图（去重后）`);
+
+  // ── 2b) 跨次跳过：这个 SKC 以前拉过/抠过吗 ─────────────────
+  // 单次去重只挡「同一轮里重复上传」，挡不住「上一轮拉过的这轮再拉一遍」。
+  // 印刷生产图按 SKC 一商品一值、同 SKC 的字节完全相同，所以重拉纯属浪费，
+  // 更糟的是它会把已抠好的产物对应的输入重新写一遍、让人重抠。
+  //   · 已有产物 → reused（同 SKC 复用那张图，后续订单直接用）
+  //   · 只有输入 → present（输入还在，等抠；不重下）
+  // 没有 SKC 的（订单级 SKC 不可靠、回退 objectKey 那群）不敢跳 —— 没有稳定名字可判。
+  const skipped = { reused: 0, present: 0 };
+  if (skipExisting) {
+    for (const [groupKey, s] of byKey) {
+      if (s.skcId == null) continue;
+      const have = skcFilesIn(dir, productDir ?? dir, s.skcId);
+      if (have.product) { s.skip = 'reused'; skipped.reused += 1; }
+      else if (have.input) { s.skip = 'present'; skipped.present += 1; }
+    }
+    if (skipped.reused || skipped.present) {
+      onProgress(`跳过 ${skipped.reused} 个已有产物 + ${skipped.present} 个已有输入（SKC 跨次去重）`);
+    }
+  }
 
   // ── 3) 换 URL + 下载 ──────────────────────────
   const images = [];
@@ -267,12 +329,20 @@ export async function pullOrders({
       bytes: null,
       width: null,
       height: null,
-      status: 'pending',
+      // 跨次跳过的结果：reused = 已有产物（同 SKC 复用）/ present = 已有输入等抠
+      skip: s.skip ?? null,
+      status: s.skip ? s.skip : 'pending',
       error: null,
       orders: s.orders,
       originalFileName: s.originalFileName ?? null,
       pictureNo: s.pictureNo ?? null,
     };
+    if (s.skip) {
+      // 不下一遍图，也不去换 URL —— 目的就是不打第三方接口、不覆盖盘上已有的东西
+      onProgress(`跳过 ${i}/${byKey.size}：${file}（${s.skip === 'reused' ? '已有产物，同 SKC 复用' : '已有输入，等抠'}）`);
+      images.push(rec);
+      continue;
+    }
     try {
       let url = s.url;
       if (!url) url = await viewUrl(s.sceneCode, objectKey);
@@ -327,6 +397,9 @@ export async function pullOrders({
     imageCount: images.length,
     downloaded: images.filter((x) => x.status === 'ok').length,
     failed: images.filter((x) => x.status === 'failed').length,
+    // 跨次跳过分开计数：它们既不是「成功下载」也不是「失败」，混在一起会让人以为拉取不完整
+    reused: images.filter((x) => x.skip === 'reused').length,
+    present: images.filter((x) => x.skip === 'present').length,
     images,
   };
   fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(index, null, 2));

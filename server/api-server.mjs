@@ -45,6 +45,7 @@ import { DEFAULT_IN_DIR as SUIT_IN_DIR, DEFAULT_OUT_DIR as SUIT_OUT_DIR, DEFAULT
 import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
+import { skcRegistrySummary } from './cutout-skc.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { loadPreset, savePreset } from './cutout-preset.mjs';
@@ -1174,7 +1175,8 @@ const routes = {
 
   /** 拉取状态 + 淘金出海登录态（含 CDP 探测；单独一个端点，不拖慢常规巡检） */
   async 'GET /api/cutout/pull/status'() {
-    return { ...pullState(), taojin: await taojinStatus() };
+    // skc：SKC 登记表摘要（收录多少 / 其中多少个已出图）。现查磁盘，不信任表里存的状态。
+    return { ...pullState(), taojin: await taojinStatus(), skc: skcRegistrySummary(CUTOUT_OUT_DIR) };
   },
 
   /** 拉取设置：自动拉取开关 + 间隔（5/15/30/60 分钟） */

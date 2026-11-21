@@ -37,6 +37,7 @@ process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
 process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
+process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');
 delete process.env.ARK_API_KEY;
@@ -487,6 +488,51 @@ try {
   const multi = [{ id: 9, originalPurchaseOrderSn: 'X', productSkcId: 1, productName: 't',
     items: [{ productSkuId: 1, productionFiles: [{ objectKey: 'm1' }] }, { productSkuId: 2, productionFiles: [{ objectKey: 'm2' }] }] }];
   assertOk('SKC 去重：单订单多 SKC → 回退 objectKey（不误合）', groupSourcesBySkc(multi).size === 2, `实际 ${groupSourcesBySkc(multi).size}`);
+
+  // ── 跨次跳过：拉过/抠过的 SKC 不再拉一遍 ──
+  // 单次去重只挡「同一轮里重复上传」；挡不住「上一轮拉过的这轮再拉」。
+  // 印刷生产图按 SKC 一商品一值、同 SKC 字节完全相同，重拉纯属浪费，
+  // 更糟的是会把已抠好产物对应的输入重写一遍、让人重抠。
+  const { skcFilesIn } = await import('../server/taojin-pull.mjs');
+  const skcIn = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-in-'));
+  const skcOut = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-out-'));
+  assertOk('跨次跳过：空目录 → 输入产物都没有', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)) === JSON.stringify({ input: null, product: null }), JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  fs.writeFileSync(path.join(skcIn, 'SKC991.jpg'), 'x');
+  assertOk('跨次跳过：只有输入 → 报 input，不算抠过', skcFilesIn(skcIn, skcOut, 991).input === 'SKC991.jpg' && skcFilesIn(skcIn, skcOut, 991).product === null, JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  fs.writeFileSync(path.join(skcOut, 'SKC991.png'), 'x');
+  assertOk('跨次跳过：产物在产物目录 → 报 product（同 SKC 复用那张图）', skcFilesIn(skcIn, skcOut, 991).product === 'SKC991.png', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  assertOk('跨次跳过：产物不算输入（别把两种情况报混）', skcFilesIn(skcIn, skcOut, 991).input === 'SKC991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  assertOk('跨次跳过：不同 SKC 互不干扰', skcFilesIn(skcIn, skcOut, 992).product === null);
+  assertOk('跨次跳过：空 skcId 不炸', JSON.stringify(skcFilesIn(skcIn, skcOut, '')) === JSON.stringify({ input: null, product: null }));
+  // 这条是实测踩过的坑：只传一个目录时，收件目录里当然找不到产物目录里的产物，
+  // 于是「已抠过」永远判不出来、每轮都重拉。两个目录必须分开看。
+  assertOk('跨次跳过：产物目录不传 = 退回收件目录（语义明确，不猜）', skcFilesIn(skcIn, null, 991).product === null, JSON.stringify(skcFilesIn(skcIn, null, 991)));
+  assertOk('跨次跳过：目录不存在不炸', JSON.stringify(skcFilesIn(path.join(skcIn, 'nope'), skcOut, 991).input) === 'null');
+  fs.rmSync(skcIn, { recursive: true, force: true });
+  fs.rmSync(skcOut, { recursive: true, force: true });
+
+  // ── SKC 登记表 ──
+  // 产物在不在**不存表里**，每次现查磁盘：存了就会和「用户手动删了产物」打架，
+  // 出现「表里说抠过了但其实没有」的假绿。
+  const regDir = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-reg-'));
+  const outDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-out-'));
+  const skcMod = await import('../server/cutout-skc.mjs');
+  assertOk('登记表：初始为空', skcMod.loadSkcRegistry().skcs && Object.keys(skcMod.loadSkcRegistry().skcs).length === 0);
+  const r1 = skcMod.recordSkcPulled([{ skcId: 991, sourceFile: 'SKC991.jpg', orderNos: ['A', 'B'] }]);
+  assertOk('登记表：记一条 → total=1', r1.recorded === 1 && r1.total === 1, JSON.stringify(r1));
+  assertOk('登记表：firstSeenAt / orderNos 都在', !!skcMod.loadSkcRegistry().skcs['991'].firstSeenAt && JSON.stringify(skcMod.loadSkcRegistry().skcs['991'].orderNos) === JSON.stringify(['A', 'B']), JSON.stringify(skcMod.loadSkcRegistry().skcs['991']));
+  const before = skcMod.loadSkcRegistry().skcs['991'].firstSeenAt;
+  skcMod.recordSkcPulled([{ skcId: 991, sourceFile: 'SKC991.jpg', orderNos: ['C'] }]);
+  assertOk('登记表：再见同 SKC → firstSeenAt 不变、订单累加', skcMod.loadSkcRegistry().skcs['991'].firstSeenAt === before && skcMod.loadSkcRegistry().skcs['991'].orderNos.length === 3, JSON.stringify(skcMod.loadSkcRegistry().skcs['991'].orderNos));
+  assertOk('登记表：摘要现查磁盘（没产物 → cut=0）', skcMod.skcRegistrySummary(outDir2).cut === 0 && skcMod.skcRegistrySummary(outDir2).total === 1, JSON.stringify(skcMod.skcRegistrySummary(outDir2)));
+  fs.writeFileSync(path.join(outDir2, 'SKC991.png'), 'x');
+  assertOk('登记表：产物出现 → cut=1（不信任表里存的状态）', skcMod.skcRegistrySummary(outDir2).cut === 1, JSON.stringify(skcMod.skcRegistrySummary(outDir2)));
+  fs.rmSync(path.join(outDir2, 'SKC991.png'));
+  assertOk('登记表：产物被删 → 回到 pending（表不会假绿）', skcMod.skcRegistrySummary(outDir2).cut === 0, JSON.stringify(skcMod.skcRegistrySummary(outDir2)));
+  assertOk('登记表：空 skcId 不记', skcMod.recordSkcPulled([{ skcId: '', sourceFile: 'x' }]).recorded === 0);
+  assertOk('登记表：文件真的落盘了', fs.existsSync(path.join(TMP, 'skc.json')));
+  fs.rmSync(regDir, { recursive: true, force: true });
+  fs.rmSync(outDir2, { recursive: true, force: true });
 
   // 图源优先级：**商品实拍图**才是抠图输入；印刷稿（纯文字平面稿）只能当兵底。
   // 以前的实现反了，拉回来的是「BED LINENS」几个大字，根无法抠。
