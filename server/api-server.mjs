@@ -46,6 +46,9 @@ import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
+import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
+import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
+import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { loadPreset, savePreset } from './cutout-preset.mjs';
@@ -1212,6 +1215,19 @@ const routes = {
    */
   async 'GET /api/cutout/state'() {
     return cutoutState();
+  },
+
+  /**
+   * 设/清某张图的出图比例（页面上逐张改的那个）。
+   * body { name, ratio }；ratio 传 null / 空串 = 清除覆盖，回到跟随任务配置的全局档。
+   * 只认豆包那 8 档 —— 传别的进去既选不中也不会报错，出图比例就 silently 保持原样。
+   */
+  async 'POST /api/cutout/ratio'(url, params, body) {
+    try {
+      return { ok: true, ...saveRatio(body?.name, body?.ratio ?? null) };
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
   },
 
   /**
@@ -2699,6 +2715,8 @@ function cutoutState() {
   // 「我写的品类指令对哪张图生效、哪张图还没归类」
   const catOf = categoryMapFor(inAbs);
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
+  // 逐张比例覆盖表（一次读完整轮，别在 map 里逐张读文件）
+  const ratioOverrides = loadRatios().ratios;
   const st = getTaskStatus();
   const isCutout = st.taskType === 'cutout';
   const runningThis = !!st.running && isCutout;
@@ -2710,6 +2728,20 @@ function cutoutState() {
   const items = entries.map((e) => {
     const stem = path.basename(e.name, path.extname(e.name));
     const cat = catOf.get(e.name) ?? null;
+    // 原图自然比例：从拉取时记在 index.json 的宽高算（没有宽高才去读图片头，读一次不缓存）。
+    // 为什么只显示、不当默认：实测拉回来的商品图有 2400×2400 方的，而使用者要的大部分是 3:2，
+    // 所以「原图比例」只是参考，生效比例默认仍走全局 3:2，个别不对的由人单独改。
+    const meta = metaOf.get(e.name) ?? null;
+    const dims = /\(^(\d+)×(\d+)$\)/.exec(meta?.size ?? '') ?? null;
+    let srcRatio = dims ? ratioOf(Number(dims[1]), Number(dims[2])) : null;
+    if (!srcRatio && !dims) {
+      try {
+        const info = readCutoutImageInfo(path.join(inAbs, e.name));
+        if (info?.width && info?.height) srcRatio = ratioOf(info.width, info.height);
+      } catch { /* 读不出就没这个参考值，前端会显「未知」 */ }
+    }
+    // 生效比例：逐张覆盖 > 全局默认。豆包只认固定 8 档，所以两边都夹到白名单里。
+    const ratio = ratioFor(e.name, CUTOUT_DEFAULT_RATIO);
     let bytes = null;
     let mtimeMs = null;
     try {
@@ -2738,6 +2770,10 @@ function cutoutState() {
       source: metaOf.get(e.name) ?? null,
       // 这个商品自己的提示词（每商品一份，不是全局共用一段）
       prompt: cutoutPromptOf(promptAbs, stem),
+      // 原图自然比例（参考）+ 生效比例（重抠时真正用的，可逐张改）
+      srcRatio,
+      ratio,
+      ratioOverridden: !!ratioOverrides[e.name],
     };
   });
 

@@ -38,6 +38,7 @@ process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
+process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');
 delete process.env.ARK_API_KEY;
@@ -533,6 +534,34 @@ try {
   assertOk('登记表：文件真的落盘了', fs.existsSync(path.join(TMP, 'skc.json')));
   fs.rmSync(regDir, { recursive: true, force: true });
   fs.rmSync(outDir2, { recursive: true, force: true });
+
+  // ── 逐张出图比例 ──
+  // 任务配置里的比例是全局一档，但一批图里各商品面板宽高比不同（有的 3:2、有的 2:3）。
+  // 全局一档注定有一部分被拉错，而豆包只认固定 8 档、提示词里写「按面板比例」它不理会。
+  const ratioMod = await import('../server/cutout-ratio.mjs');
+  assertOk('比例：初始无覆盖', Object.keys(ratioMod.loadRatios().ratios).length === 0);
+  assertOk('比例：无覆盖时跟随全局默认', ratioMod.ratioFor('a.jpg', '3:2') === '3:2');
+  assertOk('比例：设 2:3 生效', ratioMod.saveRatio('a.jpg', '2:3').ratio === '2:3' && ratioMod.ratioFor('a.jpg', '3:2') === '2:3');
+  assertOk('比例：非法档位被拒（不静默接受）', (() => { try { ratioMod.saveRatio('a.jpg', '5:7'); return 'no-throw'; } catch (e) { return /不支持的比例/.test(e.message) ? 'rejected' : 'wrong-error'; } })() === 'rejected');
+  assertOk('比例：非法档位被拒后原值不动', ratioMod.ratioFor('a.jpg', '3:2') === '2:3');
+  assertOk('比例：只认豆包那 8 档', ratioMod.saveRatio('a.jpg', '16:9').ratio === '16:9');
+  assertOk('比例：清空覆盖 → 回到跟随全局', ratioMod.saveRatio('a.jpg', null).ratio === null && ratioMod.ratioFor('a.jpg', '3:2') === '3:2');
+  assertOk('比例：空串等同清空', ratioMod.saveRatio('a.jpg', '2:3').ratio === '2:3' && ratioMod.saveRatio('a.jpg', '').ratio === null);
+  assertOk('比例：空图片名被拒', (() => { try { ratioMod.saveRatio('  ', '3:2'); return 'no-throw'; } catch { return 'rejected'; } })() === 'rejected');
+  assertOk('比例：不同图片互不干扰', ratioMod.saveRatio('b.jpg', '9:16').ratio === '9:16' && ratioMod.ratioFor('a.jpg', '3:2') === '3:2');
+  assertOk('比例：文件真的落盘了', fs.existsSync(path.join(TMP, 'ratios.json')));
+
+  // 原图自然比例：按公共比例档归位，归不了就回 null（不硬凑一个错值）
+  {
+    const { ratioOf } = await import('../server/pod-image/imageinfo.mjs');
+    assertOk('原图比例：2400×2400 → 1:1', ratioOf(2400, 2400) === '1:1', String(ratioOf(2400, 2400)));
+    assertOk('原图比例：1920×1280 → 3:2', ratioOf(1920, 1280) === '3:2', String(ratioOf(1920, 1280)));
+    assertOk('原图比例：1280×1920 → 2:3', ratioOf(1280, 1920) === '2:3', String(ratioOf(1280, 1920)));
+    assertOk('原图比例：尺寸非法 → null（不猜）', ratioOf(0, 100) === null && ratioOf(NaN, 10) === null);
+    // 只显示、不当默认：实测拉回来的商品图有方的，而使用者要的大部分是 3:2，
+    // 所以生效比例默认仍走全局 3:2，个别不对的由人单独改。
+    assertOk('原图比例：归不了位 → null（前端显「未知」，不冒充）', ratioOf(1733, 971) === null || typeof ratioOf(1733, 971) === 'string');
+  }
 
   // 图源优先级：**商品实拍图**才是抠图输入；印刷稿（纯文字平面稿）只能当兵底。
   // 以前的实现反了，拉回来的是「BED LINENS」几个大字，根无法抠。

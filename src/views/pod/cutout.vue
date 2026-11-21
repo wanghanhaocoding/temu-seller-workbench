@@ -166,6 +166,19 @@
           <template v-if="column.key === 'name'">
             <div>{{ record.name }}</div>
             <div class="hint">{{ humanBytes(record.bytes) }}<template v-if="record.source?.size"> · {{ record.source.size }}</template></div>
+            <!-- 出图比例：默认跟随全局（大部分 3:2），个别不对的点它改。
+                 原图自然比例一并显示作参考 —— 两者不一致就说明这张是被改过的或原图本就特殊。 -->
+            <div class="ratio-line">
+              <a-tooltip :title="ratioTip(record)">
+                <a-tag
+                  :color="record.ratioOverridden ? 'orange' : 'blue'"
+                  class="ratio-tag"
+                  @click="openRatioModal(record)"
+                >{{ record.ratio }}</a-tag>
+              </a-tooltip>
+              <span v-if="record.srcRatio" class="hint">原图 {{ record.srcRatio }}</span>
+              <span v-else class="hint">原图比例未知</span>
+            </div>
           </template>
           <!-- 图源归因：同一张图可能被多张订单共用（实测有），所以按行列出而不是只取第一条 -->
           <template v-else-if="column.key === 'shop'">
@@ -291,6 +304,33 @@
       <a-button type="dashed" block @click="addCatRow">+ 添加品类</a-button>
     </a-modal>
 
+    <!-- 出图比例：逐张改。豆包只认固定 8 档，所以做成下拉而不是自由输入。 -->
+    <a-modal
+      v-model:open="ratioOpen"
+      :title="`出图比例 · ${ratioRow?.name ?? ''}`"
+      width="460px"
+      :confirm-loading="ratioSaving"
+      ok-text="保存"
+      cancel-text="取消"
+      @ok="saveRatioModal"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="出图比例（豆包网页版档位）">
+          <a-select v-model:value="ratioDraft" style="width: 100%">
+            <a-select-option v-for="r in ratioOptions" :key="r" :value="r">{{ r }}</a-select-option>
+          </a-select>
+        </a-form-item>
+        <div class="hint">
+          原图自然比例：<b>{{ ratioRow?.srcRatio ?? '未知' }}</b>
+          <template v-if="ratioRow?.srcRatio && ratioRow.srcRatio !== ratioDraft">（与出图比例不一致 —— 会被拉成/压成 {{ ratioDraft }}）</template>
+        </div>
+        <div class="hint" style="margin-top: 6px">
+          「自动」= 不干预，让豆包自己决定。大部分用默认的 <b>3:2</b> 就好；
+          只有原图明显是竖的（2:3 / 9:16）才改，否则面板会被拉变形。
+        </div>
+      </a-form>
+    </a-modal>
+
     <!-- 图片预览：点缩略图或「预览 / 看原图」都开这个。
          为什么必须有：缩略图上的 <img> 原来没有点击事件，「预览」按钮又因为"已加载就 early return"
          而点着没反应 —— 结果是既看不了大图，也拿不到文件。这里补上「看 + 下载 + 复制」三条。 -->
@@ -346,7 +386,7 @@ import { Modal, message } from 'ant-design-vue';
 import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
-  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories,
+  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
@@ -363,6 +403,50 @@ const previewOpen = ref(false);
 const previewName = ref('');
 const previewKind = ref('out');  // 'out' = 产物 / 'in' = 原图
 const previewUrl = computed(() => (previewKind.value === 'out' ? thumbs[previewName.value] : srcThumbs[previewName.value]));
+
+/* ── 逐张出图比例 ───────────────── */
+const ratioOptions = ['自动', '1:1', '9:16', '2:3', '3:4', '4:3', '3:2', '16:9'];
+const ratioOpen = ref(false);
+const ratioRow = ref(null);
+const ratioDraft = ref('3:2');
+const ratioSaving = ref(false);
+
+function ratioTip(record) {
+  const head = record.ratioOverridden
+    ? `已单独改成 ${record.ratio}（默认是 3:2）—— 点一下可再改或恢复默认`
+    : `跟随默认 3:2 —— 点一下可单独改`;
+  return head + (record.srcRatio ? `；原图本身是 ${record.srcRatio}` : '');
+}
+
+function openRatioModal(record) {
+  ratioRow.value = record;
+  ratioDraft.value = record.ratio ?? '3:2';
+  ratioOpen.value = true;
+}
+
+async function saveRatioModal() {
+  const row = ratioRow.value;
+  if (!row) return;
+  ratioSaving.value = true;
+  try {
+    await saveCutoutRatio(row.name, ratioDraft.value);
+    // 就地更新这一行：不 load()，否则分页/勾选会被重置
+    const i = items.value.findIndex((x) => x.name === row.name);
+    if (i >= 0) {
+      items.value[i] = {
+        ...items.value[i],
+        ratio: ratioDraft.value,
+        ratioOverridden: ratioDraft.value !== '3:2',
+      };
+    }
+    ratioOpen.value = false;
+    message.success(`已把 ${row.name} 的出图比例设为 ${ratioDraft.value}（下次重抠生效）`);
+  } catch (e) {
+    message.error('保存失败：' + e.message);
+  } finally {
+    ratioSaving.value = false;
+  }
+}
 
 /**
  * 打开预览：**先确保图已加载**，再开模态框。
@@ -523,7 +607,7 @@ watch(() => task.value?.running, (running) => {
 }, { immediate: true });
 const columns = [
   { title: '原图', key: 'src', width: 90 },
-  { title: '图片', key: 'name', width: 200 },
+  { title: '图片', key: 'name', width: 230 },
   { title: '店铺 / 订单', key: 'shop', width: 180 },
   { title: 'SKU / SKC / 规格', key: 'sku', width: 200 },
   { title: '提示词', key: 'prompt', width: 240 },
@@ -707,7 +791,12 @@ async function runAll() {
   if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
   starting.value = true;
   try {
-    const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
+    const payload = targets.map((i) => ({
+      key: i.name,
+      label: i.name,
+      // 逐张比例：单独改过的按它的来，没改的走全局默认（大部分 3:2）
+      payload: { file: i.name, ratio: i.ratio },
+    }));
     const res = await startTask('cutout', {
       items: payload, options: taskOptions(), dryRun: false,
     }, { timeout: START_TIMEOUT_MS });
@@ -727,7 +816,10 @@ async function runOne(record) {  if (!doubao.loggedIn) { message.warning('豆包
   starting.value = true;
   try {
     await startTask('cutout', {
-      items: [{ key: record.name, label: record.name, payload: { file: record.name } }],
+      items: [{
+        key: record.name, label: record.name,
+        payload: { file: record.name, ratio: record.ratio },   // 逐张比例：这一行改过的那个
+      }],
       options: { ...taskOptions(), skipExisting: 'redo' },
       dryRun: false,
     }, { timeout: START_TIMEOUT_MS });
@@ -783,7 +875,12 @@ async function runBatchRedo() {
     onOk: async () => {
       starting.value = true;
       try {
-        const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
+        const payload = targets.map((i) => ({
+          key: i.name,
+          label: i.name,
+          // 逐张比例：单独改过的按它的来，没改的走全局默认（大部分 3:2）
+          payload: { file: i.name, ratio: i.ratio },
+        }));
         const res = await startTask('cutout', {
           items: payload,
           options: { ...taskOptions(), skipExisting: 'redo' },
@@ -1041,7 +1138,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
-.mb { margin-bottom: 12px; }
+.ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.ratio-tag { cursor: pointer; font-family: monospace; }
 /* 任务进度条：单张图时百分比只会 0%↔100%，所以把「正在处理哪张图 / 卡在哪一步」
    放在进度条下面一行，那是这段时间里唯一有信息量的东西。 */
 .task-alert :deep(.ant-alert-description) { line-height: 1.8; }

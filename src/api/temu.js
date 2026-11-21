@@ -500,6 +500,11 @@ export function fetchCutoutSource(name) {
   return http.get('/api/cutout/state', { params: { src: name }, responseType: 'blob' });
 }
 
+/** 设/清某张图的出图比例。ratio 传 null/'' = 清除覆盖，回到跟随全局默认（3:2） */
+export function saveCutoutRatio(name, ratio) {
+  return http.post('/api/cutout/ratio', { name, ratio });
+}
+
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
 export function fetchCutoutCategories() {
   return http.get('/api/cutout/categories');

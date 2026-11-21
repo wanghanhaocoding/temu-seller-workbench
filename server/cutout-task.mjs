@@ -363,6 +363,9 @@ registerTask({
   async runItem({ item, options, dryRun, engine }) {
     const cfg = resolveOptions(options);
     const src = item.payload?.path ?? path.join(path.resolve(cfg.inputDir), item.payload?.file ?? String(item.key));
+    // 逐张出图比例：payload 里带了就用它的（页面上单独改过的那种），否则跟随任务配置的全局档。
+    // 为什么值得逐张：一批图里各商品面板宽高比不同（有的 3:2、有的 2:3），全局一档注定有一部分被拉错。
+    const ratio = item.payload?.ratio || cfg.ratio;
     if (!fs.existsSync(src)) return { ok: false, message: `输入图不存在：${rel(src)}` };
 
     const basename = path.basename(src, path.extname(src));
@@ -437,7 +440,7 @@ registerTask({
     const t0 = Date.now();
     const r = await gen({
       imagePath: src, prompt, outDir: absOut, basename,
-      ratio: cfg.ratio,
+      ratio,
       onStep: (s) => engine?.note?.(`豆包：${s}`),
     });
     const ms = r?.ms ?? (Date.now() - t0);
