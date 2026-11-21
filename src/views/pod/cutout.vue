@@ -84,40 +84,6 @@
         </a-button>
         <span v-if="lastChecked" class="hint">上次检查 {{ lastChecked }}</span>
       </a-space>
-      <div style="margin-top: 8px">
-        <a-space wrap>
-          <span>提示词来源：</span>
-          <a-switch :checked="preset.enabled" checked-children="预设" un-checked-children="Codex" @change="onPresetEnabledChange" />
-          <a-button size="small" @click="openPresetModal">
-            编辑预设提示词<span v-if="preset.prompt" class="hint">（{{ preset.prompt.length }} 字）</span>
-          </a-button>
-          <span class="hint">
-            <template v-if="preset.enabled">用你填的这段话直接出图，<b>不调 Codex</b>（快、且每次措辞一致；页面抠图与服务端自动抠图都走它）</template>
-            <template v-else>关着 = 照旧让 Codex 看图反推商品描述</template>
-          </span>
-        </a-space>
-      </div>
-      <div style="margin-top: 8px">
-        <a-space wrap>
-          <span>自动抠图（服务端）：</span>
-          <a-switch :checked="auto.enabled" checked-children="自动" un-checked-children="仅手动" @change="onAutoCutChange" />
-          <a-input-number
-            :value="auto.maxPerCycle"
-            :min="1"
-            :max="auto.maxPerCycleLimit || 200"
-            :disabled="!auto.enabled"
-            addon-before="每轮"
-            addon-after="张"
-            style="width: 190px"
-            @change="onAutoMaxChange"
-          />
-          <span class="hint">
-            <template v-if="auto.lastError">{{ auto.lastError }}</template>
-            <template v-else-if="auto.lastResult">上次自动：{{ (auto.lastResult.at || '').slice(11, 19) }} 完成 {{ auto.lastResult.count }} 张（成功 {{ auto.lastResult.ok }}，失败 {{ auto.lastResult.failed }}）</template>
-            <template v-else>默认关；打开后服务端发现未出图的图会自动跑（豆包窗口会跳到前台）</template>
-          </span>
-        </a-space>
-      </div>
     </a-card>
 
     <!-- 任务进度（有抠图任务在跑/刚跑完时显示） -->
@@ -262,7 +228,7 @@
       <a-alert type="info" show-icon message="怎么生效" style="margin-bottom: 14px">
         <template #description>
           抠图时按<b>订单规格</b>（如「收纳箱25cm * 25cm * 35cm」）识别品类：命中关键词，就把这段要求拼到 Codex 反推指令后面，优先级高于通用指令。
-          页面抠图和<b>服务端自动抠图</b>都走这套；没匹配到品类的图，仍用原来的通用反推指令。
+          没匹配到品类的图，仍用原来的通用反推指令。
         </template>
       </a-alert>
       <div v-for="(c, i) in catDraft" :key="i" class="cat-row">
@@ -289,32 +255,6 @@
         />
       </div>
       <a-button type="dashed" block @click="addCatRow">+ 添加品类</a-button>
-    </a-modal>
-
-    <!-- 预设提示词编辑器：开关拨到「预设」时直接用这段话，整链路不调 Codex -->
-    <a-modal
-      v-model:open="presetModalOpen"
-      title="预设提示词"
-      width="760"
-      :confirm-loading="presetSaving"
-      ok-text="保存"
-      cancel-text="取消"
-      @ok="savePresetModal"
-    >
-      <a-alert type="info" show-icon message="怎么生效" style="margin-bottom: 14px">
-        <template #description>
-          控制条「提示词来源」拨到<b>预设</b>时，抠图就<b>直接用这段话</b>，不再让 Codex 看图反推。
-          每张图用的是同一段话，所以商品之间的差异（型号、尺寸、印花内容）得由你自己写进这段话里。
-          页面抠图和<b>服务端自动抠图</b>共用这一份；改动对下次抠图生效，不影响已出图的产物。
-        </template>
-      </a-alert>
-      <a-textarea
-        v-model:value="presetDraft"
-        :rows="12"
-        :maxlength="20000"
-        show-count
-        placeholder="生成图片：请以我提供的图片为唯一视觉参考，把画面中的商品主体完整抠出来，只保留商品本身，去掉背景、桌面、墙面与拍摄环境……完整保留造型、比例、结构与表面印花（印花文字逐字给出、不改字不改色）……商品居中，背景为纯白、干净无杂色。可用 {{SUBJECT}} 表示商品名。"
-      />
     </a-modal>
 
     <!-- 提示词全文：最终提示词（留档）+ 拼进反推指令的品类要求 -->
@@ -351,8 +291,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
-  runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus, saveCutoutAutoSettings,
-  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutPreset,
+  runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
+  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
@@ -393,7 +333,7 @@ const pull = reactive({ enabled: true, intervalMinutes: 15, intervals: [5, 15, 3
 const pullInterval = ref(15);
 const pullStatus = ref(0);
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令
- *  （页面抠图与服务端自动抠图共用同一份配置，见 server/cutout-categories.mjs） */
+ *  （见 server/cutout-categories.mjs） */
 const categories = ref([]);
 const catModalOpen = ref(false);
 const catSaving = ref(false);
@@ -403,14 +343,6 @@ const catDraft = ref([]);
 /** 「全文」弹窗：正在看的那一行（最终提示词 + 拼进反推指令的品类要求） */
 const promptModalOpen = ref(false);
 const promptRow = ref(null);
-/** 服务端自动抠图状态（开关/每轮上限/上次结果） */
-const auto = reactive({ enabled: true, maxPerCycle: 20, maxPerCycleLimit: 200, lastRunAt: null, lastResult: null, lastError: null });
-/** 预设提示词：开着就用这段、不调 Codex（页面抠图与服务端自动抠图共用，见 server/cutout-preset.mjs） */
-const preset = reactive({ enabled: false, prompt: '' });
-const presetModalOpen = ref(false);
-const presetSaving = ref(false);
-/** 编辑器里的提示词副本：改到一半取消不该影响已保存的那份 */
-const presetDraft = ref('');
 
 const hasWork = computed(() => counts.pending > 0 || counts.failed > 0);
 const columns = [
@@ -551,8 +483,6 @@ async function poll() {
       pullStatus.value = st.pull.orderStatus ?? pullStatus.value;
       pulling.value = !!st.pull.running;
     }
-    if (st.auto) Object.assign(auto, st.auto);
-    if (st.preset) Object.assign(preset, st.preset);
     task.value = st.task ?? null;
     lastChecked.value = new Date().toLocaleTimeString();
     syncThumbs();
@@ -574,8 +504,7 @@ async function poll() {
   }
 }
 
-/** promptMode：默认 codex（看图反推提示词 → 出图 → 落档，一次做完）
- *  预设提示词开关开着 → preset：整段用自己的话，不调 Codex
+/** promptMode：固定 codex（看图反推提示词 → 出图 → 落档，一次做完）
  *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
 function taskOptions() {
   return {
@@ -583,7 +512,7 @@ function taskOptions() {
     inputDir: dirs.inputDir,
     outDir: dirs.outDir,
     promptDir: dirs.promptDir,
-    promptMode: preset.enabled ? 'preset' : 'codex',
+    promptMode: 'codex',
     skipExisting: 'skip',
   };
 }
@@ -782,28 +711,6 @@ async function onPullStatusChange(v) {
   }
 }
 
-async function onAutoCutChange(v) {
-  try {
-    await saveCutoutAutoSettings({ enabled: v });
-    auto.enabled = v;
-    message.success(v ? '已开启服务端自动抠图（豆包窗口会跳到前台，关掉页面也会跑）' : '已关闭服务端自动抠图');
-  } catch (e) {
-    message.error('保存设置失败：' + e.message);
-    auto.enabled = !v;
-  }
-}
-
-async function onAutoMaxChange(v) {
-  const n = Math.max(1, Math.min(auto.maxPerCycleLimit || 200, Number(v) || 20));
-  try {
-    await saveCutoutAutoSettings({ maxPerCycle: n });
-    auto.maxPerCycle = n;
-    message.success('自动抠图每轮上限已改为 ' + n + ' 张');
-  } catch (e) {
-    message.error('保存设置失败：' + e.message);
-  }
-}
-
 function copyText(text) {
   if (!text) return;
   navigator.clipboard?.writeText(text).then(
@@ -852,7 +759,7 @@ async function saveCatModal() {
     const r = await saveCutoutCategories(payload);
     categories.value = r?.categories ?? [];
     catModalOpen.value = false;
-    message.success(`已保存 ${categories.value.length} 个品类（下次抠图生效；服务端自动抠图同样生效）`);
+    message.success(`已保存 ${categories.value.length} 个品类（下次抠图生效）`);
     await poll();   // 品类标签要按新库重新识别一遍
   } catch (e) {
     message.error('保存失败：' + e.message);
@@ -863,48 +770,6 @@ async function saveCatModal() {
 /** 命中词预览用：与后端 normalizeKeywords 同一套分隔符，避免「看到的」和「生效的」不一致 */
 const splitKeywords = (t) => String(t ?? '').split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean);
 
-/* ── 预设提示词：开关开着就用这段，不调 Codex ─────────────────── */
-
-/** 开开关前必须先有一段话：空提示词会让每一张都失败，而且失败点在跑的时候才暴露 */
-async function onPresetEnabledChange(v) {
-  if (v && !preset.prompt.trim()) {
-    message.info('先填一段预设提示词 —— 开着之后就完全用它，不再调 Codex');
-    openPresetModal();
-    return;
-  }
-  presetSaving.value = true;
-  try {
-    const r = await saveCutoutPreset({ enabled: !!v });
-    Object.assign(preset, r ?? {});
-    message.success(v
-      ? '已切到预设提示词：接下来不调 Codex，直接用你填的那段'
-      : '已切回 Codex 看图反推');
-  } catch (e) {
-    message.error('切换失败：' + e.message);
-  } finally {
-    presetSaving.value = false;
-  }
-}
-
-function openPresetModal() {
-  // 深拷贝成编辑器副本：改到一半取消，不该影响已保存的那份
-  presetDraft.value = preset.prompt;
-  presetModalOpen.value = true;
-}
-
-async function savePresetModal() {
-  presetSaving.value = true;
-  try {
-    const r = await saveCutoutPreset({ prompt: presetDraft.value });
-    Object.assign(preset, r ?? {});
-    presetModalOpen.value = false;
-    message.success(`预设提示词已保存（${preset.prompt.length} 字）；开关${preset.enabled ? '开着' : '关着'}，${preset.enabled ? '下次抠图就用它' : '拨开开关才生效'}`);
-  } catch (e) {
-    message.error('保存失败：' + e.message);
-  } finally {
-    presetSaving.value = false;
-  }
-}
 /** 某一行的品类指令（「全文」弹窗里展示：让用户看到这段要求确实拼进去了） */
 function catInstrOf(row) {
   const name = row?.category?.name;
