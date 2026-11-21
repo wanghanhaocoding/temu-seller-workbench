@@ -134,6 +134,14 @@
             :loading="removing"
             @click="removeSelected"
           >删除选中（{{ selectedNames.length }}）</a-button>
+          <a-tooltip :title="batchRedoTip">
+            <a-button
+              size="small"
+              :loading="starting"
+              :disabled="!redoScope.length"
+              @click="runBatchRedo"
+            >批量重抠<span v-if="redoScope.length" class="hint">（{{ redoScope.length }}）</span></a-button>
+          </a-tooltip>
           <a-button size="small" :loading="loading" @click="poll">刷新</a-button>
         </a-space>
       </template>
@@ -715,8 +723,7 @@ async function runAll() {
 }
 
 /** 单张重抠：必须用 redo，否则会被 skipExisting 直接跳过（按钮语义落空） */
-async function runOne(record) {
-  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
+async function runOne(record) {  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
   starting.value = true;
   try {
     await startTask('cutout', {
@@ -732,6 +739,70 @@ async function runOne(record) {
   } finally {
     starting.value = false;
   }
+}
+
+/**
+ * 批量重抠的作用范围：**勾了行就只抠勾中的，没勾就抠当前列表全部**。
+ * 处理中的行排除掉 —— 后端还在写那个产物，这时候重起会打架。
+ */
+const redoScope = computed(() => {
+  const picked = selectedNames.value.length
+    ? items.value.filter((i) => selectedNames.value.includes(i.name))
+    : items.value;
+  return picked.filter((i) => i.status !== 'processing');
+});
+
+const batchRedoTip = computed(() => selectedNames.value.length
+  ? `重抠勾中的 ${redoScope.value.length} 张（一张一张顺序跑，不并发）`
+  : `没勾行 = 重抠当前列表全部 ${redoScope.value.length} 张（一张一张顺序跑，不并发）`);
+
+/**
+ * 批量重抠。与「开始抠图」只差一个参数：`skipExisting` 从 'skip' 变 'redo'。
+ *   · 「开始抠图」= 首次抠图的语义，**故意跳过**已有产物的行
+ *   · 「批量重抠」= 无视已有产物重跑，所以能救「对结果不满意」的那批
+ *
+ * 串行是引擎的默认（concurrency=1，严格一项项来）—— 豆包那边一张张出图，
+ * 并发只会互相踩（同一个窗口、同一个对话流），也不会更快。
+ *
+ * 为什么要确认：它会**覆盖已有产物**，且每张都要再跑一次 Codex 反推 + 豆包出图
+ * （约 1-2 分钟/张）。N 张就是 N 分钟起步，不是点了就完的。
+ */
+async function runBatchRedo() {
+  const targets = redoScope.value;
+  if (!targets.length) { message.info('没有可重抠的图片'); return; }
+  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
+  const scopeLabel = selectedNames.value.length
+    ? `选中的 ${targets.length} 张`
+    : `当前列表全部 ${targets.length} 张`;
+  Modal.confirm({
+    title: `确认批量重抠 ${targets.length} 张？`,
+    content: `范围：${scopeLabel}。会覆盖已有产物，每张都要再跑一次 Codex 反推 + 豆包出图`
+      + `（约 1-2 分钟/张，**一张一张顺序跑，不并发**）—— 总共约 ${Math.ceil(targets.length * 1.5)} 分钟起。`,
+    okText: '开始重抠',
+    cancelText: '取消',
+    onOk: async () => {
+      starting.value = true;
+      try {
+        const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name } }));
+        const res = await startTask('cutout', {
+          items: payload,
+          options: { ...taskOptions(), skipExisting: 'redo' },
+          dryRun: false,
+        }, { timeout: START_TIMEOUT_MS });
+        if (res?.started === false) { message.warning('没启动：' + (res.reason ?? '已有任务在跑，等它跑完')); return; }
+        for (const i of targets) {
+          processedNames.add(i.name);
+          dropThumb(i.name);          // 旧产物预览作废：重抠后要重新加载
+        }
+        message.success(`已开始批量重抠 ${payload.length} 张（一张一张顺序跑）`);
+        laterPoll();
+      } catch (e) {
+        message.error('启动失败：' + e.message);
+      } finally {
+        starting.value = false;
+      }
+    },
+  });
 }
 
 /** 删除一项：连带磁盘上的原图 / 产物 / 提示词留档，不可恢复，所以先弹确认 */
