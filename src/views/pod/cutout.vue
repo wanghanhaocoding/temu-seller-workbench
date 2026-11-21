@@ -93,13 +93,28 @@
     </a-card>
 
     <!-- 任务进度（有抠图任务在跑/刚跑完时显示） -->
-    <a-alert
-      v-if="task"
-      class="mb"
-      :type="task.running ? 'info' : 'success'"
-      show-icon
-      :message="`抠图任务：${task.running ? '运行中' : task.status}｜${task.dryRun ? '演练' : '出图'}｜${task.done}/${task.total}（成功 ${task.ok} / 跳过 ${task.skipped} / 失败 ${task.failed}）`"
-    />
+    <a-alert v-if="task" class="mb task-alert" :type="task.running ? 'info' : 'success'" show-icon>
+      <template #message>
+        <span>
+          抠图任务：{{ task.running ? '运行中' : task.status }}｜{{ task.dryRun ? '演练' : '出图' }}｜
+          <b class="pct">{{ taskPercent }}%</b>（{{ task.done }}/{{ task.total }}）
+        </span>
+      </template>
+      <template #description>
+        <a-progress :percent="taskPercent" :status="taskProgressStatus" :stroke-width="8" />
+        <div class="task-line hint">
+          <span>成功 {{ task.ok }} / 跳过 {{ task.skipped }} / 失败 {{ task.failed }}</span>
+          <span v-if="elapsedText">｜{{ elapsedText }}</span>
+        </div>
+        <!-- 单张图时百分比只会是 0% 或 100%，真正的信息是「现在卡在哪一步」。
+             current = 正在处理哪张图；note = 引擎透出的实时步骤（Codex 正在看图 / 豆包：xxx / 重试中）。 -->
+        <div v-if="task.current || task.note" class="task-now">
+          <a-spin v-if="task.running" size="small" />
+          <span v-if="task.current" class="mono">{{ task.current }}</span>
+          <span v-if="task.note" class="task-note">{{ task.note }}</span>
+        </div>
+      </template>
+    </a-alert>
 
     <!-- 列表：四态 + 结果缩略预览（按需加载） -->
     <a-card size="small" :body-style="{ padding: '0' }">
@@ -293,7 +308,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
@@ -379,6 +394,42 @@ const promptModalOpen = ref(false);
 const promptRow = ref(null);
 
 const hasWork = computed(() => counts.pending > 0 || counts.failed > 0);
+
+/**
+ * 任务进度百分比。
+ * 两个坑：① total=0（刚启动、候选还没算完）不能除零 —— 按 0 显示，分母一就位立刻跳真实值；
+ *         ② done 由引擎**逐项** +1（成功/失败/跳过都算处理过，见 task-runner 的 finally），
+ *            所以这个比例是真的，不是估的。
+ */
+const taskPercent = computed(() => {
+  if (!task.value?.total) return 0;
+  return Math.round((task.value.done / task.value.total) * 100);
+});
+/** 进度条颜色：跑着=蓝（动画）；跑完干净=绿；有失败=红 */
+const taskProgressStatus = computed(() => {
+  const t = task.value;
+  if (!t) return 'normal';
+  if (t.running) return 'active';
+  return t.failed ? 'exception' : 'success';
+});
+
+/**
+ * 已用秒数。单张图也要跑 30-90 秒，只给一个 0% 的话，使用者分不清「在跑」和「卡死了」。
+ * 秒表只在任务真在跑的时候走字 —— 停下来还跳就是骗人。
+ */
+const nowTick = ref(Date.now());
+let tickTimer = null;
+const elapsedText = computed(() => {
+  const t = task.value;
+  if (!t?.startedAt) return '';
+  const end = t.finishedAt ? Date.parse(t.finishedAt) : nowTick.value;
+  const s = Math.max(0, Math.round((end - Date.parse(t.startedAt)) / 1000));
+  return s < 60 ? `已用 ${s} 秒` : `已用 ${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+});
+watch(() => task.value?.running, (running) => {
+  if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  if (running) tickTimer = setInterval(() => { nowTick.value = Date.now(); }, 1000);
+}, { immediate: true });
 const columns = [
   { title: '原图', key: 'src', width: 90 },
   { title: '图片', key: 'name', width: 200 },
@@ -823,6 +874,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   for (const id of laterTimers) clearTimeout(id);
   laterTimers.clear();
+  if (tickTimer) clearInterval(tickTimer);
   revokeAllThumbs();
 });
 </script>
@@ -831,6 +883,13 @@ onBeforeUnmount(() => {
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
 .mb { margin-bottom: 12px; }
+/* 任务进度条：单张图时百分比只会 0%↔100%，所以把「正在处理哪张图 / 卡在哪一步」
+   放在进度条下面一行，那是这段时间里唯一有信息量的东西。 */
+.task-alert :deep(.ant-alert-description) { line-height: 1.8; }
+.task-alert .pct { font-size: 15px; }
+.task-line { display: flex; gap: 8px; flex-wrap: wrap; }
+.task-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.task-note { color: #1677ff; font-size: 12px; }
 /* 紧凑条：只有一行内容的卡片（如豆包登录）不要占一整块的上下留白 */
 .strip { margin-bottom: 8px; }
 .dir-label { color: #666; font-size: 12px; }
