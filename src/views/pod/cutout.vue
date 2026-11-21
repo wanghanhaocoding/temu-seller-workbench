@@ -67,29 +67,13 @@
       </div>
     </a-card>
 
-    <!-- 控制条：计数 + 间隔设置 + 立即检查 + 手动触发 -->
+    <!-- 控制条：四态计数 + 立即检查 + 手动触发 -->
     <a-card size="small" class="mb">
       <a-space wrap size="middle">
         <a-tag>待处理 {{ counts.pending }}</a-tag>
         <a-tag color="blue">处理中 {{ counts.processing }}</a-tag>
         <a-tag color="green">已完成 {{ counts.done }}</a-tag>
         <a-tag color="red">失败 {{ counts.failed }}</a-tag>
-        <a-divider type="vertical" />
-        <span>巡检间隔：</span>
-        <a-select v-model:value="pollMinutes" style="width: 120px" @change="onPollMinutesChange">
-          <a-select-option v-for="m in intervalOptions" :key="m" :value="m">{{ m }} 分钟</a-select-option>
-          <a-select-option :value="-1">自定义…</a-select-option>
-        </a-select>
-        <a-input-number
-          v-if="pollMinutes === -1"
-          v-model:value="customMinutes"
-          :min="1"
-          :max="120"
-          addon-after="分钟"
-          style="width: 150px"
-          @change="onCustomMinutesChange"
-        />
-        <a-tag v-else>每 {{ pollMinutes }} 分钟自动巡检一次</a-tag>
         <a-divider type="vertical" />
         <a-button size="small" @click="openCatModal">
           品类反推提示词<span v-if="categories.length" class="hint">（{{ categories.length }}）</span>
@@ -98,7 +82,7 @@
         <a-button size="small" type="primary" :loading="starting" :disabled="!hasWork" @click="runAll">
           开始抠图（豆包自动出图）
         </a-button>
-        <span v-if="lastChecked" class="hint">上次巡检 {{ lastChecked }}</span>
+        <span v-if="lastChecked" class="hint">上次检查 {{ lastChecked }}</span>
       </a-space>
       <div style="margin-top: 8px">
         <a-space wrap>
@@ -177,7 +161,7 @@
       >
         <template #emptyText>
           <a-empty description="收件目录里还没有图片">
-            <span class="hint">把要抠的商品原图放进「{{ dirs.inputDir }}」，页面会自动巡检并处理</span>
+            <span class="hint">把要抠的商品原图放进「{{ dirs.inputDir }}」，再点「立即检查」刷新列表</span>
           </a-empty>
         </template>
         <template #bodyCell="{ column, record }">
@@ -371,9 +355,6 @@ import {
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutPreset,
 } from '@/api/temu';
 
-const POLL_KEY = 'cutout_poll_minutes';
-const DEFAULT_MINUTES = 5;
-const MAX_MINUTES = 120;
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
 const PAGE_SIZE = 20;
 /** 原图列预拉并发上限：一页同时开太多连接会把本地服务连接占满 */
@@ -430,22 +411,6 @@ const presetModalOpen = ref(false);
 const presetSaving = ref(false);
 /** 编辑器里的提示词副本：改到一半取消不该影响已保存的那份 */
 const presetDraft = ref('');
-
-/** 巡检间隔（分钟）：1/5/10/30 + 自定义；存 localStorage，默认 5 分钟，初值夹到 1..120 */
-const intervalOptions = [1, 5, 10, 30];
-function readInitialMinutes() {
-  let v = DEFAULT_MINUTES;
-  try {
-    const raw = Number(localStorage.getItem(POLL_KEY));
-    if (Number.isFinite(raw) && raw > 0) v = Math.min(MAX_MINUTES, Math.max(1, Math.round(raw)));
-  } catch { /* 隐私模式下读不了就用默认值 */ }
-  return v;
-}
-const initialMinutes = readInitialMinutes();
-// 存的是自定义值（不在预设项里）时直接把选择器置为「自定义…」，否则显示会空白
-const initialIsPreset = intervalOptions.includes(initialMinutes);
-const pollMinutes = ref(initialIsPreset ? initialMinutes : -1);
-const customMinutes = ref(initialMinutes);
 
 const hasWork = computed(() => counts.pending > 0 || counts.failed > 0);
 const columns = [
@@ -562,7 +527,7 @@ function syncSelection() {
   if (kept.length !== selectedNames.value.length) selectedNames.value = kept;
 }
 
-/* ── 巡检：定时与「立即检查」共用同一个 poll() ───────────────── */
+/* ── 检查：「立即检查」手动触发（无定时轮询） ───────────────── */
 /** 已**成功提交处理**的文件名。故意不用「见过」：没处理成功的名字下一轮仍要被当新图 */
 const processedNames = new Set();
 
@@ -603,7 +568,7 @@ async function poll() {
       message.info(`发现 ${fresh.length} 张待处理（${fresh.slice(0, 2).map((i) => i.name).join('、')}${fresh.length > 2 ? ' 等' : ''}），点「开始抠图」处理`);
     }
   } catch (e) {
-    message.error('巡检失败：' + e.message);
+    message.error('检查失败：' + e.message);
   } finally {
     loading.value = false;
   }
@@ -722,32 +687,6 @@ function removeSelected() {
       }
     },
   });
-}
-
-/* ── 定时器：间隔改了就立刻重建 ─────────────────── */
-let timer = null;
-function restartTimer() {
-  if (timer) clearInterval(timer);
-  const minutes = pollMinutes.value > 0 ? pollMinutes.value : customMinutes.value;
-  timer = setInterval(poll, Math.max(1, Math.min(MAX_MINUTES, minutes)) * 60 * 1000);
-}
-function persistMinutes(m) {
-  try { localStorage.setItem(POLL_KEY, String(m)); } catch { /* 隐私模式下写不了就算了 */ }
-}
-function onPollMinutesChange() {
-  // 选「自定义…」时保留 -1，让输入框显出来；具体值等 onCustomMinutesChange
-  if (pollMinutes.value === -1) return;
-  customMinutes.value = pollMinutes.value;
-  persistMinutes(pollMinutes.value);
-  restartTimer();
-  message.success(`巡检间隔已改为每 ${pollMinutes.value} 分钟`);
-}
-function onCustomMinutesChange() {
-  const m = Math.max(1, Math.min(MAX_MINUTES, Number(customMinutes.value) || DEFAULT_MINUTES));
-  customMinutes.value = m;
-  pollMinutes.value = -1;
-  persistMinutes(m);
-  restartTimer();
 }
 
 /* ── 豆包状态 ────────────────────────────────── */
@@ -980,11 +919,9 @@ function openPrompt(record) {
 onMounted(async () => {
   await Promise.all([loadDoubaoStatus(), loadPullStatus(), loadCategories()]);
   await poll();
-  restartTimer();
 });
 
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer);
   for (const id of laterTimers) clearTimeout(id);
   laterTimers.clear();
   revokeAllThumbs();

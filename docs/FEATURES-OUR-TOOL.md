@@ -182,7 +182,7 @@
 | 关闭Jit | ✅ **可用** | 对齐竞品 tab 的两个动作：①「关闭 jit」→ `POST /mms/scp/sale/strategy/api/supplier/close/jit/doCloseJit`，body `{productSkcIdList}`；②「顺带改价」→ `POST /api/kiana/mms/gmp/bg/magneto/api/price/priceAdjust/gmpProductBatchAdjustPrice`，body `{adjustReason:1, operateSource:30, adjustItems:[{productName,productSkcId,productId,supplierId,skuAdjustList:[{targetPriceCurrency,oldPriceCurrency,oldSupplyPrice,skuId,targetSupplyPrice,syncPurchasePrice:1}]}]}`；`calcPrice` 已复刻（type1 = 原价×百分比/100、type2 = 原价−元×100），**只处理 `forbid!==true` 且拿得到 `originSupplyPrice` 的 SKU**（拿不到只跳过改价、仍关 JIT）。JIT 商品行由 `beforeRun` 分页预载。真执行需 `confirm="CLOSE_JIT"` |
 | 开通JIT任务 | ✅ **可用** | 对齐竞品 tab 的两个勾选项：①「是否开通 jit 功能」→ `POST /visage-agent-seller/product/skc/batchOpenJit`，body `{productSkcSubSellModeReqList:[{productId,productSkcId}]}`；②「修改库存数量」→ `POST /darwin-mms/api/kiana/foredawn/sales/stock/updateMmsProductSalesStock`，body `{productId, skcVirtualStockChangeDTOList:[{productSkcId, stockUpdateSource:1, skuVirtualStockChangeList:[{productSkuId, currentStockAvailable, virtualStockDiff}]}]}`，**只补 `virtualStock===0` 的 SKU**、diff=目标值（竞品默认 999）。SKU 行由 `beforeRun` 整批预载。真执行需 `confirm="OPEN_JIT"`，上限 500/次。⚠改变履约方式、改库存是真实写操作 |
 | 修改期望到货 | ✅ **可用** | `POST /mms/turbo/supplier/pick/out/config/editExpectReceiveArea`，body `{exceptReceiveAreaConfigType, productSkcIdList}`（字段名是 **except**）；真执行需 `confirm="EDIT_DELIVERY"`，上限 500/次。区域取值目前只确认竞品默认值 `1` |
-| 自动抠图 | ✅ **可用** | 商品实拍图 → **去掉背景、只保留商品主体**（卧室/门口等场景图 → 干净纯底的商品图）。**免费通道**：`provider: doubao-web`（豆包网页版自动化，**免费**，需人工登录一次）+ `askCodex` 看图反推商品主体描述 → 正向模板（`server/cutout/prompt-template.txt`，去背景只留主体、印花与参考图一致、不裁切不变形）。**不碰 Temu、不依赖登录态**。**提示词来源四选一**（控制条「提示词来源」开关 + 任务配置的「提示词来源」）：**① 预设**——监控页开关，用你自己填的那段话直接出图，**整链路不调 Codex**（更快、且每次措辞完全一致；落盘 `data/cutout/preset.json`，上限 20000 字，支持 `{{SUBJECT}}` 占位；页面抠图与服务端自动抠图共用，拨开关两边同时生效）；**② Codex 看图反推**（默认）；**③ 复用留档提示词**；**④ 只用模板骨架**。**两种用法**：① **真执行**（默认）——自动驱动豆包网页版出图并把结果图取回落盘，约 30~90 秒/张（豆包窗口会被带到前台：页面不可见时豆包的 React 不会提交渲染，回复和结果图都不会进 DOM）；② **演练**——只出提示词并写进留档目录（`promptMode:'codex'` → `prompts/<主干>.prompt.txt`；Codex 走 `~/.codex/config.toml` 里已配好的 provider，不新增密钥），把提示词贴到豆包网页版手工出图。**给 GPT 的反推指令可自定义**（默认文案 `server/cutout/ask-template.txt`；任务配置里的「给 GPT 的反推指令」优先于文件；按品类另写的要求走品类库）。服务端自动抠图**默认关闭**、真执行上限 200/次、关闭引擎重试（不重试轰炸免费额度）。**图源**：页面「图源（待整理）」卡可「立即拉取待整理图片」——复用淘金出海管线（专用窗口登录一次，orderStatus 0 = 待整理 → **商品实拍图**（`productSkcPicture`，1:1 高清 2400×2400；印刷稿仅兜底）→ **按 SKC 去重**（同 SKC 重复上传的不同 objectKey 只留一份）→ 按 `SKC<id>.<ext>` 命名落进收件目录），并支持**服务端定时自动拉取**（开关 + 间隔 5/15/30/60 分钟；**默认关闭 = 手动拉取**）。**拉取状态可选**（待整理/待推送/生产中/已打包，默认待整理）。**抠图触发**：服务端一路**默认关闭**（需要时在页面显式打开）；页面开着时可用「演练」或「真执行」。⚠ **背景口径已下线**：豆包网页版实测给不出透明底（返回无 alpha 通道），且满版图案本无「背景」可去，故抠图任务不再有 background 参数、页面也不再显示该选项。探针 `node scripts/probe-cutout-free.mjs` 保留为独立诊断工具。前台监控页 `/pod/cutout`（顶栏「AI设计」→侧栏「自动抠图」）：巡检收件目录 `data/cutout/in`（间隔可配 1/5/10/30+自定义，localStorage `cutout_poll_minutes`）、新图到达自动先演练后真执行（任务运行中到达的新图等本轮结束再处理）、「立即检查」可手动触发、四态列表（待处理/处理中/已完成/失败）+ 产物缩略按需预览 + **每行展示该商品自己的提示词**（逐商品一份，不共用）。`provider: ark` 为按张付费备选，默认不用 |
+| 自动抠图 | ✅ **可用** | 商品实拍图 → **去掉背景、只保留商品主体**（卧室/门口等场景图 → 干净纯底的商品图）。**免费通道**：`provider: doubao-web`（豆包网页版自动化，**免费**，需人工登录一次）+ `askCodex` 看图反推商品主体描述 → 正向模板（`server/cutout/prompt-template.txt`，去背景只留主体、印花与参考图一致、不裁切不变形）。**不碰 Temu、不依赖登录态**。**提示词来源四选一**（控制条「提示词来源」开关 + 任务配置的「提示词来源」）：**① 预设**——监控页开关，用你自己填的那段话直接出图，**整链路不调 Codex**（更快、且每次措辞完全一致；落盘 `data/cutout/preset.json`，上限 20000 字，支持 `{{SUBJECT}}` 占位；页面抠图与服务端自动抠图共用，拨开关两边同时生效）；**② Codex 看图反推**（默认）；**③ 复用留档提示词**；**④ 只用模板骨架**。**两种用法**：① **真执行**（默认）——自动驱动豆包网页版出图并把结果图取回落盘，约 30~90 秒/张（豆包窗口会被带到前台：页面不可见时豆包的 React 不会提交渲染，回复和结果图都不会进 DOM）；② **演练**——只出提示词并写进留档目录（`promptMode:'codex'` → `prompts/<主干>.prompt.txt`；Codex 走 `~/.codex/config.toml` 里已配好的 provider，不新增密钥），把提示词贴到豆包网页版手工出图。**给 GPT 的反推指令可自定义**（默认文案 `server/cutout/ask-template.txt`；任务配置里的「给 GPT 的反推指令」优先于文件；按品类另写的要求走品类库）。服务端自动抠图**默认关闭**、真执行上限 200/次、关闭引擎重试（不重试轰炸免费额度）。**图源**：页面「图源（待整理）」卡可「立即拉取待整理图片」——复用淘金出海管线（专用窗口登录一次，orderStatus 0 = 待整理 → **商品实拍图**（`productSkcPicture`，1:1 高清 2400×2400；印刷稿仅兜底）→ **按 SKC 去重**（同 SKC 重复上传的不同 objectKey 只留一份）→ 按 `SKC<id>.<ext>` 命名落进收件目录），并支持**服务端定时自动拉取**（开关 + 间隔 5/15/30/60 分钟；**默认关闭 = 手动拉取**）。**拉取状态可选**（待整理/待推送/生产中/已打包，默认待整理）。**抠图触发**：服务端一路**默认关闭**（需要时在页面显式打开）；页面开着时可用「演练」或「真执行」。⚠ **背景口径已下线**：豆包网页版实测给不出透明底（返回无 alpha 通道），且满版图案本无「背景」可去，故抠图任务不再有 background 参数、页面也不再显示该选项。探针 `node scripts/probe-cutout-free.mjs` 保留为独立诊断工具。前台监控页 `/pod/cutout`（顶栏「AI设计」→侧栏「自动抠图」）：**无定时轮询** —— 收件目录 `data/cutout/in` 只在「立即检查」时扫，发现新图只提示不自动处理（额度相关，不能趁没人看着时跑）、「开始抠图」手动触发、四态列表（待处理/处理中/已完成/失败）+ 产物缩略按需预览 + **每行展示该商品自己的提示词**（逐商品一份，不共用）。`provider: ark` 为按张付费备选，默认不用 |
 | 商品套图 | ✅ **可用** | 商品实拍图/主图 → 同商品多风格场景图（白底 rembg 本地抠图 / 细节特写纯代码裁剪 / 场景模板透视合成）。**默认路径零 AI 调用、零额度消耗**：白底走本地 u2net.onnx（`server/suit-image/rembg.mjs`，`onnxruntime-node` 只进 optionalDependencies，模型一次性下载到 `data/models/u2net/` 并 sha256 校验，之后零成本）；细节与场景走纯代码（`server/suit-image/detail.mjs` 的双线性裁剪 / `server/image-render/pipeline.mjs` 的透视合成，零新 npm 依赖）。产品形态对齐竞品 whole 模式：模板定义版式（`data/suit/templates/*.json`，图层数 = 每组素材数），素材组 × 模板交叉产出，`nameRule` 控制输出结构（默认 `%输出目录%/%模板名称%/%素材名称%/%序号%`，变体维度进素材名）。四条失败语义显式抛错（模板图层数无效 / 素材不足 / 产物为空 / rembg 模型不可用），不静默失败、不回退 AI。逐张维护 suite meta（`<outDir>/<素材组>.suite.json`），续跑只补缺失/失败的变体，**不照搬「同名即跳过」**。**AI 场景增强 = 可选开关默认关闭**（`aiSceneEnhance` + `provider` 双开关，启用才走付费 Ark 且带 maxReal=200 护栏）。真执行上限 200/次、关闭引擎重试。监控页 `/pod/suit`（顶栏「AI设计」→侧栏「套图场景生成」）：四目录卡 + 按素材组分组的「一套」进度 + 竞品参数面表单（图层前缀 / 对齐九值 / 缩放三值 / 保留画布 / PPI 自适应 / 使用图片尺寸 / 命名规则 / 模板选择模式 / SKU 样机开关）+ 变体开关 + AI 增强付费警示 |
 | 批量取消报活动 | ✅ **可用** | `POST /api/kiana/gamblers/marketing/enroll/cancel`，body `{enrollIds, cancelReason}`（默认原因「申报错了」）；真执行需 `confirm="CANCEL_ENROLL"`，上限 500/次。只读列活动：`enroll/list` |
 | 批量报活动 | ✅ **可用** | `POST /api/kiana/gamblers/marketing/enroll/submit`（semi 模式走 `/enroll/semi/submit`），body `{activityType, activityThematicId?, productList:[{productId, activityStock, activityEnrollPrivilegeType:0, sessionIds, skcList | siteInfoList:[{siteId,skcList}]}]}`；真执行需 `confirm="ENROLL_ACTIVITY"`，上限 200/次。⚠**报名会锁定价格/库存承诺**，`activityStock` 必须填真实值（不设默认） |
@@ -1435,9 +1435,9 @@ npm test -- --list       # 只看脚本清单，不执行
 | 第 2 块 | 豆包登录状态 |
 | 第 3 块 | 图源（待整理） |
 | 第 4 块 | 背景口径 |
-| 第 5 块 | 控制条（四态计数 + 巡检间隔 + 按钮）+「待抠图列表」 |
+| 第 5 块 | 控制条（四态计数 + 按钮）+「待抠图列表」 |
 
-> 也可以从 **Temu → 店铺管理 → 某店铺卡片 → 功能中心 → 任务 tab「自动抠图」** 进入。那是任务中心入口，配置项与监控页等价；监控页多出图源 / 巡检 / 自动触发那三块。
+> 也可以从 **Temu → 店铺管理 → 某店铺卡片 → 功能中心 → 任务 tab「自动抠图」** 进入。那是任务中心入口，配置项与监控页等价；监控页多出图源 / 自动触发那两块。
 
 ---
 
@@ -1547,7 +1547,7 @@ npm test -- --list       # 只看脚本清单，不执行
 - 两轮之间至少隔 **60 秒**
 - ⚠️ 打开后豆包窗口会跳到前台（原因见第 1 节）
 
-另外，**页面开着时**本身也会巡检：默认每 **5 分钟**一次（可改 1/5/10/30 或自定义 1~120），发现新图会自动「先演练出提示词 → 再真执行复用」处理掉。
+另外，页面**不会定时轮询**：发现新图只在列表里标出来并提示，由你点「立即检查」刷新、点「开始抠图」处理（Codex 反推 + 豆包出图都要额度，不能趁没人看着时自动跑）。
 
 #### 4.2 手动（推荐先走一遍这个）
 
@@ -1624,7 +1624,7 @@ npm test -- --list       # 只看脚本清单，不执行
 
 | 开关 | 位置 | 默认 | 作用 |
 |---|---|---|---|
-| 巡检间隔 | 控制条「巡检间隔」 | 5 分钟 | 页面多久扫一次收件目录并自动处理新图（「立即检查」可随时手动触发） |
+| 立即检查 | 控制条「立即检查」 | — | 手动重扫收件目录并刷新列表与四态计数（**无定时轮询**，页面不再自己扫） |
 | 自动拉取 | 图源卡开关 + 间隔 | 开 / 15 分钟 | **服务端**定时从淘金出海拉图（关掉页面也在拉）；间隔 5/15/30/60 |
 | 自动抠图 | 控制条「自动抠图（服务端）」+ 每轮上限 | **关** / 20 张 | 打开后：**服务端**发现有未出图的图就自动跑（关掉页面也跑） |
 
@@ -1661,7 +1661,7 @@ npm test -- --list       # 只看脚本清单，不执行
 | 9 | （可选）图源登录后「立即拉取待整理图片」 | 出现拉取结果行 + 列表新增图 | ☐ |
 | 10 | （可选）打开「自动抠图（服务端）」并关掉页面等一轮 | 回来点「立即检查」应看到新产物 | ☐ |
 | 11 | 行「重抠」 | 产物被重跑（不会被跳过） | ☐ |
-| 12 | 点「立即检查」 | 「上次巡检」时间刷新 | ☐ |
+| 12 | 点「立即检查」 | 「上次检查」时间刷新 | ☐ |
 | 13 | （可选）「提示词来源」拨到「预设」→「编辑预设提示词」填一段保存 | 出图后对一下 `prompts\<主干>.prompt.txt`：内容就是你填的那段（不是模板拼的） | ☐ |
 
 ---
@@ -1767,11 +1767,8 @@ W3 并行两路  TASK-003  验证固化 ‖ TASK-004（可选二期）订单图�
 - **侧栏入口**：`src/App.vue` 侧边栏「AI设计」分组在既有菜单项（出图工作台 / 日日新生图）之后新增「**自动抠图**」项，点击 `router.push('/pod/cutout')`——逐字照抄既有菜单项形状（key/label/路由字段同构），不自创字段。
 - **后端**：`server/api-server.mjs` 只新增 `GET /api/cutout/state` 路由段（照抄 pod-workbench 只读路由模式与鉴权链）——扫描 `data/cutout/in` 返回 `{items, counts, dirs, task, checkedAt}`：每图 `{name, stem, bytes, mtimeMs, status, result, failMessage}`，status=pending/processing/done/failed；空目录 200+空列表；只回计数与 basename 不回绝对路径（R-05 口径）。另有 `?thumb=<name>` 二进制下发（basename 收口防路径穿越，白名单校验，200/404）。
 - **前端**：`src/views/pod/cutout.vue`（照抄 workbench.vue 结构与 blob 预览生命周期）+ 路由 `/pod/cutout` + `fetchCutoutState()/fetchCutoutThumb()`。
-  - **定时轮询（间隔可配置 + 手动触发）**：
-    - 页头间隔选择器：选项 1/5/10/30 分钟 + 自定义分钟输入（a-input-number，min 1，max 120）
-    - 存 localStorage（键 `cutout_poll_minutes`，默认 '5'）；改间隔立即重置计时器（clearInterval 旧值 + setInterval 新值）；onMounted 读初值，onUnmounted 清理
-    - **「立即检查」按钮**：点击立即执行一轮完整 poll（重扫收件目录 + 发现新图 + 走自动处理分支），与定时轮询共用同一个 poll() 函数，不等间隔
-  - **新图到达自动处理**：`seenNames` 比对，首轮只登记；新图出现 → 先演练（dryRun）再真执行（`arming` 防重入）；未登录豆包只登记并提示
+  - **「立即检查」按钮**：点击立即执行一轮完整 poll（重扫收件目录 + 发现新图并提示），不等任何间隔
+  - **新图到达只提示、不自动处理**：`processedNames` 比对，新图出现只登记并弹提示，等你点「开始抠图」（Codex 反推 + 豆包出图都要额度，绝不能趁没人看着时自动跑）；未登录豆包同样只提示
   - **列表四态**：待处理/处理中/已完成/失败 + 结果缩略图（blob URL）+ 失败原因；另有「演练」「开始抠图」手动按钮（手动触发抠图）
   - 豆包登录状态条：复用 `fetchDoubaoStatus()`/`openDoubaoWindow()`（temu.js:440），未登录时引导登录一次
 - **判据**：POLL_MS 常量钉 5 分钟（已可配置）；四态计数；缩略 blob；手动触发调用 startTask；未登录阻止真执行；**侧栏入口**（App.vue 含「自动抠图」文案且路由指向 /pod/cutout；[UI-observable] 侧栏可见入口、点击导航到页面）。
