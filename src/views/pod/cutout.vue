@@ -236,13 +236,16 @@
           </template>
           <template v-else-if="column.key === 'preview'">
             <div class="prev-box">
-              <img v-if="thumbs[record.name]" :src="thumbs[record.name]" alt="产物预览" />
-              <span v-else class="prev-empty">{{ record.result ? '点「预览」加载' : '尚无产物' }}</span>
+              <a-tooltip v-if="thumbs[record.name]" title="点开看大图 / 下载 / 复制">
+                <img :src="thumbs[record.name]" alt="产物预览" @click="openPreview(record.name, 'out')" />
+              </a-tooltip>
+              <a-spin v-else-if="inflight.has(record.name)" size="small" />
+              <span v-else-if="record.result" class="prev-empty">加载中…</span>
+              <span v-else class="prev-empty">尚无产物</span>
             </div>
           </template>
           <template v-else-if="column.key === 'action'">
             <a-space size="small">
-              <a-button v-if="record.result" size="small" type="link" @click="openPreview(record.name, 'out')">预览</a-button>
               <a-button
                 v-if="record.status !== 'processing'"
                 size="small"
@@ -633,7 +636,14 @@ const inflight = new Set();
 const srcThumbs = reactive({});
 const srcInflight = reactive(new Set());
 
-async function loadThumb(name) {
+/**
+ * 取产物缩略图。
+ *
+ * silent 给预拉用：一页 20 张同时失败会刷出 20 条错误提示（与原图列同一个理由）。
+ * ⚠ `?thumb=` 返回的是**完整 PNG**（实测 1920×1280 / 1.3MB），不是真缩略图 ——
+ *    所以预拉按页走、并发受限，别一次性把整目录都拉进来。
+ */
+async function loadThumb(name, silent = false) {
   if (thumbs[name] || inflight.has(name)) return;
   inflight.add(name);
   try {
@@ -641,8 +651,9 @@ async function loadThumb(name) {
     if (!blob) return;
     if (thumbs[name]) URL.revokeObjectURL(thumbs[name]);
     thumbs[name] = URL.createObjectURL(blob);
+    thumbBlobs.set(name, blob);
   } catch (e) {
-    message.error('加载缩略图失败：' + e.message);
+    if (!silent) message.error('加载产物图失败：' + e.message);
   } finally {
     inflight.delete(name);
   }
@@ -692,10 +703,39 @@ function preloadSrcThumbs() {
   pump();
 }
 
-/** 翻页/筛选后按新的可见页补拉原图缩略（页码以表格自己的为准，回填给预加载用） */
+/**
+ * 产物缩略图**自动**预拉（与原图列同一套机制：只拉当前页、并发受限）。
+ *
+ * 为什么必须有：原来产物图要手点「预览」才加载，而使用者的最终流程是「去文件夹找图 →
+ * 上传淘金出海 → 点推送」，列表里能直接看到缩小图就够了 —— 再为「看一眼」多点一次按钮
+ * 属于画蛇添足。现在列表一就位就把当前页的产物图显示出来。
+ *
+ * 只拉**已有产物**的行（`record.result` 非空）：没抠完的没有图可拉。
+ */
+function preloadProductThumbs() {
+  const start = (page.value - 1) * PAGE_SIZE;
+  const queue = items.value
+    .slice(start, start + PAGE_SIZE)
+    .filter((i) => i.result)
+    .map((i) => i.name)
+    .filter((n) => !thumbs[n] && !inflight.has(n));
+  let running = 0;
+  let idx = 0;
+  const pump = () => {
+    while (running < SRC_PRELOAD_CONCURRENCY && idx < queue.length) {
+      const name = queue[idx++];
+      running++;
+      loadThumb(name, true).finally(() => { running--; pump(); });
+    }
+  };
+  pump();
+}
+
+/** 翻页/筛选后按新的可见页补拉缩略（页码以表格自己的为准，回填给预加载用） */
 function onTableChange(pag) {
   page.value = pag?.current ?? 1;
   preloadSrcThumbs();
+  preloadProductThumbs();
 }
 function dropSrcThumb(name) {
   if (!srcThumbs[name]) return;
@@ -753,6 +793,7 @@ async function poll() {
     syncThumbs();
     syncSelection();
     preloadSrcThumbs();
+    preloadProductThumbs();
 
     const fresh = items.value.filter((i) => i.status === 'pending' && !processedNames.has(i.name));
     // **始终手动**：发现新图只提示，绝不自动起任务（Codex 反推 + 豆包出图都要额度，
@@ -1166,7 +1207,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   overflow: hidden;
 }
-.prev-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.prev-box img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
 .prev-empty { color: #bbb; font-size: 12px; }
 .prompt-cell { line-height: 1.5; }
 /* 提示词预览：窄列里只露两行，全文走弹窗（原来行内展开会把行高撑爆） */
