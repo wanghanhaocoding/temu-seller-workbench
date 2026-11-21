@@ -498,13 +498,21 @@ try {
   const skcIn = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-in-'));
   const skcOut = fs.mkdtempSync(path.join(os.tmpdir(), 'skc-out-'));
   assertOk('跨次跳过：空目录 → 输入产物都没有', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)) === JSON.stringify({ input: null, product: null }), JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
-  fs.writeFileSync(path.join(skcIn, 'SKC991.jpg'), 'x');
-  assertOk('跨次跳过：只有输入 → 报 input，不算抠过', skcFilesIn(skcIn, skcOut, 991).input === 'SKC991.jpg' && skcFilesIn(skcIn, skcOut, 991).product === null, JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
-  fs.writeFileSync(path.join(skcOut, 'SKC991.png'), 'x');
-  assertOk('跨次跳过：产物在产物目录 → 报 product（同 SKC 复用那张图）', skcFilesIn(skcIn, skcOut, 991).product === 'SKC991.png', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
-  assertOk('跨次跳过：产物不算输入（别把两种情况报混）', skcFilesIn(skcIn, skcOut, 991).input === 'SKC991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  // 新命名：直接用裸 SKC ID（使用者按 ID 去 out/ 找图，多一层前缀只是噪音）
+  fs.writeFileSync(path.join(skcIn, '991.jpg'), 'x');
+  assertOk('跨次跳过：只有输入 → 报 input，不算抠过', skcFilesIn(skcIn, skcOut, 991).input === '991.jpg' && skcFilesIn(skcIn, skcOut, 991).product === null, JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  fs.writeFileSync(path.join(skcOut, '991.png'), 'x');
+  assertOk('跨次跳过：产物在产物目录 → 报 product（同 SKC 复用那张图）', skcFilesIn(skcIn, skcOut, 991).product === '991.png', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  assertOk('跨次跳过：产物不算输入（别把两种情况报混）', skcFilesIn(skcIn, skcOut, 991).input === '991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
   assertOk('跨次跳过：不同 SKC 互不干扰', skcFilesIn(skcIn, skcOut, 992).product === null);
   assertOk('跨次跳过：空 skcId 不炸', JSON.stringify(skcFilesIn(skcIn, skcOut, '')) === JSON.stringify({ input: null, product: null }));
+  // 旧命名兼容：老数据叫 SKC<id>.<ext>。两种都认，否则一改命名老的全被当成「没拉过」重拉一遍、
+  // 老产物也不再被复用。
+  fs.rmSync(path.join(skcIn, '991.jpg'));
+  fs.rmSync(path.join(skcOut, '991.png'));
+  fs.writeFileSync(path.join(skcIn, 'SKC991.jpg'), 'x');
+  fs.writeFileSync(path.join(skcOut, 'SKC991.png'), 'x');
+  assertOk('跨次跳过：旧命名（SKC 前缀）同样认，不清数据不重抠', skcFilesIn(skcIn, skcOut, 991).product === '991.png' && skcFilesIn(skcIn, skcOut, 991).input === 'SKC991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
   // 这条是实测踩过的坑：只传一个目录时，收件目录里当然找不到产物目录里的产物，
   // 于是「已抠过」永远判不出来、每轮都重拉。两个目录必须分开看。
   assertOk('跨次跳过：产物目录不传 = 退回收件目录（语义明确，不猜）', skcFilesIn(skcIn, null, 991).product === null, JSON.stringify(skcFilesIn(skcIn, null, 991)));

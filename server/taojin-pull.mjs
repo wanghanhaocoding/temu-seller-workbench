@@ -201,12 +201,15 @@ export function groupSourcesBySkc(orders = []) {
  * 一个 SKC 在「收件目录 / 产物目录」里已经有什么。
  *
  * 命名约定（本模块自己定的，别处不要另起一套）：
- *   · 输入   `SKC<id><ext>`   —— ext 取自实际 URL，同 SKC 多次拉取可能不同
- *   · 产物   `SKC<id>.png`    —— 抠图产物，主干 = 输入主干
+ *   · 输入   `<SKC ID><ext>`   —— ext 取自实际 URL，同 SKC 多次拉取可能不同
+ *   · 产物   `<SKC ID>.png`    —— 抠图产物，主干 = 输入主干
  * 所以「抠过没」要去**产物目录**看，「拉过没」看收件目录有没有同主干的输入。
  *
  * ⚠ 两个目录必须分开传：拉取写的是收件目录，产物在另一个目录。只传一个目录
  *   会让「已抠过」永远判不出来（实测踩过：in/ 里当然没有 out/ 的产物）。
+ *
+ * ⚠ 旧命名兼容：老数据输入/产物叫 `SKC<id>.<ext>`（带前缀）。两种都认 ——
+ *   否则一改命名，老的全部被当成「没拉过」重拉一遍、老产物也不再被复用。
  *
  * @param {string} inDir 收件目录（待抠的输入）
  * @param {string|null} [productDir=inDir] 产物目录；不传就认为同一个
@@ -226,12 +229,15 @@ export function skcFilesIn(inDir, productDir, skcId) {
   };
   const inFiles = list(inDir);
   const productFiles = list(productDir ?? inDir);
-  const product = `SKC${id}.png`;
-  const prefix = `SKC${id}.`;
+  const product = `${id}.png`;
+  // 新命名是裸 ID，旧命名带 SKC 前缀；输入只要主干对得上就算「拉过」
+  const stems = [`${id}.`, `SKC${id}.`];
+  const isInput = (f) => stems.some((p) => f.startsWith(p)) && f.toLowerCase() !== product.toLowerCase()
+    && f.toLowerCase() !== `skc${id}.png`;
   return {
-    input: inFiles.find((f) => f.startsWith(prefix) && f.toLowerCase() !== product.toLowerCase()) ?? null,
+    input: inFiles.find(isInput) ?? null,
     // 产物也算一种「输入已在」：有产物必然有过输入，别把两种情况报混
-    product: productFiles.includes(product) ? product : null,
+    product: productFiles.includes(product) || productFiles.includes(`SKC${id}.png`) ? product : null,
   };
 }
 
@@ -309,12 +315,16 @@ export async function pullOrders({
     // 否则 hiResUrl 的 .jpg 会被命名成 .png，文件头与扩展名不符，上传/识别会出问题。
     const urlPath = (() => { try { return new URL(s.url ?? '').pathname; } catch { return ''; } })();
     const ext = path.extname(urlPath) || path.extname(s.originalFileName || '') || path.extname(String(s.objectKey).replace(/^hires:/, '')) || '.png';
-    // 文件只用 SKC 命名，**不带序号**：SKC 一商品一值，所以文件名就是稳定的。
-    // 带序号会让同一 SKC 在两次拉取里叫 001_SKCxxx / 005_SKCxxx，
-    // 产物无法对应得上（抠图就失去幂等性，每次都当新图重抠 → 反而烧额度）。
+    // 文件**直接用 SKC 的 ID 命名**（不带 "SKC" 前缀、不带序号）。
+    // 为什么用裸 ID：使用者的最终流程是「去 out/ 文件夹找图 → 上传淘金出海 → 点推送」，
+    // 他是按 SKC ID 找图的，文件名多一层前缀只是多一层噪音。
+    // 为什么不带序号：SKC 一商品一值，序号会让同一 SKC 在两次拉取里叫 001_xxx / 005_xxx，
+    // 产物对应不上，抠图就失去幂等性（每次都当新图重抠 → 反而烧额度）。
+    //
+    // ⚠ 兼容旧命名：老数据是 `SKC<id>.<ext>`，skcFilesIn 两种都认，所以不清数据、不重抠。
     const skc = s.skcId;
     const file = skc != null
-      ? `SKC${safeFilePart(skc, 20)}${ext}`
+      ? `${safeFilePart(skc, 20)}${ext}`
       : `${String(i).padStart(3, '00')}_${safeFilePart(s.title)}${ext}`;   // 没 SKC 才退回序号+标题
     const dst = path.join(dir, file);
     const rec = {
