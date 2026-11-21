@@ -351,6 +351,7 @@
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/handshake` | 换取访问令牌 |
+| GET | `/api/health` | 健康探针（**免鉴权**）：回 `{ok, startedAt, pid}`。`startedAt` 是进程启动时刻，给 `scripts/verify-server-fresh.mjs` 判断「跑着的服务是不是旧代码」用（改完 `server/` 忘重启就红）。只回非敏感信息，不回令牌/配置 |
 | GET | `/api/session` | 登录状态 + 店铺列表。`malls[]` 每条：`mallId` / `mallName` / `mallStatus` / **`managedType`**（托管类型：0=全托管、1=半托管，�实测字段名；拿不到给 `null` 不猜 —— 绑定店铺弹窗那个标签用它） |
 | POST | `/api/login` | 启动登录 |
 | GET | `/api/login/status` | 登录进度 |

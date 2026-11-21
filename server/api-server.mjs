@@ -183,6 +183,15 @@ async function withAuth(fn) {
 //   2. CORS 只放行本机前端，绝不用 *
 //   3. 除 /api/handshake 外都要求 X-API-Token（令牌存 data/api-token.txt，0o600）
 const HOST = process.env.HOST ?? '127.0.0.1';
+/**
+ * 本进程的启动时刻（模块求值期定格，之后不变）。
+ *
+ * 为什么需要它：改完 `server/` 下的代码必须重启后端才生效，而自检脚本是**自起子进程**跑新代码的 ——
+ * 所以「自检全绿」和「你在跑的服务是旧代码」可以同时成立。本次开发里这个坑咬了两次
+ * （改完 panel 口径去实测，跑出来的还是旧口径）。
+ * `scripts/check-server-fresh.mjs` 拿它和 server/ 下最新文件 mtime 比对，mtime 更新就报警。
+ */
+const SERVER_STARTED_AT = new Date().toISOString();
 // 自有采集扩展（FEAT-direct-connect）的固定来源。扩展 ID 由 manifest.json 的 `key`
 // （RSA2048 公钥 SPKI DER 的 base64）按 Chrome 规则算出：ID = sha256(DER) 前 16 字节，
 // 每个 nibble(0-15) 映射 'a'+n（0→a … 15→p）。本仓库实测：
@@ -3204,6 +3213,12 @@ const server = http.createServer(async (req, res) => {
     // 握手：前端用它换取访问令牌（只放行本机前端来源；恶意页面读不到响应）
     if (url.pathname === '/api/handshake') {
       return json(res, 200, { token: API_TOKEN }, cors);
+    }
+
+    // 健康探针（免鉴权）：给 scripts/check-server-fresh.mjs 判断「跑着的服务是不是旧代码」。
+    // 只回启动时刻这类非敏感信息，不回令牌、不回配置。
+    if (url.pathname === '/api/health') {
+      return json(res, 200, { ok: true, startedAt: SERVER_STARTED_AT, pid: process.pid }, cors);
     }
 
     // 其余接口一律要求令牌

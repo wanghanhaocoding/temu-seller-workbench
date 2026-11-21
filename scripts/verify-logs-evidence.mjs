@@ -121,8 +121,13 @@ const BASE = {
   // 4 条**结构不变量**硬锚点（任何差异即失败，且**不可重写基线**；2026-11-18 起按采样感知语义判定，见 ALIGNMENT-VERDICT.md §5.9）。
   structural: {
     actionRegistered: ["execFeature", "openBrowser", "stopTask", "temuLogin"],
-    typeMemberNames: ["adsCreate", "appealProductRemoved", "collectProductInfringementDetection", "collectProductPublish", "compliance", "editExpectDelivery", "nuclearPrice", "openJit", "productConfirm", "propertyConfirm"],
-    typesMembers: 10,
+    // 已知 WS task type 注册表（竞品客户端实际会下发的类型）。
+    // editWeight 是 2026-11-19 在**运行时日志**里发现的（`TaskEditWeightService.handlePage`，
+    // asar 内真实存在），但 docs/research/app-extract 的快照里没有它 —— 注册表原本只从
+    // extract 快照推，所以漏了。不补的后果：观测集合里出现它就一直红，而那是真信号被
+    // 当成噪声，门禁就废了。
+    typeMemberNames: ["adsCreate", "appealProductRemoved", "collectProductInfringementDetection", "collectProductPublish", "compliance", "editExpectDelivery", "editWeight", "nuclearPrice", "openJit", "productConfirm", "propertyConfirm"],
+    typesMembers: 11,
     versionShape: "^\\d+\\.\\d+\\.\\d+$",
     versionsMinLength: 1,
   },

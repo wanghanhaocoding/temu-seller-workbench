@@ -641,13 +641,24 @@ export async function generateOne({
     await waitFor(evaluate, `!!document.querySelector('${SEL.input}')`, { timeoutMs: 40000, label: '新对话输入框' });
 
     step('切换图像生成模式');
-    // 最多点一次（在轮询里反复点会把模式点开又关掉）；先等技能栏出来，避免水合未完成时空点
-    await waitFor(evaluate, `!!document.querySelector('${SEL.skillImage}') || (document.querySelector('${SEL.composer}')?.textContent || '').includes('图像生成')`, { timeoutMs: 25000, label: '图像生成入口' });
-    const already = await evaluate(`(document.querySelector('${SEL.composer}')?.textContent || '').includes('图像生成')`);
-    if (!already) {
+    // 先等技能栏出来，避免水合未完成时空点
+    await waitFor(evaluate, `!!document.querySelector('${SEL.skillImage}')`, { timeoutMs: 25000, label: '图像生成入口' });
+    // 「是否已在图像生成模式」的判据**不能**看作曲栏文本含不含『图像生成』：
+    // 技能栏那一排 chip（对话/项目/图像生成/视频生成…）本来就是 [data-testid=chat_input] 的
+    // 子元素，所以那个判断**恒为 true**，点击从来没执行过 —— 模式一直停在「快速」，
+    // 出图能成功纯粹是因为提示词以「生成图片：」开头且带参考图，豆包自己会路由过去。
+    // 哪天它不再自动路由，抠图就会静默失败，而日志还显示「模式切换成功」。
+    // 可靠判据是**只在图像生成模式下才存在**的元素：比例按钮（或模型选择器）。
+    const inImageMode = async () => !!(await evaluate(RATIO_BTN_EXPR));
+    if (!(await inImageMode())) {
+      // 最多点一次（反复点会把模式点开又关掉）
       await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (b) b.click(); return !!b; })()`);
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline && !(await inImageMode())) await sleep(600);
     }
-    await waitFor(evaluate, `(document.querySelector('${SEL.composer}')?.textContent || '').includes('图像生成')`, { timeoutMs: 20000, label: '图像生成模式生效' });
+    if (!(await inImageMode())) {
+      throw new Error('切不到图像生成模式（点了技能按钮后比例按钮仍未出现；锚点：' + await evaluate(listTestIds) + '）');
+    }
 
     // 出图比例：放在上传之前设 —— 失败了立刻收手，不用白传一张图、白等一次生成。
     // 传 '自动' 或空串表示不干预（豆包自己决定）。
