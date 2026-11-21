@@ -183,10 +183,12 @@
               :src="srcThumbs[record.name]"
               :width="64"
               :height="64"
-              style="object-fit: contain; background: #fafafa"
+              style="object-fit: contain; background: #fafafa; cursor: zoom-in"
+              :preview="false"
+              @click="openPreview(record.name, 'in')"
             />
             <a-spin v-else-if="srcInflight.has(record.name)" size="small" />
-            <a-button v-else size="small" type="link" @click="loadSrcThumb(record.name)">看原图</a-button>
+            <a-button v-else size="small" type="link" @click="openPreview(record.name, 'in')">看原图</a-button>
           </template>
           <!-- 提示词：每个商品一份（按 SKC/stem 对应）。品类标签 + 两行预览，全文走弹窗
                （原来在 240px 窄列里行内展开，行高被撑爆，也看不全） -->
@@ -216,7 +218,7 @@
           </template>
           <template v-else-if="column.key === 'action'">
             <a-space size="small">
-              <a-button v-if="record.result" size="small" type="link" @click="loadThumb(record.name)">预览</a-button>
+              <a-button v-if="record.result" size="small" type="link" @click="openPreview(record.name, 'out')">预览</a-button>
               <a-button
                 v-if="record.status !== 'processing'"
                 size="small"
@@ -278,6 +280,26 @@
       <a-button type="dashed" block @click="addCatRow">+ 添加品类</a-button>
     </a-modal>
 
+    <!-- 图片预览：点缩略图或「预览 / 看原图」都开这个。
+         为什么必须有：缩略图上的 <img> 原来没有点击事件，「预览」按钮又因为"已加载就 early return"
+         而点着没反应 —— 结果是既看不了大图，也拿不到文件。这里补上「看 + 下载 + 复制」三条。 -->
+    <a-modal
+      v-model:open="previewOpen"
+      :title="`${previewKind === 'out' ? '产物预览' : '原图'} · ${previewName}`"
+      width="900px"
+      :footer="null"
+    >
+      <a-image :src="previewUrl" style="width: 100%" />
+      <a-space style="margin-top: 12px">
+        <a-button type="primary" @click="downloadPreview">下载{{ previewKind === 'out' ? ' PNG' : '原图' }}</a-button>
+        <a-button @click="copyPreview">复制图片</a-button>
+        <a-button @click="openFolder('out')">打开产物目录</a-button>
+      </a-space>
+      <div class="hint" style="margin-top: 8px">
+        下载走浏览器下载（blob → a[download]），不经过服务端；复制依赖剪贴板 API，浏览器不支持时会提示改用下载。
+      </div>
+    </a-modal>
+
     <!-- 提示词全文：最终提示词（留档）+ 拼进反推指令的品类要求 -->
     <a-modal
       v-model:open="promptModalOpen"
@@ -318,6 +340,64 @@ import {
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
 const PAGE_SIZE = 20;
+
+/* ── 图片预览：看大图 + 下载 + 复制 ───────────────── */
+/**
+ * object URL 只能喂给 <img> 看，下载和复制要的是 Blob 本身，所以两份都留着。
+ * （曾经只有 object URL，于是"能显示"但"拿不走"—— 用户点了没反应正是这个。）
+ */
+const thumbBlobs = new Map();   // 产物：name → Blob
+const srcBlobs = new Map();     // 原图：name → Blob
+const previewOpen = ref(false);
+const previewName = ref('');
+const previewKind = ref('out');  // 'out' = 产物 / 'in' = 原图
+const previewUrl = computed(() => (previewKind.value === 'out' ? thumbs[previewName.value] : srcThumbs[previewName.value]));
+
+/**
+ * 打开预览：**先确保图已加载**，再开模态框。
+ * 旧的「预览」按钮直接调 loadThumb，而 loadThumb 对已加载的名字是 early return ——
+ * 于是点第一次能加载、之后再点什么都没发生，看起来就像按钮坏了。
+ */
+async function openPreview(name, kind) {
+  previewName.value = name;
+  previewKind.value = kind;
+  if (kind === 'out') await loadThumb(name);
+  else await loadSrcThumb(name);
+  if (!previewUrl.value) { message.error('图片还没加载出来，点「刷新」再试'); return; }
+  previewOpen.value = true;
+}
+
+/** 当前预览这张图的 Blob（产物/原图各一份） */
+function previewBlob() {
+  return previewKind.value === 'out' ? thumbBlobs.get(previewName.value) : srcBlobs.get(previewName.value);
+}
+
+/** 下载：blob → a[download]。revoke 延后一拍，否则部分浏览器会取消下载 */
+function downloadPreview() {
+  const blob = previewBlob();
+  if (!blob) { message.error('拿不到图片数据，点「刷新」再试'); return; }
+  const stem = previewName.value.replace(/\.[^.]+$/, '');
+  const filename = previewKind.value === 'out' ? `${stem}.png` : previewName.value;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  message.success(`已开始下载：${filename}`);
+}
+
+/** 复制到剪贴板。localhost 算安全上下文，Chrome 支持 image/png 的 ClipboardItem */
+async function copyPreview() {
+  const blob = previewBlob();
+  if (!blob) { message.error('拿不到图片数据，点「刷新」再试'); return; }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    message.success('图片已复制到剪贴板');
+  } catch (e) {
+    message.error(`复制失败：${e.message}（可改用「下载」）`, 6);
+  }
+}
 
 /**
  * 抠图口径：两个**不同的产物**，不是松紧差别。
@@ -476,6 +556,7 @@ function dropThumb(name) {
   if (!thumbs[name]) return;
   URL.revokeObjectURL(thumbs[name]);
   delete thumbs[name];
+  thumbBlobs.delete(name);
 }
 
 /** 原图缩略（原图列直接显示）：一张就几 MB，所以按页预拉、失败留按钮重试，不弹 toast。
@@ -525,9 +606,13 @@ function dropSrcThumb(name) {
   if (!srcThumbs[name]) return;
   URL.revokeObjectURL(srcThumbs[name]);
   delete srcThumbs[name];
+  srcBlobs.delete(name);
 }
 function revokeAllThumbs() {
   for (const k of Object.keys(thumbs)) dropThumb(k);
+  for (const k of Object.keys(srcThumbs)) dropSrcThumb(k);
+  thumbBlobs.clear();
+  srcBlobs.clear();
 }
 /** 列表里已经消失的图（被删/改名）要把对象 URL 回收掉 */
 function syncThumbs() {
