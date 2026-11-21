@@ -2327,6 +2327,100 @@ node scripts/check-collect-box-schema.mjs     # 期望末行 OK collect-box-sche
 脚本命名用 `check-` 前缀（与 §7.1 同一理由）：**不进 `npm test` 的分母**，`scripts/verify-all.mjs`
 逐字节未改（sha256 仍为 `48cd8151140f6393bf22589d8a4d91a0434f40c0f9e5af0bf0286457195c7982`）。
 
+### 10. 从淘金出海采集箱迁移（把数据搬到本机）
+
+> 本节与 §1~§9 是两件事：那几节讲 `detail_json` 这一**列**怎么落地；本节讲**整库记录**怎么从竞品搬过来。
+
+#### 10.1 为什么需要
+
+采集记录原先存在竞品服务端，而竞品明写「采集记录保留 180 天，清理后仍保留去重标识」—— 超期即清。
+本工具把记录搬进**本机** `data/temu.db` 之后就不受那条策略影响（本库没有任何过期/清理逻辑，
+全仓只有按 `goodsId` 的删除与全库清空）。所以迁移的价值是：**趁还够得着，先把数据搬到自己的盘上。**
+
+⚠ **迁移与去重无关。** 去重自始至终只依赖本库 `goods_id TEXT PRIMARY KEY` + upsert +
+`import-raw` 的幂等预检，三层全是本地的。竞品服务端是否还在、是否已清，对去重零影响。
+
+#### 10.2 数据来源与鉴权
+
+- 接口：`POST https://taojinchuhai.com/api/collect/product/page`（游标翻页）
+- 页签：只搬 `published`（`is_publish=1`）与 `failed`（`mall_publish_status=20`）。
+  **「待发布」页签不在支持范围** —— 那一票一直是采集扩展在采的。
+- 鉴权：**只在页面里**取、只在页面里用（同源 fetch），Node 侧只拿响应体。
+  token 永远不进 Node 内存、不进日志、不落盘。两条路：捕获该页 SPA 自己发出的
+  `Authorization` 头（主）；页面内读 `localStorage['access_token']` **原样**作该头（备）——
+  `.com` 域带 `Bearer ` 前缀实测 401，原样 200。
+
+前置：淘金专用窗口开着、且停在 `taojinchuhai.com` 页面（CDP 端口 9226）。
+没开就跑页面上的「打开淘金出海窗口登录一次」。
+
+#### 10.3 怎么跑
+
+```bash
+node scripts/import-taojin-collect.mjs                             # dry-run（默认，不写库）
+node scripts/import-taojin-collect.mjs --yes-write                 # 真写
+node scripts/import-taojin-collect.mjs --yes-write --reuse-cache   # 复用上次缓存，不联网
+node scripts/import-taojin-collect.mjs --tabs=published --limit=300   # 冒烟
+```
+
+| 参数 | 含义 |
+|---|---|
+| `--tabs` | 页签，逗号分隔；只认 `published` / `failed`，未知值直接报错（不静默跳过） |
+| `--limit` | `0`=全部；`>0` 为冒烟，会跳过闭合断言 |
+| `--page-size` | 每页条数，默认 500（单页响应逼近 4MB 时调小） |
+| `--reuse-cache` | 复用上次抓到的 jsonl/ids，完全不联网 |
+| `--tolerate-drift` | 服务端 count 在抓取期间变大时放行（默认不放行） |
+
+#### 10.4 安全语义（一条都不能丢）
+
+- **默认 dry-run**：不给 `--yes-write` 就一个字节都不写。
+- **反静默截断**：HTTP 非 2xx / `code!==0` / 分页总量不闭合 / 页尾异常 —— 一律 throw，绝不悄悄少搬。
+  四条闭合断言分别对应：没拿到服务端 `count`（无从判断抓全没有）、页间出现重复 `product_id`
+  （翻页期间数据挪动，快照不自洽）、唯一数 `< count`（典型静默截断）、
+  唯一数 `> count`（抓取期间服务端新增，需 `--tolerate-drift` 显式放行）。
+- **闭环算术**：`唯一 = 新增 + 跳过` 与 `收到 = 唯一 + 页内重复 + 无 product_id` 两条都必须成立，
+  否则说明「抓到的」和「去重算的」对不上 —— 那是真 bug，不是可以忽略的警告。
+- **write-manifest**：真写前逐条打印 `goods_id + 标题`，清单行数必须与去重结果一致。
+- **写前/写后全表快照**：举证「既有行一个字节都没动」，再叠一层
+  `scripts/lib/pre-migrate-snapshot.mjs` 的 12 列口径指纹校验。
+
+#### 10.5 三处刻意留空（别"顺手补全"）
+
+| 字段 | 值 | 理由 |
+|---|---|---|
+| `price` | `null` | 竞品这两个页签没有价格字段 → 不猜 |
+| `mall_id` | `''` | 竞品 `mall_id` 是它自己的店铺 id，**不是** Temu mall id → 写进去会污染 Temu 口径 |
+| `temuProductId` | `null` | 竞品 `malls[].publish_product_id` 经实证**不是** Temu 商品 ID（24145/24145 条全为 10~11 位，无一命中本库任何 15 位 Temu goodsId，也无 60x/61x 形状）→ 不把来源不明的外部 id 写进「Temu 商品 ID」列。原值保留在 `detail_json.taojinPublishProductId` |
+
+迁移行的 `keyword='taojin-import'`，写后核证按它筛。`detail_json` 里**保留竞品原始行**
+（`raw` 字段）—— 迁移的本质就是别丢原始数据，丢了等于白迁。
+
+#### 10.6 180 天超期的盲区（重要）
+
+- 竞品**已经清掉**的超期记录，重跑也拿不回来 —— 那是永久丢失，不是延迟。
+- 所以迁移要**趁早、周期性跑**。每次跑完看 dry-run 报告的「相较上次缓存新增」，
+  这个数长期为 0 就说明竞品那边已经没有新货可搬了。
+- 反过来，本库永不清理，所以时间越长本库是竞品可见集合的**超集**。
+
+#### 10.7 代码与验证
+
+| 文件 | 作用 |
+|---|---|
+| `server/taojin-collect-import.mjs` | 纯逻辑（页签白名单 / 请求体 / 去重 / 闭环 / 行映射），import 无副作用 |
+| `scripts/import-taojin-collect.mjs` | CLI，接真实 IO（CDP / 页面内 fetch / SQLite / 缓存） |
+| `scripts/verify-taojin-collect-import.mjs` | 73 条断言，全离线（死端口 + 临时库），不碰真实库 |
+
+已入 `scripts/verify-all.mjs` 的 `REQUIRED_MANIFEST`，随 `npm test` 一起跑。
+
+#### 10.8 上一轮迁移的实况（2026-11-01）
+
+| 页签 | 服务端 count | 落库 |
+|---|---|---|
+| `published` | 24,145 | ✅ 24,145 |
+| `failed` | 11 | ✅ 11 |
+
+写后核证：既有行逐字节未改动、`verifyPreservedRows` 指纹匹配、悬空发布状态 0、非法 state 0。
+完整报告在 `.pi-tmp/taojin/cache/write-report.json`。
+
 ---
 
 ## 第六篇 · 开发笔记（踩坑与逆向过程）

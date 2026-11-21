@@ -52,7 +52,7 @@ const STEP_TIMEOUT_MS = 300_000;
 /** 报告里保留的 stdout 末行数 */
 const TAIL_LINES = 12;
 
-/** 清单守护：既有 5 个 + 本侧 3 个 + 账号池 1 个必须齐备（少一个就红） */
+/** 清单守护：既有 5 个 + 本侧 3 个 + 账号池 1 个 + 采集迁移 1 个 + 下架插件 1 个必须齐备（少一个就红） */
 const REQUIRED_MANIFEST = [
   'verify-docs.mjs',
   'verify-offline-task.mjs',
@@ -68,6 +68,7 @@ const REQUIRED_MANIFEST = [
   'verify-collect-carousel.mjs',
   'verify-throttle.mjs',
   'verify-publish-meat.mjs',
+  'verify-taojin-collect-import.mjs',
 ];
 
 /** 六份证据产物（AC-DOD-03）：前五份缺失即失败；desktop 那份只告警 */

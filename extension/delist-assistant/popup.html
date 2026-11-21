@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>二店下架助手</title>
+  <style>
+    :root { color-scheme: light; }
+    body {
+      width: 480px; margin: 0; padding: 12px;
+      font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #1f2328;
+    }
+    h1 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    .tag { font-size: 11px; padding: 1px 6px; border-radius: 3px; font-weight: 400; }
+    .tag.ok { background: #dafbe1; color: #116329; }
+    .tag.bad { background: #ffebe9; color: #cf222e; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+    label { font-size: 12px; color: #57606a; }
+    input, select, textarea {
+      font: inherit; padding: 3px 6px; border: 1px solid #d0d7de; border-radius: 4px;
+    }
+    input[type=text], input[type=number] { width: 90px; }
+    textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+    button {
+      font: inherit; padding: 4px 10px; border: 1px solid #d0d7de; border-radius: 4px;
+      background: #f6f8fa; cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #eef1f4; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.primary { background: #1f883d; border-color: #1f883d; color: #fff; }
+    button.primary:hover:not(:disabled) { background: #1a7f37; }
+    button.danger { background: #cf222e; border-color: #cf222e; color: #fff; }
+    button.danger:hover:not(:disabled) { background: #b32029; }
+    .warn {
+      background: #fff8c5; border: 1px solid #d4a72c; border-radius: 4px;
+      padding: 6px 8px; font-size: 12px; margin: 8px 0;
+    }
+    .err { background: #ffebe9; border: 1px solid #cf222e; border-radius: 4px; padding: 6px 8px; font-size: 12px; margin: 8px 0; white-space: pre-wrap; }
+    .muted { color: #57606a; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 3px 4px; border-bottom: 1px solid #eaeef2; }
+    th { color: #57606a; font-weight: 500; position: sticky; top: 0; background: #fff; }
+    .list { max-height: 260px; overflow: auto; border: 1px solid #eaeef2; border-radius: 4px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    hr { border: 0; border-top: 1px solid #eaeef2; margin: 10px 0; }
+    .ok { color: #116329; } .bad { color: #cf222e; }
+  </style>
+</head>
+<body>
+  <h1>
+    二店下架助手
+    <span id="pageTag" class="tag bad">未在卖家后台页面</span>
+  </h1>
+
+  <div id="env" class="muted">正在检测当前页面…</div>
+
+  <hr />
+
+  <div class="row">
+    <label>关键词 <input type="text" id="kw" placeholder="商品名包含" /></label>
+    <label>类目 <select id="cat" style="width:130px"></select></label>
+    <label>申报价≤ <input type="number" id="pmax" min="0" step="0.01" placeholder="元" /></label>
+    <label>销量≤ <input type="number" id="smax" min="0" placeholder="0=零动销" /></label>
+    <label>最多加载 <input type="number" id="loadLimit" min="1" max="5000" style="width:74px" /> 个</label>
+    <label>项间隔 <input type="number" id="itemDelay" min="100" max="60000" step="100" style="width:74px" /> ms</label>
+    <button id="load">加载在售商品</button>
+    <span id="loadInfo" class="muted"></span>
+  </div>
+
+  <div class="bar">
+    <span class="muted">勾选要下架的 SPU（<span id="selCount">0</span>/<span id="totalCount">0</span>）</span>
+    <span>
+      <button id="selAll">全选</button>
+      <button id="selNone">清空</button>
+    </span>
+  </div>
+  <div class="list">
+    <table>
+      <thead>
+        <tr><th style="width:26px"></th><th>SPU / 商品名</th><th style="width:110px">类目</th><th class="num" style="width:52px">销量</th><th class="num" style="width:64px">申报价</th><th class="num" style="width:44px">在售SKC</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <hr />
+
+  <div class="row">
+    <label>原因类型</label>
+    <select id="offType"></select>
+  </div>
+  <div class="row">
+    <label>原因文本</label>
+    <input type="text" id="reason" style="width:100%" maxlength="100" value="长期零动销，清理库存" />
+  </div>
+
+  <div class="warn" id="relistWarn"></div>
+
+  <div class="row">
+    <button id="dry">演练：预览将下架什么</button>
+    <button id="real" class="danger">真下架</button>
+  </div>
+  <div class="row" id="confirmRow" style="display:none">
+    <label>确认口令</label>
+    <input type="text" id="confirmWord" placeholder="输入 DELIST" style="width:120px" />
+    <span class="muted">下架不可逆，且再次上架成功率会下降</span>
+  </div>
+
+  <div id="out"></div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

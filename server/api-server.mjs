@@ -75,7 +75,7 @@ import { probeProxyQuality } from './proxy-quality.mjs';
 import {
   ACCOUNT_ONLINE_STATES,
   listAccounts, getAccount, createAccount, updateAccount, deleteAccounts,
-  bindMall, unbindMall, recordAccountCheck, getAccountCredential,
+  bindMall, unbindMall, recordAccountCheck, getAccountCredential, accountIdForMall,
 } from './account-db.mjs';
 import {
   POINTS_PER_YUAN, POINTS_PER_IP_MONTH, PLAN_CYCLES, MAX_PURCHASE_QTY,
@@ -692,7 +692,18 @@ const routes = {
   /** 强制刷新会话：登录完成后让后端丢掉旧客户端 */
   async 'POST /api/session/refresh'() {
     const client = await getClient({ force: true });
-    return sessionPayload(await client.userInfo());
+    const info = await client.userInfo();
+    // 登录刚成功 = 手里有平台证据（这份会话能看到哪些店铺）。此刻把绑定当前店铺的账号行的
+    // 「是否在线」一起写回：否则登完仍显示上一次的结论（可能是很久以前的「离线」），
+    // 界面与事实相反。一店只属一个账号（bindMall 的排他性），所以至多写一行。
+    const owner = accountIdForMall(MALL_ID);
+    if (owner != null) {
+      const mine = (info?.mallList ?? []).some((m) => String(m.mallId) === String(MALL_ID));
+      recordAccountCheck(owner, mine
+        ? { online: true }
+        : { online: false, error: '平台返回的店铺列表里没有当前店铺：这份会话可能属于另一个账号' });
+    }
+    return sessionPayload(info);
   },
 
   /** 打开店铺：把当前有效会话注入浏览器并打开卖家后台 */
@@ -2472,7 +2483,10 @@ const routes = {
         ? { online: true }
         : { online: false, error: '平台返回的店铺列表里没有当前店铺：这份会话可能属于另一个账号' });
     } catch (e) {
-      return recordAccountCheck(acc.id, { online: false, error: String(e?.message ?? e) });
+      // 探测**没跑通**（建不起客户端 / 换票失败 / 网络错）= 没拿到平台证据。
+      // 按本路由的口径只能写 null（未判定）+ 原因；写成 false 就是把「查不了」
+      // 显示成「离线」—— 上面注释点名禁止的那种假阴性。
+      return recordAccountCheck(acc.id, { online: null, error: String(e?.message ?? e) });
     }
   },
 

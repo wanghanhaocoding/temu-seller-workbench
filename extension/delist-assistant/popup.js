@@ -1,0 +1,407 @@
+/**
+ * 二店下架助手 · 弹窗逻辑
+ *
+ * 架构：popup 自己不发请求。它用 chrome.scripting.executeScript 把一个**自包含**的
+ * fetch 函数注入当前 agentseller.temu.com 标签页，在页面上下文里发同源请求 ——
+ * 这样浏览器自动带上该店的 cookie，插件不需要持有、也不需要读取任何登录态。
+ * （与 server/session-manager.mjs「token 不离开浏览器」是同一条设计原则。）
+ *
+ * ⚠ chrome.scripting.executeScript 的 func 是**序列化函数源码**后注入的，
+ *   不能闭包捕获模块里的任何变量。所以 fetchInPage / readMallId 必须完全自包含。
+ *
+ * 安全语义（与工具「下架商品」任务一致，一条不减）：
+ *   · 默认演练 —— 演练只展示将发送的报文，绝不调用下架接口
+ *   · 真下架需输入确认口令 DELIST，且受单次上限/限速约束
+ *   · 每条 SKC 的结果逐条展示，不聚合成一个「成功」了事
+ */
+
+import {
+  OFF_SALE_REASONS, PAGE_SIZE, BATCH_SIZE, BATCH_GAP_MS, ITEM_DELAY_MS, REAL_MAX,
+  RELIST_WARNING, SKC_ON_SALE, CONFIRM_WORD,
+  DEFAULT_LOAD_LIMIT, LOAD_LIMIT_MAX,
+  THROTTLE_MAX_ATTEMPTS, THROTTLE_STRIKE_LIMIT, THROTTLE_PAUSE_MS, THROTTLE_ABORT_AFTER_ITEMS,
+  groupByProduct, filterSpus, buildOfflinePayload, chunkSpus,
+  guardRealRun, judgeOfflineResult, reasonLabel, dryRunPreview,
+  normalizeLoadLimit, shouldStopPaging, countProducts, distinctCategories,
+  normalizeItemDelay, isThrottleResponse, throttleWaitMs,
+} from './lib.mjs';
+
+const $ = (id) => document.getElementById(id);
+
+/** 当前标签页（必须是卖家后台，否则同源 fetch 会打到别的站上） */
+const SELLER_HOST = 'agentseller.temu.com';
+
+/** 状态 */
+let allSpus = [];        // 加载到的全部在售 SPU（未筛选）
+let viewSpus = [];       // 筛选后展示的
+const checked = new Set();
+
+/* ── 注入页面里执行的自包含函数 ─────────────────────────────────────────── */
+
+/**
+ * 在页面里发一次同源 POST。凭据由浏览器带， mallid 头尽量补上（读不到就算了，
+ * cookie 里本来就有它，头只是冗余保险 —— 与 server/temu-client.mjs 的做法一致）。
+ */
+function fetchInPage(path, body) {
+  const h = { 'Content-Type': 'application/json' };
+  try {
+    const m = /(?:^|;\s*)mallid=([^;]+)/.exec(document.cookie);
+    if (m) h.mallid = decodeURIComponent(m[1]);
+  } catch { /* 读不到 cookie 不阻塞：cookie 会由浏览器自动带 */ }
+  return fetch(path, {
+    method: 'POST',
+    credentials: 'include',
+    headers: h,
+    body: JSON.stringify(body),
+  }).then(async (r) => {
+    const text = await r.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* 非 JSON：把原文带回去给人看 */ }
+    return { status: r.status, json, text: text.slice(0, 300) };
+  });
+}
+
+/** 读当前页面的 mallid（仅用于展示「你在操作哪个店」，不参与请求） */
+function readMallId() {
+  try {
+    const m = /(?:^|;\s*)mallid=([^;]+)/.exec(document.cookie);
+    return m ? decodeURIComponent(m[1]) : null;
+  } catch { return null; }
+}
+
+/** 取当前标签页；不是卖家后台就返回 null（调用方据此禁用按钮） */
+async function sellerTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !String(tab.url ?? '').includes(SELLER_HOST)) return null;
+  return tab;
+}
+
+/** 在页面里跑一次注入函数 */
+async function inPage(func, args) {
+  const tab = await sellerTab();
+  if (!tab) throw new Error(`当前标签页不是 ${SELLER_HOST}。请先在卖家后台打开二店，再点这个插件。`);
+  const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args });
+  if (!res) throw new Error('注入失败：页面可能刚加载完，稍等两秒再试');
+  return res.result;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ── 环境自检 ──────────────────────────────────────────────────────────── */
+
+async function checkEnv() {
+  const tag = $('pageTag');
+  const env = $('env');
+  const tab = await sellerTab();
+  if (!tab) {
+    tag.textContent = '未在卖家后台页面';
+    tag.className = 'tag bad';
+    env.textContent = `请先在浏览器打开 https://${SELLER_HOST}/ 并登录二店，再点这个插件。`;
+    $('load').disabled = true;
+    $('dry').disabled = true;
+    $('real').disabled = true;
+    return;
+  }
+  tag.textContent = '卖家后台已就绪';
+  tag.className = 'tag ok';
+  let mall = null;
+  try { mall = await inPage(readMallId); } catch { /* 展示不了店名不阻塞功能 */ }
+  env.textContent = mall
+    ? `当前店铺 mallId=${mall}（请确认这是二店，不要在一店里点这个插件）`
+    : `已连上 ${SELLER_HOST}（读不到 mallid，请自行确认当前是二店）`;
+}
+
+/* ── 加载在售商品 ──────────────────────────────────────────────────────── */
+
+async function loadProducts() {
+  const btn = $('load');
+  btn.disabled = true;
+  $('loadInfo').textContent = '加载中…';
+  const limit = normalizeLoadLimit($('loadLimit').value);
+  try {
+    /** 拉一页在售 SKC 行；凑够 limit 个 SPU 就停，不把剩下的页也拉完 */
+    const rows = [];
+    let page = 1;
+    for (;;) {
+      const r = await inPage(fetchInPage, [
+        '/visage-agent-seller/product/skc/pageQuery',
+        { page, pageSize: PAGE_SIZE, skcTopStatus: SKC_ON_SALE },
+      ]);
+      if (r.status !== 200) throw new Error(`HTTP ${r.status} ${r.json?.errorMsg ?? r.text}`);
+      if (!r.json?.success) throw new Error(`接口失败：${r.json?.errorMsg ?? r.text}`);
+      const items = r.json?.result?.pageItems ?? [];
+      rows.push(...items);
+      const got = countProducts(rows);
+      $('loadInfo').textContent = `已拉 ${got}/${limit} 个 SPU…`;
+      if (items.length < PAGE_SIZE) break;                 // 末页
+      if (shouldStopPaging({ spuCount: got, limit })) break; // 凑够了
+      page += 1;
+      if (page > 200) throw new Error('页数超过 200，疑为分页异常，已停止（防无限拉取）');
+    }
+    // 一页 500 行可能跨过上限，这里切到精确的 limit 个
+    allSpus = groupByProduct(rows).slice(0, limit);
+    checked.clear();
+    renderCategoryOptions();
+    applyFilter();
+    const capped = countProducts(rows) > allSpus.length;
+    $('loadInfo').textContent = `已加载 ${allSpus.length} 个在售 SPU（上限 ${limit}）${capped ? '，还有更多未加载' : ''}`;
+  } catch (e) {
+    $('loadInfo').textContent = '';
+    showError(`加载失败：${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ── 渲染 ──────────────────────────────────────────────────────────────── */
+
+function applyFilter() {
+  viewSpus = filterSpus(allSpus, {
+    keyword: $('kw').value,
+    category: $('cat').value,
+    priceMax: $('pmax').value,
+    salesMax: $('smax').value,
+  });
+  // 勾选集合只保留仍在视图里的，避免「筛掉了但还算勾选」
+  for (const id of [...checked]) if (!viewSpus.some((s) => s.productId === id)) checked.delete(id);
+  renderRows();
+}
+
+/** 类目下拉：选项来自**本次加载到的** SPU（接口不支持按类目筛选，只能客户端筛） */
+function renderCategoryOptions() {
+  const sel = $('cat');
+  const cur = sel.value;
+  sel.textContent = '';
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = `全部类目（${allSpus.length}）`;
+  sel.appendChild(all);
+  for (const c of distinctCategories(allSpus)) {
+    const o = document.createElement('option');
+    o.value = c;
+    o.textContent = c;
+    sel.appendChild(o);
+  }
+  // 尽量保留用户之前选的那项（重新加载后该类目可能没了）
+  if (cur && distinctCategories(allSpus).includes(cur)) sel.value = cur;
+}
+
+function renderRows() {
+  const tb = $('rows');
+  tb.textContent = '';
+  for (const s of viewSpus) {
+    const tr = document.createElement('tr');
+    const tdCk = document.createElement('td');
+    const ck = document.createElement('input');
+    ck.type = 'checkbox';
+    ck.checked = checked.has(s.productId);
+    ck.addEventListener('change', () => {
+      if (ck.checked) checked.add(s.productId); else checked.delete(s.productId);
+      syncSelCount();
+    });
+    tdCk.appendChild(ck);
+    const tdName = document.createElement('td');
+    tdName.textContent = `${s.productId}｜${s.name}`;
+    tdName.title = s.name;
+    const tdSales = document.createElement('td');
+    tdSales.className = 'num';
+    tdSales.textContent = String(s.salesTotal);
+    const tdCat = document.createElement('td');
+    tdCat.textContent = s.category || '-';
+    tdCat.title = s.categoryPath || s.category || '';
+    const tdPrice = document.createElement('td');
+    tdPrice.className = 'num';
+    // 区间显示：已作废规格的价格已按 product-db#validPriceRangeOf 的口径剔掉
+    tdPrice.textContent = s.priceMin == null ? '-'
+      : (s.priceMax != null && s.priceMax !== s.priceMin
+        ? `¥${(s.priceMin / 100).toFixed(2)}~${(s.priceMax / 100).toFixed(2)}`
+        : `¥${(s.priceMin / 100).toFixed(2)}`);
+    const tdSku = document.createElement('td');
+    tdSku.className = 'num';
+    tdSku.textContent = String(s.onSaleSkcIds.length);
+    tr.append(tdCk, tdName, tdCat, tdSales, tdPrice, tdSku);
+    tb.appendChild(tr);
+  }
+  $('totalCount').textContent = String(viewSpus.length);
+  syncSelCount();
+}
+
+function syncSelCount() { $('selCount').textContent = String(checked.size); }
+
+function selectedSpus() { return viewSpus.filter((s) => checked.has(s.productId)); }
+
+function showError(msg) {
+  const d = document.createElement('div');
+  d.className = 'err';
+  d.textContent = msg;
+  $('out').textContent = '';
+  $('out').appendChild(d);
+}
+
+function showLines(lines) {
+  const pre = document.createElement('div');
+  pre.className = 'muted';
+  pre.style.whiteSpace = 'pre-wrap';
+  pre.textContent = lines.join('\n');
+  $('out').textContent = '';
+  $('out').appendChild(pre);
+}
+
+/* ── 演练 / 真下架 ─────────────────────────────────────────────────────── */
+
+function currentOpts() {
+  return { offSaleType: Number($('offType').value), reason: $('reason').value };
+}
+
+async function dryRun() {
+  const sel = selectedSpus();
+  if (!sel.length) return showError('还没勾选任何商品');
+  const { offSaleType, reason } = currentOpts();
+  const lines = [`演练：将下架 ${sel.length} 个 SPU / 共 ${sel.reduce((a, s) => a + s.onSaleSkcIds.length, 0)} 个在售 SKC`,
+    `原因：${reasonLabel(offSaleType)}｜${reason}`, '── 逐条报文预览（不会发送）──'];
+  for (const s of sel) {
+    const payload = buildOfflinePayload({ productId: s.productId, skcIds: s.onSaleSkcIds, offSaleType, reason });
+    lines.push(dryRunPreview(s, { offSaleType, reason }));
+    lines.push(`    POST /visage-agent-seller/product/skc/batch/change/sale/status`);
+    lines.push(`    ${JSON.stringify(payload).slice(0, 300)}${JSON.stringify(payload).length > 300 ? '…' : ''}`);
+  }
+  lines.push('', '（演练结束：未调用下架接口。要真下架请点「真下架」并输入确认口令）');
+  showLines(lines);
+}
+
+async function realRun() {
+  const sel = selectedSpus();
+  const { offSaleType, reason } = currentOpts();
+  const gate = guardRealRun({ selected: sel, confirmWord: $('confirmWord').value, offSaleType });
+  if (!gate.ok) return showError(`已拦截：${gate.reason}`);
+
+  const btn = $('real');
+  btn.disabled = true;
+  const lines = [];
+  const itemDelay = normalizeItemDelay($('itemDelay').value);
+  let strikes = 0;
+  let throttleItems = 0;     // 连续多少个 SPU 全是限流失败
+  let aborted = false;
+  const backoff = async (why) => {
+    strikes += 1;
+    const wait = throttleWaitMs(strikes);
+    lines.push(`… ${why}，等 ${wait / 1000}s（连续第 ${strikes} 次）`);
+    showLines(lines);
+    await sleep(wait);
+    if (strikes >= THROTTLE_STRIKE_LIMIT) {
+      lines.push('… 限流严重，暂停 60s 后继续');
+      showLines(lines);
+      await sleep(THROTTLE_PAUSE_MS);
+      strikes = 0;
+    }
+  };
+  try {
+    const batches = chunkSpus(sel, BATCH_SIZE);
+    lines.push(`真下架开始：${sel.length} 个 SPU，分 ${batches.length} 批，项间隔 ${itemDelay}ms，批间隔 ${BATCH_GAP_MS}ms`);
+    let done = 0;
+    let okCount = 0;
+    let failCount = 0;
+    outer:
+    for (const [bi, batch] of batches.entries()) {
+      for (const s of batch) {
+        const payload = buildOfflinePayload({ productId: s.productId, skcIds: s.onSaleSkcIds, offSaleType, reason });
+        // 限流时重试同一个 SPU：它确实还没下架成功，不能当成失败跳过去
+        let settled = null;
+        let throttled = false;
+        for (let attempt = 1; attempt <= THROTTLE_MAX_ATTEMPTS && !settled; attempt++) {
+          const r = await inPage(fetchInPage, [
+            '/visage-agent-seller/product/skc/batch/change/sale/status',
+            payload,
+          ]);
+          if (isThrottleResponse(r)) {
+            throttled = true;
+            if (attempt < THROTTLE_MAX_ATTEMPTS) {
+              await backoff(`[${done + 1}/${sel.length}] ${s.productId} 触发限流`);
+              continue;
+            }
+            settled = { ok: false, msg: `限流重试 ${THROTTLE_MAX_ATTEMPTS} 次仍失败：HTTP ${r.status} ${r.json?.error_msg ?? r.text}` };
+            break;
+          }
+          strikes = 0;   // 这一项通了，连续限流计数清零
+          throttled = false;
+          done += 1;
+          if (r.status !== 200 || !r.json?.success) {
+            settled = { ok: false, msg: `请求失败：HTTP ${r.status} ${r.json?.error_msg ?? r.text}` };
+            break;
+          }
+          const { results, allOk } = judgeOfflineResult(payload.mmsOffSaleProductReqList, r.json?.result?.mmsOffSaleProductSkcRespList);
+          if (allOk) {
+            settled = { ok: true, msg: `${results.length} 个 SKC 全部下架` };
+          } else {
+            const bad = results.filter((x) => !x.ok).map((x) => `SKC ${x.productSkcId}: ${x.message || '无说明'}`).join('；');
+            settled = { ok: false, partial: true, msg: `部分失败 ${bad}` };
+          }
+          break;
+        }
+        if (!settled) settled = { ok: false, msg: '未知原因未完成' };
+        if (settled.ok) { okCount += 1; throttleItems = 0; }
+        else {
+          failCount += 1;
+          if (throttled) throttleItems += 1; else throttleItems = 0;
+        }
+        lines.push(`${settled.ok ? '✅' : (settled.partial ? '⚠️ ' : '❌')} [${done}/${sel.length}] SPU ${s.productId} ${s.name}｜${settled.msg}`);
+        showLines(lines);
+        // 持续限流：中止而不是把剩下几十个全烧成失败
+        if (throttleItems >= THROTTLE_ABORT_AFTER_ITEMS) {
+          const left = sel.length - done;
+          lines.push('', `已中止：连续 ${throttleItems} 个 SPU 都被限流，封锁窗口明显比退避时间长。`,
+            `已完成 ${done}/${sel.length}（成功 ${okCount}，失败 ${failCount}），还剩 ${left} 个没处理。`,
+            `等几分钟（或把「项间隔」调大，比如 5000ms）后再点一次「真下架」接着跑。`);
+          showLines(lines);
+          aborted = true;
+          break outer;
+        }
+        await sleep(itemDelay);
+      }
+      if (aborted) break;
+      lines.push(`── 第 ${bi + 1}/${batches.length} 批完成，等 ${BATCH_GAP_MS}ms ──`);
+      showLines(lines);
+      if (bi < batches.length - 1) await sleep(BATCH_GAP_MS);
+    }
+    lines.push('', `汇总：成功 ${okCount} 个 SPU，失败 ${failCount} 个 SPU。`);
+    lines.push('请回卖家后台商品列表核对一遍。已下架的 SPU 不在「在售」档里了 —— 点「加载在售商品」可刷新列表。');
+    showLines(lines);
+    // 清掉勾选与确认口令：下一次真下架必须重新勾选、重新输入口令
+    checked.clear();
+    $('confirmWord').value = '';
+    $('confirmRow').style.display = 'none';
+    syncSelCount();
+  } catch (e) {
+    lines.push('', `中断：${e.message}`);
+    showLines(lines);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ── 初始化 ────────────────────────────────────────────────────────────── */
+
+function initReasons() {
+  const sel = $('offType');
+  for (const r of OFF_SALE_REASONS) {
+    const o = document.createElement('option');
+    o.value = String(r.value);
+    o.textContent = r.label;
+    sel.appendChild(o);
+  }
+}
+
+$('load').addEventListener('click', loadProducts);
+$('dry').addEventListener('click', dryRun);
+$('real').addEventListener('click', () => { $('confirmRow').style.display = 'flex'; realRun(); });
+$('selAll').addEventListener('click', () => { for (const s of viewSpus) checked.add(s.productId); renderRows(); });
+$('selNone').addEventListener('click', () => { checked.clear(); renderRows(); });
+for (const id of ['kw', 'cat', 'pmax', 'smax']) $(id).addEventListener('input', applyFilter);
+
+$('relistWarn').textContent = `⚠ ${RELIST_WARNING} 单次最多 ${REAL_MAX} 个 SPU，超了请分批。`;
+$('loadLimit').value = String(DEFAULT_LOAD_LIMIT);
+$('loadLimit').title = `一次最多加载多少个在售 SPU（1~${LOAD_LIMIT_MAX}，默认 ${DEFAULT_LOAD_LIMIT}）。在售常近万，不必全拉。`;
+$('itemDelay').value = String(ITEM_DELAY_MS);
+$('itemDelay').title = `每下架一个 SPU 等多久（默认 ${ITEM_DELAY_MS}ms）。下架接口突发限额比通用任务紧 —— 实测 1.5s/项连发 11 个就被 40002 打死；被限流就调大，比如 5000。`;
+initReasons();
+checkEnv();

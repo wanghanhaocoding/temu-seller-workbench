@@ -425,6 +425,20 @@ export function bindMall(accountId, { mallId, mallName = null } = {}) {
   return getAccount(n);
 }
 
+/**
+ * 反过来查：这个店铺当前属于哪个账号（`bindMall` 的排他性保证最多一个）。
+ *
+ * 为什么需要：会话刷新拿到的是「这份会话能看到哪些店铺」，要把结论写回账号行
+ * 就得先知道该写哪一行 —— `getAccount` 只能账号 → 店铺，给不了这个方向。
+ * @returns {number|null} 账号 id；没有账号绑这个店铺时 null
+ */
+export function accountIdForMall(mallId) {
+  const mid = String(mallId ?? '').trim();
+  if (!mid) return null;
+  const row = db.prepare('SELECT account_id FROM account_mall WHERE mall_id = ?').get(mid);
+  return row ? row.account_id : null;
+}
+
 export function unbindMall(accountId, mallId) {
   const n = requirePositiveIntId(accountId);
   const mid = String(mallId ?? '').trim();

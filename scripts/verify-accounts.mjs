@@ -46,7 +46,7 @@ function throwsCode(fn) {
 const db = await import(pathToFileURL(path.join(ROOT, 'server', 'account-db.mjs')).href);
 const {
   ACCOUNT_DB_PATH, migrateAccounts, createAccount, listAccounts, getAccount,
-  updateAccount, deleteAccounts, bindMall, unbindMall, recordAccountCheck,
+  updateAccount, deleteAccounts, bindMall, unbindMall, recordAccountCheck, accountIdForMall,
 } = db;
 
 // ════ A) 库隔离与建表幂等 ════
@@ -178,8 +178,18 @@ check('bind.mallBelongsToExactlyOneAccount', dupRows === 1, String(dupRows), '1'
 
 check('bind.listCarriesMalls', listAccounts({ id: a2.id }).records[0].malls.length === 1,
   String(listAccounts({ id: a2.id }).records[0].malls.length), '1');
+
+// 反查：店铺 → 账号（会话刷新要把在线结论写回账号行，靠的就是这个方向）
+check('bind.reverseLookupFindsOwner', accountIdForMall('mall-B') === a1.id, String(accountIdForMall('mall-B')), String(a1.id));
+check('bind.reverseLookupAfterRebind', accountIdForMall('mall-A') === a2.id, String(accountIdForMall('mall-A')), String(a2.id));
+check('bind.reverseLookupUnknownMall', accountIdForMall('mall-NOPE') === null, String(accountIdForMall('mall-NOPE')), 'null');
+check('bind.reverseLookupBlankMall', accountIdForMall('') === null, String(accountIdForMall('')), 'null');
+bindMall(a3.id, { mallId: 'mall-C' });
+check('bind.reverseLookupMatchesExclusivity', accountIdForMall('mall-C') === a3.id && getAccount(a3.id).malls.length === 1,
+  String(accountIdForMall('mall-C')), String(a3.id));
 check('unbind.releasesOne', unbindMall(a2.id, 'mall-A').released === 1, String(unbindMall(a2.id, 'mall-A').released), '1（第二次应为 0）');
 check('unbind.removesFromList', getAccount(a2.id).malls.length === 0, String(getAccount(a2.id).malls.length), '0');
+check('unbind.reverseLookupReleased', accountIdForMall('mall-A') === null, String(accountIdForMall('mall-A')), 'null（解绑后店铺不再属于任何账号）');
 check('bind.blankMallIdRejected', throwsCode(() => bindMall(a1.id, { mallId: '' })) === 'INVALID_INPUT',
   throwsCode(() => bindMall(a1.id, { mallId: '' })), 'INVALID_INPUT');
 check('bind.missingAccount404', throwsCode(() => bindMall(999999, { mallId: 'x' })) === 'ACCOUNT_NOT_FOUND',
