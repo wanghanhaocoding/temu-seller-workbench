@@ -143,6 +143,9 @@ registerTask({
     } else {
       const r = await generateOne({
         imagePath: src, prompt, outDir: absOut, basename,
+        // 宽高比：任务配置里那个 ratio 同时要喂给豆包的比例选择器 ——
+        // 只在提示词尾巴上写「，3:2」豆包并不理会（实测出来的是方图）。
+        ratio: cfg.ratio,
         onStep: (s) => engine?.note?.(`豆包：${s}`),
       });
       msg = `已出图（豆包网页版）${(r.bytes / 1048576).toFixed(1)}MB，${Math.round(r.ms / 1000)}s → ${rel(absOut)}/${path.basename(r.file ?? `${basename}.png`)}`;

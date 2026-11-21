@@ -247,6 +247,136 @@ const SEL = {
   sendBtn: '[data-testid=chat_input_send_button]',
 };
 
+/**
+ * 豆包出图的比例档位（图像生成模式 · 作曲栏那个按钮点开的弹出层）。
+ * 实测（2026-11-21，Chrome 142 / 豆包网页版）就这 8 个，顺序即界面上的排布。
+ * 为什么必须是白名单：豆包只认这几个字面量，传别的进去既选不中也不会报错 ——
+ * 出图比例就 silently 保持原样，正是「以为设了其实没设」那类假阳性。
+ */
+export const DOUBAO_RATIOS = Object.freeze(['自动', '1:1', '9:16', '2:3', '3:4', '4:3', '3:2', '16:9']);
+/** 默认 3:2：POD 印刷稿的主用比例；调用方不传就用它 */
+export const DEFAULT_DOUBAO_RATIO = '3:2';
+
+/**
+ * 作曲栏里那个「当前比例」按钮（没有 data-testid，只能按文本认）。
+ * 图像生成模式下它在作曲栏底部，文本**随当前档位变**：
+ *   · 自动档  → 「自动比例」（不是「自动」！弹层里的选项才叫「自动」）
+ *   · 具体档位 → 「3:2」「16:9」…
+ * 实测踩过：只认「自动」会在自动档下永远找不到这个按钮，然后误判成「不在图像生成模式」。
+ */
+const RATIO_BTN_EXPR = [
+  '(function () {',
+  '  var bar = document.querySelector("' + SEL.composer + '");',
+  '  if (!bar) return null;',
+  '  var bs = bar.querySelectorAll("button,[role=button]");',
+  '  for (var i = 0; i < bs.length; i++) {',
+  '    var t = (bs[i].textContent || "").trim();',
+  '    if (t === "自动比例" || /^\\d+:\\d+$/.test(t)) {',
+  '      var r = bs[i].getBoundingClientRect();',
+  '      if (r.width > 0) return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), text: t };',
+  '    }',
+  '  }',
+  '  return null;',
+  '})()',
+].join('\n');
+
+/** 当前档位 → 归一化成档位名（「自动比例」归成「自动」，好与 DOUBAO_RATIOS 比对） */
+const normalizeRatioText = (t) => (t === '自动比例' ? '自动' : t);
+
+/**
+ * 弹出层里「文本正好是 target」的那个选项按钮。
+ *
+ * 为什么要排除作曲栏内部：作曲栏自己也有一个同文本的按钮（显示当前档位），
+ * 不排除就会点到「开关」而不是「选项」，弹出层关掉、比例什么都没变。
+ * 判定用「不在 ' + SEL.composer + ' 里」，比坐标可靠（弹出层位置随窗口尺寸变）。
+ */
+function ratioOptionExpr(target) {
+  return [
+    '(function () {',
+    '  var want = ' + JSON.stringify(target) + ';',
+    '  var bar = document.querySelector("' + SEL.composer + '");',
+    '  var bs = document.querySelectorAll("button,[role=button]");',
+    '  for (var i = 0; i < bs.length; i++) {',
+    '    var b = bs[i];',
+    '    if (bar && bar.contains(b)) continue;',
+    '    if ((b.textContent || "").trim() !== want) continue;',
+    '    var r = b.getBoundingClientRect();',
+    '    if (r.width <= 0) continue;',
+    '    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };',
+    '  }',
+    '  return null;',
+    '})()',
+  ].join('\n');
+}
+
+/** 真实鼠标点击（mouseMoved → pressed → released）。
+ *  为什么不用 el.click()：实测这个比例按钮的 JS .click() 打不开弹出层（React 的合成事件
+ *  要真实指针序列才认），而发送按钮又是另一套脾气（.click() 与指针点击都不行，只有 Enter）。
+ *  所以每个元素都得按实测来，不能想当然套用同一招。 */
+async function realClick(send, box) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+  await sleep(120);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+  await sleep(60);
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+}
+
+/**
+ * 把豆包的出图比例设成 target。
+ *
+ * 为什么值得单独一步：豆包默认给的是方图（实测 1536×1536），而 POD 印刷稿要的是
+ * 面板原比。提示词里写「画布宽高比以面板为准」豆包并不理会 —— 比例只能在这个选择器里设。
+ *
+ * 设不成就抛错，不静默继续：继续下去会安静地产出错误比例的图，
+ * 那比当场失败更难发现（与代理失效不静默直连同一条纪律）。
+ */
+async function selectRatio(send, evaluate, target) {
+  if (!DOUBAO_RATIOS.includes(target)) {
+    throw new Error(`不支持的出图比例 ${JSON.stringify(target)}（豆包只有：${DOUBAO_RATIOS.join(' / ')}）`);
+  }
+
+  // ① 找比例按钮。找不到≠不在图像生成模式：**新会话里技能栏只是「列出」了图像生成这个选项，
+  //    并没有真的切过去**（实测：此时作曲栏 16 个按钮全是技能 chip + 「快速」，没有比例按钮）。
+  //    而既有的模式判断用的是「作曲栏文本含『图像生成』」—— 技能 chip 就在作曲栏里，
+  //    所以那个判断恒为真、点击被跳过，模式一直停在「快速」。
+  //    所以这里补一次真实点击把模式切过去（只点一次：反复点会把模式点开又关掉）。
+  let cur = await evaluate(RATIO_BTN_EXPR);
+  if (!cur) {
+    await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (b) b.click(); return !!b; })()`);
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline && !cur) {
+      await sleep(600);
+      cur = await evaluate(RATIO_BTN_EXPR);
+    }
+  }
+  if (!cur) throw new Error('找不到出图比例按钮（切到图像生成模式后仍然没有；锚点：' + await evaluate(listTestIds) + '）');
+
+  // ② 已经是目标档位就什么都不做（省掉一次弹窗，也少一个失效点）
+  if (normalizeRatioText(cur.text) === target) return;
+
+  // ③ 点开弹出层，等目标选项真的出现（点了没展开就白等）
+  await realClick(send, cur);
+  let opt = null;
+  const optDeadline = Date.now() + 8000;
+  while (Date.now() < optDeadline) {
+    await sleep(500);
+    opt = await evaluate(ratioOptionExpr(target));
+    if (opt) break;
+  }
+  if (!opt) throw new Error(`点开出图比例后没找到「${target}」选项（当前档位：${cur.text}）`);
+  await realClick(send, opt);
+
+  // ④ 复核：作曲栏显示的档位必须变成目标值，否则就是「点了没生效」
+  const okDeadline = Date.now() + 6000;
+  let after = null;
+  while (Date.now() < okDeadline) {
+    await sleep(400);
+    after = await evaluate(RATIO_BTN_EXPR);
+    if (after && normalizeRatioText(after.text) === target) return;
+  }
+  throw new Error(`出图比例没变成「${target}」（现在还是「${after?.text ?? '未知'}」）`);
+}
+
 /** 结果图的 CDN 路径特征（豆包把生成图放 /rc_gen_image/ 下，与界面图标 /rc/icon/ 区分开） */
 const RESULT_PATH = '/rc_gen_image/';
 
@@ -485,7 +615,7 @@ async function fetchResultBytes({ send, url, timeoutMs = 60000 }) {
  *   挤爆 Node 内置 WebSocket，连接以 1006 关闭后所有 CDP 调用永久挂起）。
  */
 export async function generateOne({
-  imagePath, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep,
+  imagePath, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
 } = {}) {
   if (!imagePath || !fs.existsSync(path.resolve(imagePath))) throw new Error(`参考图不存在：${imagePath}`);
   if (!String(prompt ?? '').trim()) throw new Error('提示词为空');
@@ -518,6 +648,13 @@ export async function generateOne({
       await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (b) b.click(); return !!b; })()`);
     }
     await waitFor(evaluate, `(document.querySelector('${SEL.composer}')?.textContent || '').includes('图像生成')`, { timeoutMs: 20000, label: '图像生成模式生效' });
+
+    // 出图比例：放在上传之前设 —— 失败了立刻收手，不用白传一张图、白等一次生成。
+    // 传 '自动' 或空串表示不干预（豆包自己决定）。
+    if (ratio && ratio !== '自动') {
+      step(`设出图比例：${ratio}`);
+      await selectRatio(send, evaluate, ratio);
+    }
 
     // 上传参考图：直接给隐藏的 file input 设文件（比拦文件选择框少一层不确定）。
     // 若 input 还没挂上，先点一下上传按钮把它催出来。

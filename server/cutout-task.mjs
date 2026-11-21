@@ -34,7 +34,7 @@ import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix } from './cutout-categories.mjs';
 import { loadPreset, applyPresetSubject } from './cutout-preset.mjs';
-import { generateOne } from './doubao-web.mjs';
+import { generateOne, DEFAULT_DOUBAO_RATIO, DOUBAO_RATIOS } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
 
@@ -242,6 +242,9 @@ export function resolveOptions(options = {}) {
     outDir: o.outDir || DEFAULT_OUT_DIR,
     promptDir: o.promptDir || DEFAULT_PROMPT_DIR,
     promptMode: mode,
+    // 出图比例：豆包网页版只认固定档位（自动/1:1/9:16/2:3/3:4/4:3/3:2/16:9），
+    // 提示词里写「按面板比例」它并不理会 —— 只能在这个选择器里设。默认 3:2。
+    ratio: o.ratio || DEFAULT_DOUBAO_RATIO,
     skipExisting: o.skipExisting === 'redo' ? 'redo' : 'skip',
     // 显式传的模板优先；否则按口径取——panel 用面板模板，其余用去背景商品图模板
     template: o.promptTemplate || (mode === 'panel' ? readPanelTemplate() : readTemplate()),
@@ -312,6 +315,13 @@ registerTask({
     { name: 'outDir', label: '产物目录', type: 'text', required: true, default: DEFAULT_OUT_DIR },
     { name: 'promptDir', label: '提示词留档目录', type: 'text', required: true, default: DEFAULT_PROMPT_DIR },
     { name: 'promptMode', label: '提示词来源', type: 'select', default: 'codex', options: PROMPT_MODES },
+    {
+      name: 'ratio',
+      label: '出图比例（豆包网页版档位）',
+      type: 'select',
+      default: DEFAULT_DOUBAO_RATIO,
+      options: DOUBAO_RATIOS.map((r) => ({ value: r, label: r })),
+    },
     {
       name: 'askPrompt',
       label: '给 GPT 的反推指令（留空用默认）',
@@ -427,6 +437,7 @@ registerTask({
     const t0 = Date.now();
     const r = await gen({
       imagePath: src, prompt, outDir: absOut, basename,
+      ratio: cfg.ratio,
       onStep: (s) => engine?.note?.(`豆包：${s}`),
     });
     const ms = r?.ms ?? (Date.now() - t0);
