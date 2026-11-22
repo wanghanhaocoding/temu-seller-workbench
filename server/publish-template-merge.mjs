@@ -48,6 +48,7 @@
 
 import { buildAddPayload } from './publish-builder.mjs';
 import { alignToAuthoritativeSchema } from './publish-align.mjs';
+import { isTaojinDetail, meatFromTaojinDetail } from './publish-taojin-meat.mjs';
 
 /**
  * 采集「肉」的**单位假设**（OP-01 未闭合，实测单样本校准）：采集侧拿到的数值默认处于什么单位。
@@ -114,7 +115,7 @@ export function assertRange(kind, value, label) {
 
 /**
  * 主销售规格：取**模板** productSkcSpecList 的 4 键投影（R-08，权威 :246）。
- * 缺失 / parentSpecId 全为假 → 显式拒绝（历史样例即「全 0 形态」，平台会报 Main Sales Specification List cannot be empty）。
+ * 列表缺失 → 显式拒绝（平台会报 Main Sales Specification List cannot be empty）；parentSpecId 为 0 的条目原样透传。
  * @param {object} templateSkc 模板 SKC
  * @returns {{parentSpecId:number,parentSpecName:string,specId:number,specName:string}[]}
  */
@@ -129,9 +130,9 @@ export function mainProductSkuSpecReqsFromTemplate(templateSkc) {
   if (out.length === 0) {
     throw new Error('主销售规格为空：模板商品 productSkcSpecList 缺失（R-08）');
   }
-  if (!out.every((x) => x.parentSpecId)) {
-    throw new Error('主销售规格为空：模板商品 productSkcSpecList 的 parentSpecId 全为 0/空（平台会报 Main Sales Specification List cannot be empty）；请改用已配置主销售规格的模板商品');
-  }
+  // parentSpecId 为 0 的条目**原样透传**，与权威 :246 一致（权威只做 4 键投影，不检查非 0）。
+  // 此前这里把「全 0」当成空而拒绝，属误拦：本店模板的 SKC 规格就是全 0 形态，而竞品正是用这些模板
+  // 发布成功的（迁移数据里已发布 24131 条）。平台对全 0 条目的接受情况尚未真机复核。
   return out;
 }
 
@@ -252,6 +253,8 @@ export async function loadCollectedMeat(goodsId) {
   } catch (e) {
     throw new Error('detail_json 解析失败：' + goodsId + '（' + e.message + '）');
   }
+  // 淘金迁移来的商品是另一种格式（轮播图 / SKU 表 / 引用模板都在里面），按竞品口径适配
+  if (isTaojinDetail(env)) return meatFromTaojinDetail(env, row);
   return meatFromDetailJson(env, row);
 }
 

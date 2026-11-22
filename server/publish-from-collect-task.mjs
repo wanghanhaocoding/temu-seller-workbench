@@ -156,11 +156,9 @@ registerTask({
     const goodsId = collectGoodsIdOf(item);
     if (!goodsId) return { ok: false, message: '缺少采集商品 goodsId（item.key / payload.collectGoodsId）' };
 
-    // 步骤 2：模板 SPU 校验
-    const templateProductId = Number(item?.payload?.templateProductId ?? options?.templateProductId);
-    if (!Number.isFinite(templateProductId) || templateProductId <= 0) {
-      return { ok: false, message: '模板商品 SPU 必填且必须为正数（本店商品，供骨架）' };
-    }
+    // 步骤 2：手填的模板 SPU（可空 —— 淘金迁移来的商品自带引用模板，校验挪到取到采集肉之后的步骤 3b）
+    const given = (v) => (v === null || v === undefined || v === '' || Number(v) === 0 ? undefined : v);
+    const explicitTemplateId = given(item?.payload?.templateProductId) ?? given(options?.templateProductId);
 
     // 步骤 3（R-03 第一道闸门）：采集肉。异常原样转显式失败（不吞错误 —— loadCollectedMeat→meatFromDetailJson
     //   的错误消息里已带 `fetchStatus=<值>` 字面值）。此闸门在 draftAdd 之前，故不会在平台留下草稿。
@@ -174,6 +172,12 @@ registerTask({
     const meatFetchStatus = meat?.fetchStatus ?? meat?.provenance?.fetchStatus ?? null;
     if (meatFetchStatus !== null && meatFetchStatus !== 'ok') {
       return { ok: false, message: '采集详情 fetchStatus=' + meatFetchStatus + ' 不是 ok，拒绝建 draft（R-03）' };
+    }
+
+    // 步骤 3b：模板 SPU —— 手填优先，否则用商品自带的引用模板（淘金迁移数据）；都没有则拒绝
+    const templateProductId = Number(explicitTemplateId ?? meat?.template?.productId);
+    if (!Number.isFinite(templateProductId) || templateProductId <= 0) {
+      return { ok: false, message: '模板商品 SPU 必填且必须为正数（本店商品，供骨架）：未手填，采集数据里也没有引用的商品模板' };
     }
 
     // 步骤 4：模板骨架详情（只读）
