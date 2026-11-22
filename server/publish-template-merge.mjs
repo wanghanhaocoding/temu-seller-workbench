@@ -672,8 +672,10 @@ export async function buildMergedPayload({
   if (templateSkcs.length === 0) {
     throw new Error('模板商品无 SKC，无骨架可用（productSkcList 为空）');
   }
-  // isColorFlag 逐字复刻权威 :110（串内含 `colorImageUrl":`；样本里该字段为 null 但该串存在，判定结果不同）
-  const isColorFlag = JSON.stringify(templateDetail).includes('colorImageUrl":');
+  // isColorFlag 逐字复刻权威 :110 —— 字面量是 `colorImageUrl":"`（含值的起始引号）：只有模板里存在非空字符串的
+  // colorImageUrl 才算带色块图，`"colorImageUrl":null` 不算。此前少抄了末尾引号，null 也被判成 true，
+  // 于是 previewImgUrls 会放进全部轮播图（权威在该情形只放主图一张）。
+  const isColorFlag = JSON.stringify(templateDetail).includes('colorImageUrl":"');
 
   // ARCH-001：消费 builder 已产出的 SKC/SKU 骨架（顺序/数量与模板同构），只覆盖「肉」派生的值，
   // 不再从零重组第二套键集；builder 的详情侧 VO 键被本层整体替换（键集归一到发布侧 Req 名）。
