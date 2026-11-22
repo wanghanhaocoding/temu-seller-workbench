@@ -364,6 +364,7 @@
     <a-modal
       v-model:open="compareOpen"
       :title="`原图 vs 产物 · ${compareName}`"
+      width="100vw"
       wrap-class-name="compare-fullscreen"
       :footer="null"
       :z-index="1200"
@@ -1341,38 +1342,6 @@ onBeforeUnmount(() => {
 .compare-stage :deep(.ant-image img) { max-width: 100%; max-height: 100%; object-fit: contain; }
 .compare-foot { margin-top: 10px; flex: none; }
 
-/* 全屏：antd Modal 没有内置 fullscreen（那是 Drawer 的能力），用 wrapClassName 铺满视口。
-   三处都要动：定位（居中 → 贴边）、尺寸（1280px/52vh → 100vw/100vh）、
-   content 改 flex 列布局让 body 接管剩余高度。少一处就会出现「有滚动条」或「图被压扁」。 */
-.compare-fullscreen .ant-modal {
-  width: 100vw !important;
-  max-width: 100vw !important;
-  margin: 0;
-  top: 0;
-  padding-bottom: 0;
-}
-.compare-fullscreen .ant-modal-content {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  border-radius: 0;
-}
-.compare-fullscreen .ant-modal-header {
-  flex: none;
-  margin-bottom: 0;
-}
-.compare-fullscreen .ant-modal-body {
-  flex: 1;
-  min-height: 0;      /* 没有这条，flex 子项不会收缩，长图会把 body 撑出滚动条 */
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-/* 关按钮在 100vh 的 content 里会被 flex 挤到角落，单独钉住右上角 */
-.compare-fullscreen .ant-modal-close {
-  top: 12px;
-  inset-inline-end: 16px;
-}
 .prompt-cell { line-height: 1.5; }
 /* 提示词预览：窄列里只露两行，全文走弹窗（原来行内展开会把行高撑爆） */
 .prompt-preview {
@@ -1401,4 +1370,47 @@ onBeforeUnmount(() => {
 .cat-row { margin-bottom: 14px; }
 .cat-row-line { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .cat-kw-preview { margin-bottom: 6px; }
+</style>
+
+<!-- 全屏覆盖规则**必须**放在这个非 scoped 的 style 块里。
+
+     为什么：antd Modal 用 Teleport 把 .ant-modal-wrap / .ant-modal / .ant-modal-content
+     渲染到 document.body，这些元素不在本组件的 scoped 作用域里，拿不到 [data-v-xxx] 属性。
+     写在上面那个 scoped 块里会编译成 `.compare-fullscreen .ant-modal[data-v-xxx]`，
+     永远匹配不上 —— 而且**不报错**，只是静默不生效，表现成「模态框还是原来那么大」；
+     若同时把 width="1280px" 去掉，antd 默认 width:auto，反而会缩成内容宽度，比改之前更小。
+     2026-11-22 实测踩过：第一版全屏写在 scoped 块里，结果比原来还小一圈。
+
+     类名 .compare-fullscreen 只被这个弹窗用，不会污染别的模态框。 -->
+<style>
+/* 定位：居中 → 贴边。top / margin / padding-bottom 三处要一起，少一个就留白或出滚动条 */
+.compare-fullscreen .ant-modal {
+  margin: 0;
+  top: 0;
+  padding-bottom: 0;
+}
+/* 尺寸 + flex 列布局：content 撑满视口高度，body 接管剩余空间 */
+.compare-fullscreen .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  border-radius: 0;
+}
+.compare-fullscreen .ant-modal-header {
+  flex: none;
+  margin-bottom: 0;
+}
+/* min-height:0 不能省：flex 子项默认不会收缩，长图会把 body 撑出滚动条 */
+.compare-fullscreen .ant-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* 关按钮在 100vh 的 content 里会被 flex 挤到角落，单独钉右上角 */
+.compare-fullscreen .ant-modal-close {
+  top: 12px;
+  inset-inline-end: 16px;
+}
 </style>

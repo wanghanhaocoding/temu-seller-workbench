@@ -219,18 +219,28 @@ ok('对比用 computed 取图（刷新/重抠后弹窗不挂旧图）',
 ok('对比两张等高且 object-fit: contain（不因宽高比差异变形）',
   /\.compare-stage \{[^}]*flex: 1[^}]*\}/.test(cutoutView)
   && /object-fit: contain/.test(cutoutView));
-// 全屏：antd Modal 没有内置 fullscreen，靠 wrapClassName + 三处 CSS（定位/尺寸/flex 列布局）。
-// 少任何一处都会退化成「有滚动条」或「图被压扁」，而这种退化 build 不报错、看一眼也难发现。
-ok('对比弹窗铺满视口（wrapClassName + 100vw/100vh）',
-  /wrap-class-name="compare-fullscreen"/.test(cutoutView)
-  && /\.compare-fullscreen \.ant-modal \{[^}]*100vw/.test(cutoutView)
-  && /\.compare-fullscreen \.ant-modal-content \{[^}]*height: 100vh/.test(cutoutView));
+// 全屏：antd Modal 没有内置 fullscreen，靠 wrapClassName + 内联 width + CSS。
+// 关键是这些 CSS **必须在非 scoped 的 style 块里** —— antd 用 Teleport 把模态框渲染到
+// document.body，那些元素拿不到 [data-v-xxx]，写在 scoped 块里会静默不生效
+// （表现成「还是原来那么大」，甚至因为 width:auto 而比原来更小）。build 不报错，肉眼也难发现。
+// 所以这里直接读源文件结构：全屏规则必须出现在 </style> 之后的第二个 style 块里。
+const styleBlocks = cutoutView.match(/<style[^>]*>/g) ?? [];
+// `<style>`（无属性）才是非 scoped 块；`<style scoped>` 不会被这个精确匹配命中
+const globalStyleOpen = cutoutView.indexOf('<style>');
+const firstStyleClose = cutoutView.indexOf('</style>');
+ok('全屏规则在非 scoped 的 style 块里（Teleport 出去的模态框吃不到 scoped 属性）',
+  styleBlocks.filter((t) => t === '<style>').length === 1
+  && globalStyleOpen > firstStyleClose   // 必须是第二个块（scoped 块之后）
+  && cutoutView.slice(globalStyleOpen).includes('.compare-fullscreen .ant-modal {'));
+ok('对比弹窗铺满视口（内联 width=100vw + content 100vh + 贴边定位）',
+  /width="100vw"/.test(cutoutView)
+  && /wrap-class-name="compare-fullscreen"/.test(cutoutView)
+  && /height: 100vh/.test(cutoutView)
+  && /\.compare-fullscreen \.ant-modal \{[^}]*top: 0/.test(cutoutView));
 ok('全屏后正文仍是不滚动的 flex 列（min-height:0，防长图撑出滚动条）',
   /\.compare-fullscreen \.ant-modal-body \{[^}]*min-height: 0/.test(cutoutView)
   && /\.compare-grid \{[^}]*min-height: 0/.test(cutoutView)
   && /\.compare-cell \{[^}]*min-height: 0/.test(cutoutView));
-ok('全屏弹窗不再写死 width/高度（旧 1280px + 62vh 已移除）',
-  !/width="1280px"/.test(cutoutView) && !/height: 62vh/.test(cutoutView));
 ok('文档说明了「叶子类目 vs 展示类目」两套体系', /两套类目体系/.test(doc1) && /展示类目/.test(doc1));
 
 // 账号页「自动检测」（FEATURES §3.8 / 手册 §4.11 已写明）必须真的在代码里，
