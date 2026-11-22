@@ -798,8 +798,10 @@ async function poll() {
 
 /** 任务选项：Codex 反推即提示词（看图 → 出图 → 落档，一次做完）
  *  不传 promptMode —— 后端只有这一种来路（见 server/cutout-task.mjs 顶部说明）。
- *  比例不走提示词这条链路，由豆包那边的固定档位单独设（见下面 ratio）。
- *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
+ *  不传 background —— 抠图任务**没有这个参数**：豆包网页版实测给不出 alpha 通道，
+ *  且满版图案本无「背景」可去，2026-11-15 就从链路里拔掉了（见 server/cutout-task.mjs 顶部）。
+ *  页面也不替它宣称透明底。
+ *  比例不走提示词这条链路，由豆包那边的固定档位单独设（见下面 ratio）。 */
 function taskOptions() {
   return {
     provider: 'doubao-web',
@@ -810,9 +812,9 @@ function taskOptions() {
   };
 }
 
-/** 手动触发：直接出图（codex 模式一次搞定：看图反推提示词 → 出图 → 提示词留档）
- *  以前是「演练出提示词 → 真执行 reuse 复用」两步，但 codex 模式在真执行里
- *  本来就是先反推再出图，多跑一遍只是把同一件事做两次；且默认就是手动点，不需要预演。 */
+/** 手动触发：直接出图（看图反推提示词 → 出图 → 提示词留档，一次做完）
+ *  以前是「演练出提示词 → 真执行复用留档」两步，但真执行里本来就是先反推再出图，
+ *  多跑一遍只是把同一件事做两次；且默认就是手动点，不需要预演。 */
 async function runAll() {
   const targets = items.value.filter((i) => i.status !== 'done');
   if (!targets.length) { message.info('没有待处理的图片'); return; }

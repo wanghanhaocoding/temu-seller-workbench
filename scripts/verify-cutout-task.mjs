@@ -93,7 +93,6 @@ const OPTS = {
 // 反推通道整体换成桩：Codex 走真实订阅既慢又要额度，且**同一张图两次描述不一样**
 // （模型非确定性）—— 不换桩就没法断言「发给豆包的就是 Codex 的产出」这条核心约束。
 // 换下来的真实现仍在 askers.codex 里，页面/CLI 路径一个字节都没改。
-const REAL_CODEX_ASK = askers.codex;
 const CODEX_STUB_DETAIL = '桩描述：一只横宽竖高的长方体收纳箱，箱身挺括，顶盖闭合，正面有三层抽屉与黄铜把手。';
 let codexCalls = [];
 function stubCodex(detail = CODEX_STUB_DETAIL) {

@@ -12,7 +12,8 @@
  * 历史上还有 preset / panel / codex / reuse / template 五种来源，全部删掉了：
  *   · 前四种都会把 Codex 的描述再加工一遍，而模板里写死的「商品居中/四边留白/纯白背景」
  *     会冲掉 ask 里要求的「铺满/全铺满/只要正面」（实测：同一张收纳箱，套模板出白底商品图）
- *   · template 不调 Codex，只在自检里用过；自检改用桩替换 generators 后不再需要它
+ *   · template 不调 Codex，只在自检里用过；自检改用桩替换 askers.codex（见下面的
+ *     反推通道注册表）之后， template 作为「离线确定性」的理由就不再成立了，所以一并删掉
  * 想自己写要求 → 填任务配置的「给 GPT 的反推指令」（留空才用 ask-template.txt 默认），
  * 按品类另写的要求走 cutout-categories.mjs，拼在默认值后面。
  *
