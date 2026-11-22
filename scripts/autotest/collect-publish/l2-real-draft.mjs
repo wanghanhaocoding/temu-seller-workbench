@@ -10,7 +10,7 @@
  *
  * 场景 ↔ 阻塞原因对应：
  *   AT-L2-01 真登录态             AT-L2-02 真素材化通路（关闭 OP-02）
- *   AT-L2-03a 真模板**原样** × 真肉 → 阻塞原因 A（主销售规格全 0 门禁）
+ *   AT-L2-03a 真模板**原样** × 真肉 → 旧阻塞 A 已解除（全 0 占位透传，失败点后移到 CORR-002）
  *   AT-L2-03b 真模板**只对齐主销售规格** × 真肉 → 阻塞原因 B（CORR-002 规格值域不同）
  *   AT-L2-04  G4 字面准则：真 draft/save 返回草稿 ID → 阻塞原因 C（R-09 守卫误拒真素材 URL）
  *   AT-L2-05  绕过守卫直连真 draft/add + draft/save → 记录平台真实响应（draft 已建但 save 平台报错）
@@ -143,16 +143,19 @@ async function strictProbe(tplOverride, note) {
   return { r, counts, note };
 }
 
-// ── AT-L2-03a 真模板原样（未改动）× 真肉 → 阻塞原因 A ─────────────────────
+// ── AT-L2-03a 真模板原样（未改动）× 真肉 → 不再卡在「主销售规格」闸门 ─────
 if (client && realTpl && meat) {
   const { r, counts } = await strictProbe(null, 'unmodified');
   runs.l203a = { ok: r?.ok, message: String(r?.message ?? '').slice(0, 400), counts };
+  const msg = String(r?.message ?? '');
   c.check('AT-L2-03a',
-    '【阻塞原因 A】真本店模板（**原样**，实测 productSkcSpecList.parentSpecId=0 全 0 形态）× 真采集肉 → 主销售规格门禁显式拒绝，且 draft/add、draft/save、queryOrSaveSpec 全 0（零真写）',
-    r?.ok === false && /主销售规格为空/.test(String(r.message))
+    '【旧阻塞原因 A 已解除】真本店模板（实测 productSkcSpecList 为全 0 占位）× 真采集肉 → 不再报「主销售规格为空」，'
+      + '失败点后移到 CORR-002 规格值域比对（或演练写闸），且 draft/add、draft/save、真上架均 0 次',
+    r?.ok === false && !/主销售规格为空/.test(msg)
+      && (/拒绝按下标映射/.test(msg) || /演练不得建 draft/.test(msg))
       && counts.draftAdd === 0 && counts.draftSave === 0 && counts.realPublish === 0,
-    `ok=${r?.ok} 错误=${String(r?.message).slice(0, 190)} counts=${JSON.stringify(counts)}`,
-    'R-08 / 真实模板事实');
+    `ok=${r?.ok} 错误=${msg.slice(0, 190)} counts=${JSON.stringify(counts)}`,
+    'R-08 / 8ba4917（全 0 原样透传）');
 }
 
 // ── AT-L2-03b 只对齐主销售规格 → 阻塞原因 B（CORR-002 值域不同）────────────
