@@ -121,7 +121,7 @@ assertOk('不声明 sleepMs（D-EXEC-2）', def.sleepMs === 0, String(def.sleepM
 const fieldOf = (n) => (def.fields ?? []).find((f) => f.name === n);
 assertOk('provider 默认 = doubao-web（免费通道）', fieldOf('provider')?.default === 'doubao-web', String(fieldOf('provider')?.default));
 assertOk('inputDir 带 check:\'dir\'（前端「校验目录」按钮）', fieldOf('inputDir')?.check === 'dir');
-assertOk('promptMode 五态含 preset / panel / reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'preset,panel,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
+assertOk('promptMode 六态含 direct / preset / panel / reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'direct,preset,panel,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
 assertOk('导出面齐全（计划点名要求值级断言可执行）', [
   ['resolveOptions', typeof resolveOptions],
   ['CUTOUT_TEMPLATE', typeof CUTOUT_TEMPLATE],
@@ -778,16 +778,56 @@ assertOk('preset 模式同样落提示词留档', fs.existsSync(path.join(PROMPT
   && fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim() === applyPresetSubject(PRESET_TEXT, '商品'));
 
 // 源码级契约：「不调 Codex」不能只靠人读代码 —— preset 必须是 else-if 链的一支，
-// 且 askCodex 那个调用点排在它后面（即被挡在另一支里）
+// 且**该分支体内**不出现 askCodex（direct 等其它支才调）。
+// 注：此前用「askCodex 这个调用点排在 reuse 之前」来定位，direct 插进 preset 与 reuse
+// 之间后那句话就不再成立（第一个 askCodex 现在属于 direct 支），所以改成直接看分支体。
 const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
-const askIdx = runItemSrc.indexOf('await askCodex(');
 const presetIdx = runItemSrc.indexOf("cfg.promptMode === 'preset'");
-assertOk('preset 分支挡住了 askCodex（askCodex 在它之后的另一支里）',
-  presetIdx >= 0 && askIdx > presetIdx && /else if \(cfg\.promptMode === 'reuse'/.test(runItemSrc.slice(presetIdx, askIdx)),
-  `presetIdx=${presetIdx} askIdx=${askIdx}`);
+const presetBranchEnd = runItemSrc.indexOf('else if', presetIdx + 1);
+assertOk('preset 分支挡住了 askCodex（该分支体内无 Codex 调用）',
+  presetIdx >= 0 && presetBranchEnd > presetIdx && !runItemSrc.slice(presetIdx, presetBranchEnd).includes('await askCodex('),
+  `presetIdx=${presetIdx} presetBranchEnd=${presetBranchEnd}`);
 // 服务端自动抠图那条路也要认这个开关，否则会出现「页面用预设、服务端还在调 Codex」
 const autoSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-auto.mjs'), 'utf8');
 assertOk('服务端自动抠图按开关切 promptMode', /loadPreset\(\)\.enabled \? 'preset' : 'codex'/.test(autoSrc));
+
+/* ── T13 纯反推（direct）：Codex 产出即提示词，不套模板 ───────── */
+console.log('\n=== T13 纯反推（direct）：产出直接用，不套模板 ===');
+assertOk('direct 排在口径下拉第一位（最显眼）',
+  (fieldOf('promptMode')?.options ?? [])[0]?.value === 'direct',
+  String((fieldOf('promptMode')?.options ?? [])[0]?.value));
+assertOk('direct 的说明写明「不套模板」',
+  /不套模板/.test(String((fieldOf('promptMode')?.options ?? []).find((o) => o.value === 'direct')?.label ?? '')), '');
+assertOk('resolveOptions 认 direct', resolveOptions({ promptMode: 'direct' }).promptMode === 'direct', resolveOptions({ promptMode: 'direct' }).promptMode);
+// direct 不加工提示词，所以模板选哪份都无关紧要 —— 但它不该因此变成 panel 模板
+assertOk('direct 不换成面板模板', resolveOptions({ promptMode: 'direct' }).template === fs.readFileSync(TEMPLATE_FILE, 'utf8').trim(), '');
+assertOk('显式 promptTemplate 仍优先', resolveOptions({ promptMode: 'direct', promptTemplate: 'CUSTOM' }).template === 'CUSTOM');
+
+// direct 的反推指令 = 页面填的那段（默认取 ask-template.txt）+ 品类段，与 codex 同源
+// 注：buildAsk 会替 {{SUBJECT}}，所以要和同口径的 codex 比，不能和裸文件比
+assertOk('direct 的 ask 与 codex 同源（默认反推指令）',
+  buildAsk({ mode: 'direct' }) === buildAsk({ mode: 'codex' }),
+  buildAsk({ mode: 'direct' }).slice(0, 40));
+assertOk('direct 不用面板口径那份指令',
+  buildAsk({ mode: 'direct' }) !== buildAsk({ mode: 'panel' }), '');
+assertOk('direct 的 ask 带品类段（不静默丢品类）',
+  composeCutoutAsk({ mode: 'direct', category: { name: '收纳箱', instruction: '全铺满' } }).endsWith('全铺满'), '');
+
+// 源码级契约。第 4 条（分支体内没有 buildCutoutPrompt）是这个模式的**全部意义**：
+// 套模板会把写进 ask 的「铺满 / 只要正面 / 不要分段」冲掉 ——
+// 实测同一张收纳箱：套模板 → 白底商品图；不套 → 满版印刷图。
+const directIdx = runItemSrc.indexOf("cfg.promptMode === 'direct'");
+const directBranchEnd = runItemSrc.indexOf('else if', directIdx + 1);
+const directBody = directIdx >= 0 ? runItemSrc.slice(directIdx, directBranchEnd) : '';
+assertOk('runItem 有 direct 分支', directIdx >= 0, `directIdx=${directIdx}`);
+assertOk('direct 分支调 askCodex', directBody.includes('await askCodex('), directBody.slice(0, 80));
+assertOk('direct 分支 prompt 直接取 detail（不加工）', /prompt\s*=\s*detail\s*;/.test(directBody), directBody.slice(0, 200));
+assertOk('**direct 分支不套模板**（无 buildCutoutPrompt 调用）', !directBody.includes('buildCutoutPrompt'), directBody.slice(0, 200));
+assertOk('direct 分支把品类拼进 ask', /category:\s*cat/.test(directBody), directBody.slice(0, 200));
+assertOk('direct 分支排在 reuse 之前（链上位置固定）',
+  directIdx >= 0 && directIdx < runItemSrc.indexOf("cfg.promptMode === 'reuse'"), '');
+assertOk('direct 分支排在 preset 之后（preset 仍是最先挡掉 Codex 的那支）',
+  directIdx > presetIdx, `presetIdx=${presetIdx} directIdx=${directIdx}`);
 
 console.log('');
 if (bad === 0) {

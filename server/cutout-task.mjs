@@ -101,6 +101,7 @@ export const PROVIDERS = [
 
 /** 提示词来源：preset 预设 / panel 满版印刷面板 / codex 反推 / reuse 复用留档 / 只用模板骨架 */
 export const PROMPT_MODES = [
+  { value: 'direct', label: 'Codex 反推即提示词（产出直接用，不套模板 —— 复刻手工流程）' },
   { value: 'preset', label: '用预设提示词（监控页开关打开时生效，不调 Codex）' },
   { value: 'panel', label: '满版印刷面板：只取印字那块面板，矫正透视 + 底色铺满四角，无白边（出印刷稿用）' },
   { value: 'codex', label: 'Codex 看图反推商品描述（走已有订阅）' },
@@ -236,7 +237,7 @@ export function buildCutoutPrompt({ template, detail = '', subject = '商品' } 
 export function resolveOptions(options = {}) {
   const o = options ?? {};
   const provider = o.provider === 'ark' ? 'ark' : 'doubao-web';
-  const mode = ['preset', 'panel', 'codex', 'reuse', 'template'].includes(o.promptMode) ? o.promptMode : 'codex';
+  const mode = ['preset', 'panel', 'codex', 'reuse', 'template', 'direct'].includes(o.promptMode) ? o.promptMode : 'codex';
   return {
     provider,
     inputDir: o.inputDir || DEFAULT_IN_DIR,
@@ -406,6 +407,18 @@ registerTask({
       }
       prompt = applyPresetSubject(preset.prompt, cfg.subject);
       engine?.note?.('用预设提示词（未调 Codex）');
+    } else if (cfg.promptMode === 'direct') {
+      // 纯反推：Codex 的产出**直接就是最终提示词**，不套任何模板。
+      // 复刻使用者的手工流程 —— 他给 Codex 的那段话里已经写全了要求
+      // （铺满/只要正面/不要分段…），再套一层模板只会把这些要求冲掉。
+      // 比例不在这条链路上：由豆包那边的比例档位单独设。
+      engine?.note?.(`Codex 正在看图：${item.label}`);
+      detail = await askCodex({
+        imagePath: src,
+        ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat, mode: cfg.promptMode }),
+      });
+      prompt = detail;
+      engine?.note?.(null);
     } else if (cfg.promptMode === 'reuse' && fs.existsSync(savedPrompt)) {
       prompt = fs.readFileSync(savedPrompt, 'utf8').trim();
       engine?.note?.(`复用留档提示词：${basename}.prompt.txt`);

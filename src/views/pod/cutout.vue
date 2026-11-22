@@ -80,8 +80,7 @@
         <a-divider type="vertical" />
         <span>口径：</span>
         <a-select v-model:value="promptMode" style="width: 190px" @change="onPromptModeChange">
-          <a-select-option value="codex">去背景商品图</a-select-option>
-          <a-select-option value="panel">满版印刷面板</a-select-option>
+          <a-select-option v-for="m in MODE_OPTIONS" :key="m.value" :value="m.value">{{ m.label }}</a-select-option>
         </a-select>
         <a-divider type="vertical" />
         <a-button size="small" @click="openCatModal">
@@ -509,6 +508,7 @@ async function copyPreview() {
  */
 const MODE_KEY = 'cutout_prompt_mode';
 const MODE_OPTIONS = [
+  { value: 'direct', label: '反推即提示词' },
   { value: 'codex', label: '去背景商品图' },
   { value: 'panel', label: '满版印刷面板' },
 ];
@@ -814,6 +814,11 @@ async function poll() {
 }
 
 /** promptMode：默认 codex（看图反推提示词 → 出图 → 落档，一次做完）
+ *  direct（反推即提示词）= 复刻手工流程：Codex 的产出**原样**发给豆包，不套模板。
+ *  区别在于套不套模板：codex/panel 会把 detail 塞进模板骨架，
+ *  而模板里写死的「商品居中/四边留白/纯白背景」会冲掉 ask 里要求的「铺满/只要正面」
+ *  （实测：同一张收纳箱，套模板出白底商品图，不套出满版印刷图）。
+ *  比例不走这条链路 —— 由豆包那边单独设（见 taskOptions 的 ratio）。
  *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
 function taskOptions() {
   return {
