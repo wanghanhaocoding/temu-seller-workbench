@@ -36,6 +36,7 @@ const {
   TAB_FILTER, TAB_STATE, IMPORT_KEYWORD, IMPORT_SOURCE, DETAIL_SOURCE, MAX_NOTE_CHARS,
   parseTabs, bodyFor, assertFetchClosed, planImport, closureOf,
   productIdOf, firstPic, sanitizeNote, stateNote, toItem, toDetail, toPublishState, sampleOf,
+  normalizeProductUrl,
 } = await import('../server/taojin-collect-import.mjs');
 
 /* ── T1 页签白名单 ─────────────────────────────────────────────────────── */
@@ -130,6 +131,17 @@ ok('sales 取 sale_count 且非数回落 0', item.sales === 7 && toItem({ ...row
 ok('image 取轮播第一张', item.image === 'http://img/1.jpg');
 ok('tags 取分组名', JSON.stringify(item.tags) === '["g1"]');
 ok('无分组 → tags 空数组', JSON.stringify(toItem({ ...row, group: null }).tags) === '[]');
+ok('正常 URL 原样透传', toItem({ ...row, origin_product_url: 'https://www.temu.com/us-zh-Hans/x-g-605746901141151.html' }).url
+  === 'https://www.temu.com/us-zh-Hans/x-g-605746901141151.html');
+ok('裸 goods.html 按 goods_id 补查询串（竞品丢查询串缺陷的修法）',
+  toItem({ ...row, product_id: 601102473782990, origin_product_url: 'https://www.temu.com/goods.html' }).url
+  === 'https://www.temu.com/goods.html?goods_id=601102473782990');
+ok('detail.originProductUrl 同样归一化，raw 里保留竞品原值',
+  toDetail('published', { ...row, product_id: 601102473782990, origin_product_url: 'https://www.temu.com/goods.html' }).originProductUrl
+  === 'https://www.temu.com/goods.html?goods_id=601102473782990'
+  && toDetail('published', { ...row, product_id: 601102473782990, origin_product_url: 'https://www.temu.com/goods.html' }).raw.origin_product_url
+  === 'https://www.temu.com/goods.html');
+ok('无 URL → 空串（不猜）', toItem({ ...row, origin_product_url: null }).url === '');
 
 const det = toDetail('failed', row);
 ok('detail.source 固定', det.source === DETAIL_SOURCE);
@@ -165,6 +177,22 @@ ok('sanitizeNote 超长截断到上限', sanitizeNote('x'.repeat(MAX_NOTE_CHARS 
 ok('sanitizeNote 空 → null（不写空串）', sanitizeNote('   ') === null && sanitizeNote(null) === null);
 ok('productIdOf 转字符串', productIdOf({ product_id: 99 }) === '99');
 ok('productIdOf 缺失 → 空串（脏行单独计数）', productIdOf({}) === '' && productIdOf({ product_id: null }) === '' && productIdOf(null) === '');
+
+/* ── T6b normalizeProductUrl（竞品 product_url 丢查询串缺陷的修法）────────── */
+console.log('\n=== T6b normalizeProductUrl ===');
+const G = '601102473782990';
+ok('裸 goods.html → 补 goods_id', normalizeProductUrl('https://www.temu.com/goods.html', G) === 'https://www.temu.com/goods.html?goods_id=' + G);
+ok('http 形态也补', normalizeProductUrl('http://www.temu.com/goods.html', G) === 'http://www.temu.com/goods.html?goods_id=' + G);
+ok('pathname 带前缀的 goods.html 也补', normalizeProductUrl('https://www.temu.com/us-zh-Hans/goods.html', G) === 'https://www.temu.com/us-zh-Hans/goods.html?goods_id=' + G);
+ok('已带 goods_id → 原样（幂等，不二次改写）', normalizeProductUrl('https://www.temu.com/goods.html?goods_id=' + G, G) === 'https://www.temu.com/goods.html?goods_id=' + G);
+ok('SEO 链接（-g-<id>.html）原样', normalizeProductUrl('https://www.temu.com/us-zh-Hans/x-g-605746901141151.html', '605746901141151') === 'https://www.temu.com/us-zh-Hans/x-g-605746901141151.html');
+ok('其他查询串保留', normalizeProductUrl('https://www.temu.com/goods.html?from=abc', G) === 'https://www.temu.com/goods.html?from=abc&goods_id=' + G);
+ok('goods_id 非正整数 → 原样（不编 id）', normalizeProductUrl('https://www.temu.com/goods.html', '') === 'https://www.temu.com/goods.html'
+  && normalizeProductUrl('https://www.temu.com/goods.html', null) === 'https://www.temu.com/goods.html'
+  && normalizeProductUrl('https://www.temu.com/goods.html', '12x') === 'https://www.temu.com/goods.html');
+ok('空/非字符串 URL → 空串', normalizeProductUrl(null, G) === '' && normalizeProductUrl(undefined, G) === '' && normalizeProductUrl('  ', G) === '' && normalizeProductUrl(123, G) === '');
+ok('非法 URL → 原样（不抛）', normalizeProductUrl('not a url', G) === 'not a url');
+ok('前后空白被修剪', normalizeProductUrl('  https://www.temu.com/goods.html  ', G) === 'https://www.temu.com/goods.html?goods_id=' + G);
 
 /* ── T7 源码级契约（防回退） ───────────────────────────────────────────── */
 console.log('\n=== T7 源码级契约 ===');

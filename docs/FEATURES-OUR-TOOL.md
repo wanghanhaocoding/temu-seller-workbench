@@ -2515,6 +2515,26 @@ node scripts/import-taojin-collect.mjs --tabs=published --limit=300   # 冒烟
 写后核证：既有行逐字节未改动、`verifyPreservedRows` 指纹匹配、悬空发布状态 0、非法 state 0。
 完整报告在 `.pi-tmp/taojin/cache/write-report.json`。
 
+#### 10.9 URL 归一化：竞品 `product_url` 丢查询串（2026-11-22 修）
+
+竞品插件的 `product_url` 是 `location.origin + location.pathname` —— 对
+`https://www.temu.com/goods.html?goods_id=123` 这类**非 SEO 链接**会丢掉查询串里的 goodsId，
+于是不同商品共用同一个 `https://www.temu.com/goods.html`。本库曾因此有 **130 行**URL 不可用
+（且详情下发要靠 URL，那 130 行详情也采不了）。根因分析与候选键实测见
+[`knowledge-base.md`](research/knowledge-base.md) §3.7 / §3.8。
+
+修法两件，都只做加法、不猜：
+
+- **导入侧**：`server/taojin-collect-import.mjs` 的 `normalizeProductUrl(url, goodsId)` ——
+  pathname 以 `/goods.html` 结尾且查询串无 goods_id 时按 goods_id 补全；其余形态原样返回。
+  `toItem.url` 与 `toDetail.originProductUrl` 都走它（`raw` 里仍逐字保留竞品原值）。
+- **存量**：`node scripts/backfill-collect-url.mjs [--yes-write]` —— 默认 dry-run；真写只改
+  `url` 列与 `detail_json.originProductUrl`，写前快照 + 写后逐行举证「未受影响行一个字节都没动」。
+
+⚠ **幂等依赖**：已带 goods_id 的 URL 会被原样返回，所以「补过一次再跑迁移」不会二次改写 `url` 列。
+反过来，**若存量还没补就跑迁移**，`import-taojin-collect.mjs` 的写后核证会因 `url` 列变化而中止 ——
+那是它在正确地报警，不是 bug。
+
 ---
 
 ## 第六篇 · 开发笔记（踩坑与逆向过程）

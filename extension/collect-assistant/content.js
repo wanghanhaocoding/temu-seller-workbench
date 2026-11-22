@@ -102,6 +102,28 @@
     if (pendingBtn) { pendingBtn.disabled = false; pendingBtn = null; }
   }
 
+  /**
+   * 重复采集的提示文案（两条跳过路径共用，保证口径一致）。
+   *
+   * 竞品对齐（用户 2026-11-22 明确要求）：竞品把重复项归入 failProducts，以
+   * `s(msg,'error',0)` 渲染 —— 红色 error 样式、**不自动消失**、逐条带商品标识。
+   * 本函数与之对齐：goodsId 是稳定身份必带；竞品带的 product_name 在能拿到时一并带上
+   * （预检路径只有 goodsId；import-raw 早退路径后端会回 title）。
+   * 调用方一律以 `toast(msg,'error',0)` 呈现。
+   *
+   * ⚠ 有意回退既定决策：改为失败态前，本工具对「已存在」一律是**中性**提示
+   *   （当次阻塞 C 回归 + UAT S4 的判据即「已在采集箱，已跳过」为中性提示）。
+   *   此次按用户要求回到竞品口径，故在此留痕，避免后人误以为是无意回退又想改回去。
+   * @param {?string} goodsId
+   * @param {?string} [productName]
+   * @returns {string}
+   */
+  function dupCollectedMsg(goodsId, productName) {
+    const id = goodsId ? String(goodsId) : '(未知 goodsId)';
+    const name = productName ? String(productName) : '';
+    return '采集失败：' + id + (name ? '（' + name + '）' : '') + ' 已在采集箱（重复采集，已跳过）';
+  }
+
   function toast(text, kind = 'info', timeout = 4000) {
     if (typeof document === 'undefined') return; // Node 桩（可测面）：无 DOM，跳过渲染
     injectStyle();
@@ -135,22 +157,29 @@
 
   // 同一个采集的结果可能经「直连 sendResponse」与「后台 relay」两条路各到一次；
   // 按 nonce 去重，保证只弹一次 toast。
-  function showResult(res) {
+  function showResult(res, deps = {}) {
     if (!res) return;
+    const dToast = deps.toast || toast;
+    const dRelease = deps.releaseCollecting || releaseCollecting;
     const n = res.nonce || '';
     if (n && n === lastNonce) return;
     if (n) lastNonce = n;
     if (res.skipped === true || res.reason === 'already_exists') {
-      // 已存在 = **中性跳过**，不是失败：非 error 样式
-      toast('已在采集箱，已跳过', 'info', 5000);
+      // 竞品对齐（用户 2026-11-22 明确要求）：重复采集按**失败**呈现 —— 红色 error、
+      // 不自动消失、带商品标识。
+      // ⚠ 这是对既定决策的**有意回退**：本处原为刻意设计的中性 info「已在采集箱，已跳过」
+      //   （当次「阻塞 C 回归」+ UAT S4 场景的判据就是它为中性提示）。改回失败态是用户
+      //   要求的竞品口径对齐，不是无意回退 —— 竞品源码 content.js 把重复项放进
+      //   failProducts，渲染成 s(msg,'error',0)（t=0 即不自动消失）。
+      dToast(dupCollectedMsg(res.goodsId, res.product_title), 'error', 0);
     } else if (res.ok) {
       const mode = res.mode === 'direct' ? '直连' : '经本机页';
-      toast('已采集 ' + (Number(res.count) || 0) + ' 条（' + mode + '）', 'success', 6000);
+      dToast('已采集 ' + (Number(res.count) || 0) + ' 条（' + mode + '）', 'success', 6000);
     } else {
       // 只有直连业务错误才用红色 error 样式
-      toast('采集失败：' + (res.error || '未知原因'), 'error', 8000);
+      dToast('采集失败：' + (res.error || '未知原因'), 'error', 8000);
     }
-    releaseCollecting();
+    dRelease();
   }
 
   /**
@@ -198,7 +227,7 @@
   /**
    * 点击采集的编排：**先判后采**（无 DOM 依赖，可被 Node 桩直接驱动）。
    *   ① 调后台 {action:'checkExists', goodsId} → GET /api/collect/goods/<id>/exists
-   *   ② exists===true → 中性提示「已在采集箱，已跳过」并**直接结束**：
+   *   ② exists===true → 按竞品口径报「重复采集」失败态并**直接结束**：
    *        不注入 inject.js、不执行提取、不发 collectItems（注入器调用计数=0）。
    *   ③ exists===false → 注入提取脚本，走现有「提取 → 回传」流程。
    *   ④ 预检失败（后端不可达 / 401 / 超时 / 后台报错）→ **降级**：照常采集，
@@ -236,10 +265,11 @@
         const res = out.res || out;
         if (res.ok === false) return degrade(res.error || '未知错误');
         if (res.exists === true) {
-          // 已存在 = **中性跳过**，不是失败：不注入、不提取、不发采集
-          dToast('已在采集箱，已跳过', 'info', 5000);
+          // 已存在 → 不注入、不提取、不发采集（省掉 inject + 最多 15s 轮询 + 一次平台请求）。
+          // 呈现口径见 dupCollectedMsg 处的竞品对齐注释：红色 error + 不自动消失。
+          dToast(dupCollectedMsg(goodsId), 'error', 0);
           dRelease();
-          return { ok: true, skipped: true, reason: 'already_exists', exists: true };
+          return { ok: true, skipped: true, reason: 'already_exists', exists: true, product_name: goodsId };
         }
         dInject();
         return { ok: true, exists: false };
@@ -262,6 +292,8 @@
         collectWithExistenceCheck,
         releaseCollecting,
         isCollecting,
+        dupCollectedMsg,
+        showResult,
         /** 测试用：模拟点击后的 loading（无 DOM 依赖） */
         armCollectingForTest: () => { pendingBtn = { disabled: true }; return pendingBtn; },
       };
@@ -482,7 +514,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || msg.type !== 'collectResult') return;
     try { console.log('[collect-assistant] content: 收到后台结果 ok=' + !!msg.ok + ' count=' + (Number(msg.count) || 0) + ' mode=' + (msg.mode || 'page')); } catch { /* ignore */ }
-    showResult({ ok: !!msg.ok, count: Number(msg.count) || 0, error: msg.error || '', mode: msg.mode || 'page', nonce: msg.nonce || '', skipped: !!msg.skipped, reason: msg.reason || '' });
+    showResult({ ok: !!msg.ok, count: Number(msg.count) || 0, error: msg.error || '', mode: msg.mode || 'page', nonce: msg.nonce || '', skipped: !!msg.skipped, reason: msg.reason || '', goodsId: msg.goodsId != null ? String(msg.goodsId) : '', product_title: msg.product_title || '' });
   });
 
   /** 进入/离开商品页时注入或清理面板 */

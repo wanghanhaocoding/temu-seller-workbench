@@ -41,15 +41,20 @@ Temu 商品页 → [点「采集到我的采集箱」]
 
 点「采集到我的采集箱」后**先** `chrome.runtime.sendMessage({action:'checkExists', goodsId})` →
 background 用现有令牌 `GET /api/collect/goods/<goodsId>/exists`（只读）：
-- `exists===true` → `toast('已在采集箱，已跳过','info')` 并**直接结束**：**不注入 inject.js、不执行提取、
+- `exists===true` → `toast(dupCollectedMsg(goodsId),'error',0)` 并**直接结束**：**不注入 inject.js、不执行提取、
   不发 `collectItems`**（省掉 inject + 最多 15s 轮询 + 一次无意义的平台请求）。
 - `exists===false` → 走上面既有流程（注入 inject.js → 提取 → 回传）。
 - `checkExists` 失败（后端不可达 / 401 / 超时）→ **降级**：照常采集，但 toast 标注「预检失败，已直接采集」
   （绝不让预检故障阻断采集）。
 
-> **已存在 = 成功，不是失败**：`import-raw` 对已存在 goodsId 回 `200 {ok:true,skipped:true,reason:'already_exists'}`
-> （兼底「预检说不存在、但写入时已被别的入口写入」的竞态），toast 用中性（`info`）样式，
-> **绝不进失败列表、不用红色 error**。
+> **重复采集的呈现 = 失败态（红 error、不自动消失、带商品标识），这是 2026-11-22 按用户要求对齐的竞品口径。**
+> 竞品把重复项归入 `failProducts`，以 `s(msg,'error',0)` 渲染；我们同一口径：`toast(msg,'error',0)`，
+> 文案由 `dupCollectedMsg(goodsId, productName)` 生成。
+> ⚠ **这是对既定决策的有意回退**：此前本工具对「已存在」一律是**中性** `info` 提示（当次阻塞 C 回归 +
+> UAT S4 的判据即它为中性）。改动理由与防回退守卫见 `scripts/verify-collect-dedup.mjs`。
+>
+> **HTTP 层仍是成功**：`import-raw` 对已存在 goodsId 回 `200 {ok:true,skipped:true,reason:'already_exists',
+> failProducts:[…]}` —— 不是 4xx、**不进失败列表**。「失败」只发生在**呈现层**。两层语义分离，别混。
 
 > **不跳转/不抢焦点**是硬约束：后台主动投递绝不调用会改变焦点或可见性的 API
 > （不激活式新建标签、不更新标签、不更新窗口、不调用页面开窗 API）。
@@ -239,8 +244,8 @@ node scripts/check-collect-detail.mjs      # 组名 extension-sync（已含在 n
 |---|---|
 | `manifest.json` | MV3 清单：`key`（固定 ID）、`permissions`（storage/tabs）、`host_permissions`（仅 127.0.0.1/localhost:8787）、两条 content_scripts（temu + localhost）、web_accessible_resources、background（module）。 |
 | `inject.js` | 页面世界取样脚本；`EXTRACT_DETAIL` 与 `server/detail-extract.mjs` **同步**（轮询 ≤15s/300ms，`__INITIAL_PROPS__.store` 优先、`rawData.store` 兜底）；结果 `JSON.stringify` 后经 CustomEvent 回传。 |
-| `content.js` | Temu 商品页：URL 判定、**可拖拽浮动面板**（标题=扩展名，作拖拽把手，含视口钳制与松手贴边）、toast、注入 inject.js、SPA 路由重判；点采集**不导航**，先 `checkExists`（已在采集箱即中性跳过，不注入/不提取/不发采集），不在箱里才把数据交给后台（`collectItems`，**单跳 20s 超时**），并在原页展示真实结果（含直连/回退/跳过标注）；任何失败都解除 loading。 |
+| `content.js` | Temu 商品页：URL 判定、**可拖拽浮动面板**（标题=扩展名，作拖拽把手，含视口钳制与松手贴边）、toast、注入 inject.js、SPA 路由重判；点采集**不导航**，先 `checkExists`（已在采集箱即按竞品口径报失败态 `toast(msg,'error',0)` 并不注入/不提取/不发采集），不在箱里才把数据交给后台（`collectItems`，**单跳 20s 超时**），并在原页展示真实结果（含直连/回退/重复标注）；任何失败都解除 loading。 |
 | `content-localhost.js` | 仅 5173/127.0.0.1:5173：接收 `deliverCollect`（或读 storage 兜底）→ `postMessage`；并把采集页结果 `temu-collect-result` 回送后台。 |
-| `background.js` | 先便查 `checkExists`（只读 `/api/collect/goods/<id>/exists`），再直连（`ensureToken` + `deliverCollectDirect`，**15s AbortController 超时**），失败回退页面投递；已存在（`skipped`）当成功回送；把结果转回发起标签（失败只重试 1 次）；每个异步分支都有 **25s 必回应兜底**；启动时打印扩展 ID。 |
+| `background.js` | 先便查 `checkExists`（只读 `/api/collect/goods/<id>/exists`），再直连（`ensureToken` + `deliverCollectDirect`，**15s AbortController 超时**），失败回退页面投递；已存在（`skipped`）HTTP 层当成功回送、呈现层按竞品口径报失败态，并把 goodsId/product_title 一并带回供组文案；把结果转回发起标签（失败只重试 1 次）；每个异步分支都有 **25s 必回应兜底**；启动时打印扩展 ID。 |
 | `popup.html` / `popup.js` | 弹窗状态 + 当前模式（直连/回退）+ **扩展 ID** + 「打开我的采集箱」（不激活/不抢焦点）。 |
 | `README.md` | 本文件。 |

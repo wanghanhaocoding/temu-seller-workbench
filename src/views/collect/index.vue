@@ -462,7 +462,7 @@
         show-icon
         style="margin-top: 8px"
         message="平台侧限流"
-        description="最小间隔 3 分钟 / 每小时 6 次 / 每天 30 次。重复采同一条会显示「已在采集箱，已跳过」（本地预检，不消耗次数）。"
+        description="最小间隔 3 分钟 / 每小时 6 次 / 每天 30 次。重复采同一条会提示「已在采集箱（重复采集，已跳过）」（本地预检，不消耗次数）—— 提示样式按竞品口径为红色、需手动关闭。"
       />
       <div class="hint" style="margin-top: 8px">
         面板没出现时：回 <code>chrome://extensions</code> 点该扩展的「刷新」—— 改了扩展代码必须刷新才生效。

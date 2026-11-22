@@ -196,11 +196,20 @@ export async function deliverCollectDirect(items, opts = {}) {
     console.warn('[collect-assistant] direct 业务失败 status=' + res.status + ' error=' + msg);
     return { ok: false, count: 0, error: msg, retriable: false, status: res.status };
   }
-  // 幂等跳过（200 {ok:true,skipped:true,reason:'already_exists'}）：**不是失败**，是中性跳过。
+  // 幂等跳过（200 {ok:true,skipped:true,reason:'already_exists'}）：HTTP 层是**成功**（200，非 4xx），
+  // 但**呈现层按失败态**（红 error、不自动消失、带商品标识）—— 竞品口径，用户 2026-11-22 要求对齐。
   // 后端 import-raw 的早退即此形状（兼底并发竞态：预检说不存在但写入时已被别的入口写入）。
+  // 返回体带 goodsId/product_title，供 content.js 的 dupCollectedMsg 组文案。
   if (data && data.skipped === true) {
     console.log('[collect-assistant] direct skipped reason=' + (data.reason || 'already_exists'));
-    return { ok: true, count: 0, skipped: true, reason: data.reason || 'already_exists', error: '', status: res.status };
+    // 竞品对齐：重复项以失败态回到发起页（红色 error、不自动消失、带商品标识），
+    // 故这里要把商品身份带回去 —— 后端早退体回 product_title/goodsId，缺则用请求项的。
+    const first = list[0] || {};
+    return {
+      ok: true, count: 0, skipped: true, reason: data.reason || 'already_exists', error: '', status: res.status,
+      goodsId: String(data.goodsId != null ? data.goodsId : (first.goodsId != null ? first.goodsId : '')),
+      product_title: String(data.product_title || first.title || ''),
+    };
   }
   const count = Number(data && (data.inserted || 0) + (data.updated || 0)) || Number(data && data.received) || items.length;
   console.log('[collect-assistant] direct ok count=' + count);
@@ -358,9 +367,11 @@ export async function handleCollectItems(items, sender) {
   const direct = await deliverCollectDirect(list);
   if (direct.ok) {
     try { await chrome.storage.local.set({ [KEY_LAST]: lastFromRecord(record, 'direct') }); } catch { /* 忽略 */ }
-    // 幂等跳过（已在采集箱）也必须原样回到发起标签：中性提示，绝不当成失败
+    // 幂等跳过（已在采集箱）也必须原样回到发起标签。
+    // ⚠ 呈现口径：竞品把重复项当**失败**（红 error、不自动消失、带商品标识），
+    //   用户 2026-11-22 要求对齐，故 goodsId/product_title 必须随结果回传（见 content.js 的 dupCollectedMsg）。
     const result = direct.skipped
-      ? { ok: true, skipped: true, reason: direct.reason || 'already_exists', count: 0, mode: 'direct', nonce }
+      ? { ok: true, skipped: true, reason: direct.reason || 'already_exists', count: 0, mode: 'direct', nonce, goodsId: direct.goodsId || '', product_title: direct.product_title || '' }
       : { ok: true, count: direct.count, mode: 'direct', nonce };
     await relayResultToOriginTab(result);
     return { ok: true, mode: 'direct', count: direct.count, skipped: !!direct.skipped, reason: direct.reason || '', nonce };

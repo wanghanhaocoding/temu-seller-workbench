@@ -219,6 +219,36 @@ export function stateNote(tab, row) {
 }
 
 /**
+ * 把竞品插件丢过查询串的商品 URL 修回可用形态。
+ *
+ * 缺陷来源（竞品源码实证，淘金出海采集助手 1.0.3 content.js）：
+ *   product_url: location.origin + location.pathname
+ * 对 `https://www.temu.com/goods.html?goods_id=123` 这类**非 SEO 链接**，
+ * `location.pathname` 只剩 `/goods.html` → 查询串里的 goods_id 被丢掉，
+ * 于是采集箱里 N 个不同商品共用同一个 `https://www.temu.com/goods.html`
+ * （本库迁移存量实测 130 行如此；且详情下发要靠 URL，这 130 行详情也采不了）。
+ *
+ * 修法（保守，只补不猜）：URL 的 pathname 以 `/goods.html` 结尾、且查询串里没有
+ * goods_id 时，用 goods_id 补上；其余形态一律原样返回。goods_id 不是正整数时
+ * 无从补 → 原样返回（绝不编一个 id 进去）。
+ *
+ * 幂等性：对已带 goods_id 的 URL 原样返回，故补过一次再跑迁移不会二次改写
+ * （否则 import-taojin-collect 的写后核证会因 url 列变化而中止）。
+ */
+export function normalizeProductUrl(url, goodsId) {
+  const raw = typeof url === 'string' ? url.trim() : '';
+  if (!raw) return '';
+  const id = String(goodsId ?? '').trim();
+  if (!/^\d+$/.test(id)) return raw;
+  let u;
+  try { u = new URL(raw); } catch { return raw; }
+  if (!/\/goods\.html$/.test(u.pathname)) return raw;
+  if (u.searchParams.get('goods_id')) return raw;
+  u.searchParams.set('goods_id', id);
+  return u.toString();
+}
+
+/**
  * 迁移行进 collected_goods 的映射。
  *
  * 三处**刻意留空/不写**，都是有实证依据的，别"顺手补全"：
@@ -235,7 +265,7 @@ export function toItem(row) {
     price: null,
     sales: Number(row.sale_count) || 0,
     mall_id: '',
-    url: row.origin_product_url ?? '',
+    url: normalizeProductUrl(row.origin_product_url, row.product_id),
     tags: [row.group?.name].filter(Boolean),
     keyword: IMPORT_KEYWORD,
   };
@@ -255,7 +285,9 @@ export function toDetail(tab, row) {
     taojinPublishTime: m0?.publish_time ?? null, taojinPublishFailReason: m0?.publish_fail_reason ?? null,
     mappedState: TAB_STATE[tab] ?? null, mappedSource: IMPORT_SOURCE, mappedNote: stateNote(tab, row),
     carouselPicUrls: row.carousel_pic_urls ?? null, skuList: row.sku_list ?? null, skuSpecs: row.sku_specs ?? null,
-    extcode: row.extcode ?? null, enProductName: row.en_product_name ?? null, originProductUrl: row.origin_product_url ?? null,
+    extcode: row.extcode ?? null, enProductName: row.en_product_name ?? null,
+    // 顶层投影给**消费方**用（详情下发等），故用归一化后的可用 URL；竞品原值在下面 raw 里逐字保留
+    originProductUrl: normalizeProductUrl(row.origin_product_url, row.product_id) || null,
     saleCount: row.sale_count ?? null, infringementStatus: row.infringement_status ?? null,
     raw: row,
   };

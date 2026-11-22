@@ -598,6 +598,13 @@ const PUBLISH_MERGE_PRIORITY = Object.freeze(['confirm', 'task_log', 'imported',
 const MERGED_PUBLISH_STATES = Object.freeze(['pending', 'published', 'dry_run', 'drafted', 'failed', 'skipped']);
 
 /**
+ * 「该商品已在采集箱」的原因文案（import-raw 幂等早退的 error 字段）。
+ * 竞品的确切 error 文案未确认（其服务端返回，插件只透传），故用我们自己的可读文案；
+ * 对齐的是**形状与呈现口径**（failProducts + 红 error 不自动消失），不是逐字复刻。
+ */
+const ALREADY_IN_BOX_ERROR = '已在采集箱（重复采集）';
+
+/**
  * task_log 派生态（只认 `publishFromCollect`；**复用既有纯函数，不改其任何语义**）。
  * 与既有只读路由 `GET /api/collect/publish-status` 同一取数口径（PERF-001 折叠下推到 SQL）。
  * @param {number} limit
@@ -1963,8 +1970,10 @@ const routes = {
     if (!raws.length) throw new ApiError(400, 'items 不能为空');
     // ── 幂等预检（在 buildDetail 之前）────────────────────────────
     // 「已在采集箱的就不再采」：全部 goodsId 都已存在 → 直接早退，**不写清单、不写库**，
-    // 回 200 { ok:true, skipped:true, reason:'already_exists' } —— 这是**成功**、不是失败，
-    // 绝不用 error 语义，也绝不记进失败列表。
+    // 回 200 { ok:true, skipped:true, reason:'already_exists', failProducts:[…] }。
+    // 两层语义分离（2026-11-22 竞品对齐后）：
+    //   · HTTP 层 = 成功（200，非 4xx，也**不记进失败列表**）—— 这条没变；
+    //   · 呈现层 = 失败态（红 error、不自动消失、带商品标识）—— 按用户要求对齐竞品。
     // 既省掉一次无意义的 buildDetail，又兼底并发竞态（预检说不存在、但 import-raw 时已被别的
     // 入口写入）；因早退在 merge / upsert / updateGoodsDetail 之前，行数与 detail_json 均不变。
     // 注：既有行的 mergeImportRawItem「只补空、不清空」逻辑**保留**（下方仍用），作兼容与兼底。
@@ -1972,8 +1981,25 @@ const routes = {
       .map((it) => String(it && it.goodsId != null ? it.goodsId : ''))
       .filter((id) => id && goodsExists(id)))];
     if (existingIds.length && existingIds.length === raws.length) {
+      // 竞品对齐（用户 2026-11-22 要求）：重复项以 failProducts 形状回报，逐条带
+      // product_name + error；HTTP 层仍是 200 成功语义（不是 4xx），但**呈现层按失败态**
+      // （红 error、不自动消失）—— 竞品 content.js 即
+      //   failProducts.map(e => e.product_name + ': ' + e.error) → s(msg,'error',0)
+      // 只做加法：既有 ok/skipped/reason/goodsId/skippedCount 全部保留，不破坏现有消费者。
+      const baseMap = findCollectedBaseByIds(existingIds);
+      const failProducts = existingIds.map((id) => ({
+        product_name: baseMap.get(id)?.title || id,
+        error: ALREADY_IN_BOX_ERROR,
+        goodsId: id,
+      }));
       console.log('[import-raw] 已存在，跳过（幂等；不写清单、不写库）goodsId=' + existingIds.join(',') + ' count=' + existingIds.length);
-      return { ok: true, skipped: true, reason: 'already_exists', goodsId: existingIds[0], skippedCount: existingIds.length };
+      return {
+        ok: true, skipped: true, reason: 'already_exists',
+        goodsId: existingIds[0], skippedCount: existingIds.length,
+        product_title: failProducts[0].product_name,
+        error: ALREADY_IN_BOX_ERROR,
+        failProducts,
+      };
     }
     const missing = [];
     const prepared = [];
