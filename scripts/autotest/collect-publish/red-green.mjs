@@ -73,11 +73,11 @@ const MUTATIONS = [
   },
   {
     id: 'M5', suite: 'l0-merge-status.mjs', expectFail: ['AT-L0-06'],
-    why: 'merge：去掉主销售规格「全 0 形态」门禁（R-08 被破坏）',
+    why: 'merge：去掉主销售规格「列表缺失 → 显式拒绝」闸门（R-08 被破坏；全 0 占位本就应透传，不再作为变异点）',
     edits: [{
       file: 'server/publish-template-merge.mjs',
-      from: "  if (!out.every((x) => x.parentSpecId)) {\n    throw new Error('主销售规格为空：模板商品 productSkcSpecList 的 parentSpecId 全为 0/空（平台会报 Main Sales Specification List cannot be empty）；请改用已配置主销售规格的模板商品');\n  }",
-      to: "  // mutant M5：去掉全 0 门禁",
+      from: "  if (out.length === 0) {\n    throw new Error('主销售规格为空：模板商品 productSkcSpecList 缺失（R-08）');\n  }",
+      to: "  // mutant M5：丢掉列表缺失的显式拒绝（R-08 被破坏）",
     }],
   },
   {
@@ -177,8 +177,12 @@ for (const m of MUTATIONS) {
   for (const e of m.edits) {
     const f = path.join(dir, e.file);
     const before = fs.readFileSync(f, 'utf8');
-    if (!before.includes(e.from)) { applyErr = `变异未生效（源文本未命中）：${e.file}`; break; }
-    fs.writeFileSync(f, before.replace(e.from, e.to));
+    // 变体源文件在 Windows 上是 CRLF，而变体的 from 串用 LF 书写 —— 两侧统一成 LF 再比，
+    // 否则多行变异体一律 not-applied（M4/M5/M6/M10 曾因此假阴性）。
+    const hay = before.replace(/\r\n/g, '\n');
+    const needle = String(e.from).replace(/\r\n/g, '\n');
+    if (!hay.includes(needle)) { applyErr = `变异未生效（源文本未命中）：${e.file}`; break; }
+    fs.writeFileSync(f, hay.replace(needle, String(e.to).replace(/\r\n/g, '\n')));
     applied.push(e.file);
   }
   const base = baselineOf(m.suite);

@@ -91,7 +91,8 @@ let meatB;
   c.check('AT-L1-01',
     '真实采集行可经 loadCollectedMeat 加载（副本库；含 601104553326784 / 601104555382200 两条实机行）；'
     + '行数不变量：迁移前快照 138 行仍在且 12 列逐字节不变（缺失=0/字段差=0/子集指纹=DoD 常量）+ COUNT(*) 只增不减',
-    hasKnown && realRows.length === 2 && rowsInvariant
+    // 具条数不能写死：实机采集行会整加（已从 2 条走到 3 条，第 3 条 2026-11-10 入库）——判据只要「至少两条可互为对照」
+    hasKnown && realRows.length >= 2 && rowsInvariant
       && meatA.goodsId === GID_A && String(meatA.productName).length > 30
       && meatA.carouselImageUrls.length === 10 && meatA.skuRows.length === 2,
     `实机行=${realRows.map((r) => r.goods_id + '(' + r.dlen + 'B)').join(',')} 库总行数=${totalRows} 轮播=${meatA.carouselImageUrls.length} skuRows=${meatA.skuRows.length}`

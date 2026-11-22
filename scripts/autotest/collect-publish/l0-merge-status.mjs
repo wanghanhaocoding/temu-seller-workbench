@@ -178,15 +178,23 @@ const meatOf = (env, row = {}) => merge.meatFromDetailJson(env, row);
     'R-08 / 权威 :246');
 }
 
-// ── AT-L0-06 主销售规格缺失/全 0 → 显式拒绝（不静默）────────────────────────
+// ── AT-L0-06 主销售规格：列表缺失→显式拒绝；全 0 占位→原样透传（不静默也不误拦）────
 {
   const empty = (() => { try { merge.mainProductSkuSpecReqsFromTemplate({ productSkcSpecList: [] }); return 'NO-THROW'; } catch (e) { return e.message; } })();
-  const zero = (() => { try { merge.mainProductSkuSpecReqsFromTemplate({ productSkcSpecList: [{ parentSpecId: 0, parentSpecName: '', specId: 0, specName: '' }] }); return 'NO-THROW'; } catch (e) { return e.message; } })();
+  let zero = null;
+  try {
+    zero = merge.mainProductSkuSpecReqsFromTemplate({
+      productSkcSpecList: [{ parentSpecId: 0, parentSpecName: '', specId: 0, specName: '', unitSpecName: null }],
+    });
+  } catch (e) { zero = 'THROW:' + e.message; }
   c.check('AT-L0-06',
-    '主销售规格为空/全 0 形态 → 显式拒绝（消息含原因，不产出空数组）',
-    /主销售规格为空/.test(empty) && /主销售规格为空/.test(zero) && /Main Sales Specification List cannot be empty/.test(zero),
-    `empty=${empty.slice(0, 60)} | zero=${zero.slice(0, 90)}`,
-    'R-08');
+    '主销售规格：列表缺失 → 显式拒绝（消息含原因，不产出空数组）；全 0 占位 → 按权威 :246 原样透传 4 键',
+    /主销售规格为空/.test(empty) && /R-08/.test(empty)
+      && Array.isArray(zero) && zero.length === 1
+      && zero[0].parentSpecId === 0 && zero[0].specId === 0
+      && Object.keys(zero[0]).join(',') === 'parentSpecId,parentSpecName,specId,specName',
+    `empty=${empty.slice(0, 60)} | zero=${JSON.stringify(zero).slice(0, 110)}`,
+    'R-08 / 8ba4917');
 }
 
 // ── AT-L0-07 类目模板属性富化（父命中+值命中 → 回填 6 键并清空 valueUnit）───
