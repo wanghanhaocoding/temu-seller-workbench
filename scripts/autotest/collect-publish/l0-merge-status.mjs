@@ -384,31 +384,42 @@ const meatOf = (env, row = {}) => merge.meatFromDetailJson(env, row);
     'P-04 / R-07 / C-05');
 }
 
-// ── AT-L0-14 CORR-002：模板 SKU 与肉规格值配不上 → 显式抛，绝不按下标取 ────
+// ── AT-L0-14 骨架行集合由采集肉决定（CORR-002 修订）────────────────────────
 {
+  // 真机取证：模板 SKU 规格值是卖家侧（40cmX60cm），采集肉是买家侧渲染串（31.49*47.24 英寸 / 80*120 厘米），
+  // 值域天然不同。旧口径「逐字全等否则拒绝」会把真商品全部拒掉；新口径：行集合由肉决定，模板只供骨架属性。
   const tpl = tplFixture();
-  tpl.productSkcList[0].productSkuList = [tpl.productSkcList[0].productSkuList[0]]; // 规格值 '80*120cm' 与肉不匹配
+  tpl.productSkcList[0].productSkuList = [tpl.productSkcList[0].productSkuList[0]];
   tpl.productSkcList[0].productSkuList[0].productSkuSpecList = [{ parentSpecId: 3001, parentSpecName: '尺码', specId: 1, specName: '40cmX60cm' }];
   let msg = '';
+  let built = null;
   try {
-    await merge.buildMergedPayload({
+    built = await merge.buildMergedPayload({
       templateDetail: tpl, meat: meatOf(MEAT_OK), resolveSpecId: async () => 1, enrich: async () => [],
     });
   } catch (e) { msg = e.message; }
-  // 负向：肉行数(2) ≠ 模板 SKU 数(1) 时也**不得**按下标硬配
+  const skus = built?.payload?.productSkcReqs?.[0]?.productSkuReqs ?? [];
+  const names = skus.map((x) => x.productSkuSpecReqs?.[0]?.specName);
+  const main = built?.payload?.productSkcReqs?.[0]?.mainProductSkuSpecReqs ?? [];
+
+  // 负向：模板 SKU 规格表为空（无可比键）同样不得以「按下标映射」为由拒绝
   let msg2 = '';
+  let built2 = null;
   try {
     const tpl2 = tplFixture();
     tpl2.productSkcList[0].productSkuList = tpl2.productSkcList[0].productSkuList.slice(0, 2);
-    tpl2.productSkcList[0].productSkuList.forEach((s) => { s.productSkuSpecList = []; });
-    await merge.buildMergedPayload({ templateDetail: tpl2, meat: meatOf(MEAT_OK), resolveSpecId: async () => 1, enrich: async () => [] });
+    tpl2.productSkcList[0].productSkuList.forEach((x) => { x.productSkuSpecList = []; });
+    built2 = await merge.buildMergedPayload({ templateDetail: tpl2, meat: meatOf(MEAT_OK), resolveSpecId: async () => 1, enrich: async () => [] });
   } catch (e) { msg2 = e.message; }
   c.check('AT-L0-14',
-    'CORR-002：模板 SKU 与采集肉匹配不上（规格值元组不等/无可比键）→ 显式失败，拒绝按下标映射',
-    /采集侧找不到与/.test(msg) && /拒绝按下标映射/.test(msg)
-      && /既无 productSkuId 可匹配/.test(msg2) && /拒绝按下标映射/.test(msg2),
-    `规格不等 → ${msg.slice(0, 130)} || 无可比键 → ${msg2.slice(0, 130)}`,
-    'CORR-002');
+    '骨架行集合由采集肉决定：模板规格值与肉值域不同（或无可比键）→ 不再拒绝；SKU 行数=肉行数、规格值取肉、'
+      + '主销售规格取肉首行，并逐行登记「骨架属性回退模板」告警（不静默）',
+    !msg && !msg2 && skus.length === 2 && names.join(',') === '80*120cm,100*150cm'
+      && main.length === 1 && main[0].parentSpecId === 3001 && main[0].specName === '80*120cm'
+      && (built?.manifest?.warnings ?? []).some((w) => /回退模板/.test(w)),
+    `规格不等 → skus=${JSON.stringify(names)} main=${JSON.stringify(main)} 告警=${(built?.manifest?.warnings ?? []).length} 项`
+      + ` || 无可比键 → skus2=${built2?.payload?.productSkcReqs?.[0]?.productSkuReqs?.length ?? 'ERR'} ${msg2.slice(0, 60)}`,
+    'CORR-002 修订 / 2026-11-19 真机取证（草稿 45707147291）');
 }
 
 // ── AT-L0-15 尺寸重量：not_available 回退模板并登记；模板也没有 → 拒绝 ─────

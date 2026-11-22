@@ -46,11 +46,11 @@ const MUTATIONS = [
   },
   {
     id: 'M2', suite: 'l0-merge-status.mjs', expectFail: ['AT-L0-14'],
-    why: 'merge：matchMeatRowForSku 去掉「匹配不上即失败」，退回按下标取（CORR-002 被破坏）',
+    why: 'merge：关掉「骨架行集合由采集肉决定」→ 退回逐字全等匹配（真商品会被全拒）',
     edits: [{
       file: 'server/publish-template-merge.mjs',
-      from: "    throw new Error('采集侧找不到与 ' + where + ' 规格值元组匹配的行（规格：' + desc + '；肉行数=' + meatRows.length + '）—— 拒绝按下标映射，CORR-002');",
-      to: "    return meatRows[0]; // mutant M2：按下标臆测",
+      from: "  const rebuildFromMeat = templateSkcs.length === 1 && meatRows.length > 0;",
+      to: "  const rebuildFromMeat = false; // mutant M2：退回旧匹配口径",
     }],
   },
   {

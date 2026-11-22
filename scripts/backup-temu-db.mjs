@@ -5,7 +5,8 @@
  * 为什么必须三件套：data/temu.db 主文件只有 98304 B = 24 页，而逻辑 `PRAGMA page_count`
  * = 57（57 × 4096 = 233472 B）⇒ **至少 33 页已提交数据只活在 `data/temu.db-wal`**
  * （实测 531512 B / 129 帧）。任何「只 cp 一个 .db」的迁移前快照都会丢数据，
- * 所以本脚本强制 db + wal + shm 一起拷，并断言 wal 字节数 > 0；缺一件即 exit 1。
+ * 所以本脚本强制 db + wal + shm 一起拷；**wal 是否非空由源库决定**（checkpoint 后 WAL 会被截断为 0，
+ * 此时没有待合并帧，强制要求 wal>0 等于断言「外部客户端此刻正压着未 checkpoint 的帧」）。缺件 / 拷贝校验失败即 exit 1。
  *
  * 只读源文件：本脚本绝不 checkpoint、绝不 DROP、绝不 DELETE、绝不写源库。
  * 每个文件拷完会复算 sha256 与源文件比对，拷坏即失败。
@@ -14,7 +15,7 @@
  *   node scripts/backup-temu-db.mjs                                   # → data/.backups/<ISO 时间戳>/
  *   node scripts/backup-temu-db.mjs --out=data/.backups/pre-migrate   # 显式目标目录
  *
- * 退出码：0 = 三件齐备且 wal > 0；1 = 任一件缺失 / wal 为 0 / 拷贝校验失败
+ * 退出码：0 = 三件齐备（源库 WAL 有帧时备份 WAL 必须非空）且拷贝校验通过；1 = 缺件 / WAL 帧丢失 / 拷贝校验失败
  * 末行：`OK backup files=3 dir=<dir> db=<n> wal=<n> shm=<n>`
  */
 import fs from 'node:fs';
@@ -67,8 +68,13 @@ function main() {
   const dbBytes = sizes['temu.db'] ?? 0;
   const walBytes = sizes['temu.db-wal'] ?? 0;
   const shmBytes = sizes['temu.db-shm'] ?? 0;
-  if (files !== 3 || walBytes <= 0) {
-    console.error('FAIL backup files=' + files + ' wal=' + walBytes + '（必须 db+wal+shm 三件齐备且 wal 字节 > 0：只备 .db 会丢 ≥33 页已提交数据）');
+  // 源库 WAL 有帧 ⇒ 备份必须带上非空 WAL（否则丢已提交数据）；源库 WAL 已被 checkpoint 清空 ⇒ 备份 WAL 为 0 是正确结果。
+  const srcWalPath = path.join(SRC, 'temu.db-wal');
+  const srcWalBytes = fs.existsSync(srcWalPath) ? fs.statSync(srcWalPath).size : 0;
+  const walOk = srcWalBytes > 0 ? (files === 3 && walBytes > 0) : true;
+  if (dbBytes <= 0 || shmBytes <= 0 || !walOk) {
+    console.error('FAIL backup files=' + files + ' db=' + dbBytes + ' wal=' + walBytes + ' shm=' + shmBytes
+      + '（源库 wal=' + srcWalBytes + '；源库 WAL 有帧时必须三件齐备且 wal>0，否则只备 .db 会丢已提交数据）');
     return 1;
   }
   console.log('OK backup files=3 dir=' + OUT + ' db=' + dbBytes + ' wal=' + walBytes + ' shm=' + shmBytes);

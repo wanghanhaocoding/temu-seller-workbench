@@ -113,6 +113,29 @@ export function assertRange(kind, value, label) {
   }
 }
 
+/** 非抛出式严格匹配：配不上返回 null（骨架行重建时用来判断该模板行能否直接复用） */
+function tryMatchMeatRow(sku, meatRows, skuSpecs, idx = 0) {
+  try { return matchMeatRowForSku(sku, meatRows, skuSpecs, { skcIndex: 0, skuIndex: idx }); }
+  catch { return null; }
+}
+
+/** 骨架行重建时的主销售规格：取**采集肉**第一条行的各规格维（specId 走 queryOrSaveSpec 解析） */
+async function mainSpecFromMeat(meatRow, skuSpecs, getSpecId) {
+  const dims = Array.isArray(skuSpecs) ? skuSpecs : [];
+  const out = [];
+  for (const d of dims) {
+    const specName = meatRow?.specs?.[d.parentSpecId];
+    if (specName === null || specName === undefined || String(specName).trim() === '') continue;
+    out.push({
+      parentSpecId: d.parentSpecId,
+      parentSpecName: d.parentSpecName,
+      specId: await getSpecId(d.parentSpecId, specName),
+      specName,
+    });
+  }
+  return out;
+}
+
 /**
  * 主销售规格：取**模板** productSkcSpecList 的 4 键投影（R-08，权威 :246）。
  * 列表缺失 → 显式拒绝（平台会报 Main Sales Specification List cannot be empty）；parentSpecId 为 0 的条目原样透传。
@@ -685,21 +708,40 @@ export async function buildMergedPayload({
       + '，模板 productSkcList=' + templateSkcs.length + '（拒绝在错配骨架上继续，ARCH-001）');
   }
 
+  // 骨架行口径（2026-11-19 真机取证，草稿 45707147291）：模板只提供骨架——类目/属性/尺寸模板/WH 属性；
+  // SKU 行集合由**采集肉**决定。理由：模板 SKU 的规格值是卖家侧（40cmX60cm），采集肉是买家侧渲染串
+  // （"31.49*47.24 英寸 / 80*120 厘米"），值域天然不同；旧的逐字全等（CORR-002）会把真商品全部拒掉。
+  // 仅在「单 SKC + 采集有 SKU 行」时重建；多 SKC 模板仍走严格匹配（配不上即显式失败）。
+  const rebuildFromMeat = templateSkcs.length === 1 && meatRows.length > 0;
+
   let skuCount = 0;
   const skcReqs = builderSkcReqs;
   for (let si = 0; si < templateSkcs.length; si++) {
     const tSkc = templateSkcs[si];
     const skcReq = skcReqs[si];
-    const mainSpec = mainProductSkuSpecReqsFromTemplate(tSkc);
+    const mainSpec = rebuildFromMeat && si === 0
+      ? await mainSpecFromMeat(meatRows[0], skuSpecs, getSpecId)
+      : mainProductSkuSpecReqsFromTemplate(tSkc);
     const previewImgUrls = isColorFlag
       ? payload.carouselImageUrls.slice()
       : [payload.materialImgUrl].filter(Boolean);
     const skuList = Array.isArray(tSkc.productSkuList) ? tSkc.productSkuList : [];
     const productSkuReqs = [];
-    for (let i = 0; i < skuList.length; i++) {
-      const sku = skuList[i];
-      // CORR-002：显式匹配（优先 productSkuId，否则规格值元组全等）；匹配不上即显式失败 —— 不再按下标取。
-      const meatRow = matchMeatRowForSku(sku, meatRows, skuSpecs, { skcIndex: si, skuIndex: i });
+    // 骨架行计划：单 SKC 且采集有 SKU 行时，**行集合由采集肉决定**（真机取证：见函数上方 rebuildFromMeat）。
+    const skuPlan = rebuildFromMeat && si === 0
+      ? meatRows.map((meatRow, i) => {
+        const strict = skuList.find((x) => tryMatchMeatRow(x, [meatRow], skuSpecs, i) === meatRow);
+        const picked = strict ?? skuList[i] ?? skuList[0] ?? null;
+        if (!strict && skuList.length) {
+          const src = skuList[i] ? 'SKU[' + i + ']' : 'SKU[0]';
+          manifest.warnings.push('⚠ SKU[' + i + '] 规格值与模板不一致（卖/买家侧值域不同），骨架属性回退模板 ' + src
+            + '；规格值仍取采集肉（specId 走 queryOrSaveSpec）');
+        }
+        return { meatRow, sku: picked ?? {} };
+      })
+      : skuList.map((sku, i) => ({ sku, meatRow: matchMeatRowForSku(sku, meatRows, skuSpecs, { skcIndex: si, skuIndex: i }) }));
+    for (const planRow of skuPlan) {
+      const { sku, meatRow } = planRow;
 
       let productSkuSpecReqs;
       if (skuSpecs.length > 0) {

@@ -345,7 +345,14 @@ async function stageMigrate() {
   const dbBytes = fs.statSync(path.join(BACKUP_DIR, 'temu.db')).size;
   const walBytes = fs.statSync(path.join(BACKUP_DIR, 'temu.db-wal')).size;
   const shmBytes = fs.statSync(path.join(BACKUP_DIR, 'temu.db-shm')).size;
-  expect(dbBytes > 0 && walBytes > 0 && shmBytes > 0, '备份三件套字节数异常：' + dbBytes + '/' + walBytes + '/' + shmBytes);
+  // WAL 字节数不是不变量：checkpoint 之后 WAL 会被截断为 0（frames 已并入主库），此时备份里也应为 0；
+  // 硬写 walBytes>0 等于断言「外部客户端此刻正压着未 checkpoint 的帧」，与「写死总行数」是同一类错。
+  // 真正的不变量是：三件套齐备（files=3 已断）且备份的 WAL 与源库 WAL 状态一致。
+  const srcWalPath = srcDb + '-wal';
+  const srcWalBytes = fs.existsSync(srcWalPath) ? fs.statSync(srcWalPath).size : 0;
+  const walMirrorsSource = srcWalBytes === 0 ? walBytes === 0 : walBytes > 0;
+  expect(dbBytes > 0 && shmBytes > 0 && walMirrorsSource,
+    '备份三件套字节数异常：' + dbBytes + '/' + walBytes + '/' + shmBytes + '（源库 wal=' + srcWalBytes + '）');
 
   // 只读副本（三件套一起拷：WAL 里压着已提交数据，只拷 .db 会丢）
   const COPY = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-mig-'));
