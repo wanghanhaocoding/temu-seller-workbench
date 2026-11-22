@@ -166,16 +166,20 @@
           <template v-if="column.key === 'name'">
             <div>{{ record.name }}</div>
             <div class="hint">{{ humanBytes(record.bytes) }}<template v-if="record.source?.size"> · {{ record.source.size }}</template></div>
-            <!-- 出图比例：默认跟随全局（大部分 3:2），个别不对的点它改。
-                 原图自然比例一并显示作参考 —— 两者不一致就说明这张是被改过的或原图本就特殊。 -->
+            <!-- 出图比例：**行内下拉**，选完即存（下次重抠生效）。
+                 默认跟随全局 3:2；收纳箱这类单独的图在这里单独改，不用开弹窗。
+                 原图自然比例一并显示作参考 —— 两者不一致就说明这张被改过或原图本就特殊。 -->
             <div class="ratio-line">
-              <a-tooltip :title="ratioTip(record)">
-                <a-tag
-                  :color="record.ratioOverridden ? 'orange' : 'blue'"
-                  class="ratio-tag"
-                  @click="openRatioModal(record)"
-                >{{ record.ratio }}</a-tag>
-              </a-tooltip>
+              <a-select
+                :value="record.ratio"
+                size="small"
+                class="ratio-select"
+                :class="record.ratioOverridden ? 'ratio-overridden' : ''"
+                :dropdown-match-select-width="false"
+                @change="(v) => changeRowRatio(record, v)"
+              >
+                <a-select-option v-for="r in ratioOptions" :key="r" :value="r">{{ r }}</a-select-option>
+              </a-select>
               <span v-if="record.srcRatio" class="hint">原图 {{ record.srcRatio }}</span>
               <span v-else class="hint">原图比例未知</span>
             </div>
@@ -307,33 +311,6 @@
       <a-button type="dashed" block @click="addCatRow">+ 添加品类</a-button>
     </a-modal>
 
-    <!-- 出图比例：逐张改。豆包只认固定 8 档，所以做成下拉而不是自由输入。 -->
-    <a-modal
-      v-model:open="ratioOpen"
-      :title="`出图比例 · ${ratioRow?.name ?? ''}`"
-      width="460px"
-      :confirm-loading="ratioSaving"
-      ok-text="保存"
-      cancel-text="取消"
-      @ok="saveRatioModal"
-    >
-      <a-form layout="vertical">
-        <a-form-item label="出图比例（豆包网页版档位）">
-          <a-select v-model:value="ratioDraft" style="width: 100%">
-            <a-select-option v-for="r in ratioOptions" :key="r" :value="r">{{ r }}</a-select-option>
-          </a-select>
-        </a-form-item>
-        <div class="hint">
-          原图自然比例：<b>{{ ratioRow?.srcRatio ?? '未知' }}</b>
-          <template v-if="ratioRow?.srcRatio && ratioRow.srcRatio !== ratioDraft">（与出图比例不一致 —— 会被拉成/压成 {{ ratioDraft }}）</template>
-        </div>
-        <div class="hint" style="margin-top: 6px">
-          「自动」= 不干预，让豆包自己决定。大部分用默认的 <b>3:2</b> 就好；
-          只有原图明显是竖的（2:3 / 9:16）才改，否则面板会被拉变形。
-        </div>
-      </a-form>
-    </a-modal>
-
     <!-- 图片预览：点缩略图或「预览 / 看原图」都开这个。
          为什么必须有：缩略图上的 <img> 原来没有点击事件，「预览」按钮又因为"已加载就 early return"
          而点着没反应 —— 结果是既看不了大图，也拿不到文件。这里补上「看 + 下载 + 复制」三条。 -->
@@ -408,46 +385,30 @@ const previewKind = ref('out');  // 'out' = 产物 / 'in' = 原图
 const previewUrl = computed(() => (previewKind.value === 'out' ? thumbs[previewName.value] : srcThumbs[previewName.value]));
 
 /* ── 逐张出图比例 ───────────────── */
+/** 豆包只认固定 8 档，所以比例是下拉而不是自由输入 */
 const ratioOptions = ['自动', '1:1', '9:16', '2:3', '3:4', '4:3', '3:2', '16:9'];
-const ratioOpen = ref(false);
-const ratioRow = ref(null);
-const ratioDraft = ref('3:2');
-const ratioSaving = ref(false);
 
-function ratioTip(record) {
-  const head = record.ratioOverridden
-    ? `已单独改成 ${record.ratio}（默认是 3:2）—— 点一下可再改或恢复默认`
-    : `跟随默认 3:2 —— 点一下可单独改`;
-  return head + (record.srcRatio ? `；原图本身是 ${record.srcRatio}` : '');
-}
-
-function openRatioModal(record) {
-  ratioRow.value = record;
-  ratioDraft.value = record.ratio ?? '3:2';
-  ratioOpen.value = true;
-}
-
-async function saveRatioModal() {
-  const row = ratioRow.value;
-  if (!row) return;
-  ratioSaving.value = true;
+/**
+ * 行内下拉改比例：选完即存，不用开弹窗。
+ * 写路径与弹窗时代相同（ratios.json），只是入口从弹窗变成行内下拉。
+ * 就地更新这一行，不 load() —— 否则分页/勾选会被重置。
+ */
+async function changeRowRatio(record, v) {
+  const next = String(v ?? '').trim();
+  if (!next || next === record.ratio) return;
   try {
-    await saveCutoutRatio(row.name, ratioDraft.value);
-    // 就地更新这一行：不 load()，否则分页/勾选会被重置
-    const i = items.value.findIndex((x) => x.name === row.name);
+    await saveCutoutRatio(record.name, next);
+    const i = items.value.findIndex((x) => x.name === record.name);
     if (i >= 0) {
       items.value[i] = {
         ...items.value[i],
-        ratio: ratioDraft.value,
-        ratioOverridden: ratioDraft.value !== '3:2',
+        ratio: next,
+        ratioOverridden: next !== '3:2',
       };
     }
-    ratioOpen.value = false;
-    message.success(`已把 ${row.name} 的出图比例设为 ${ratioDraft.value}（下次重抠生效）`);
+    message.success(`${record.name} 出图比例 → ${next}（下次重抠生效）`);
   } catch (e) {
     message.error('保存失败：' + e.message);
-  } finally {
-    ratioSaving.value = false;
   }
 }
 
@@ -1180,6 +1141,10 @@ onBeforeUnmount(() => {
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
 .ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+/* 行内比例下拉：窄、紧凑；改过的（非默认 3:2）用橙色边框标出来 */
+.ratio-select { width: 76px; }
+.ratio-select :deep(.ant-select-selector) { font-family: monospace; font-size: 12px; }
+.ratio-overridden :deep(.ant-select-selector) { border-color: #fa8c16; }
 .ratio-tag { cursor: pointer; font-family: monospace; }
 /* 任务进度条：单张图时百分比只会 0%↔100%，所以把「正在处理哪张图 / 卡在哪一步」
    放在进度条下面一行，那是这段时间里唯一有信息量的东西。 */

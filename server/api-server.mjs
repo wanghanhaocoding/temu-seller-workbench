@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { readProfileCookies, cookiesForHost } from './cookie-reader.mjs';
-import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS, listCollectPublishStates, upsertCollectPublishState, deleteCollectPublishState, PUBLISH_RECORD_STATES, PUBLISH_RECORD_SOURCES } from './db.mjs';
+import { queryGoods, stats as goodsStats, keywords as goodsKeywords, upsertGoods, deleteGoods, getGoodsDetail, updateGoodsDetail, findGoodsUrlsByIds, findCollectedBaseByIds, goodsExists, listCollectGroups, createCollectGroup, renameCollectGroup, deleteCollectGroup, assignGoodsGroup, listCollectTemplates, createCollectTemplate, updateCollectTemplate, deleteCollectTemplates, collectTemplateNameMap, listCollectShops, listCollectProducts, bindGoodsMall, bindGoodsRefTemplate, setGoodsInfringementStatus, updateGoodsFields, getGoodsRowById, EDITABLE_GOODS_FIELDS, listCollectPublishStates, upsertCollectPublishState, deleteCollectPublishState, PUBLISH_RECORD_STATES, PUBLISH_RECORD_SOURCES } from './db.mjs';
 import { readCarousel, writeCarousel, saveCarouselImage, readCarouselImage, carouselImageUrl, CAROUSEL_MAX, MAX_IMAGE_BYTES } from './collect-carousel.mjs';
 import { EXTRACT_DETAIL, DETAIL_SCHEMA } from './detail-extract.mjs';
 // 写库门禁按命名空间引用：detail-extract.mjs 的写库前自检是 detail_json 的唯一准入点
@@ -451,6 +451,7 @@ function mergeImportRawItem(p, existing) {
 function mapDbError(e) {
   if (!e) return e;
   if (e.code === 'GROUP_NAME_TAKEN') return new ApiError(409, e.message);
+  if (e.code === 'TEMPLATE_ID_TAKEN') return new ApiError(409, e.message);
   if (e.code === 'INVALID_INPUT' || e.code === 'INVALID_FILTER') return new ApiError(400, e.message);
   if (e.code === 'GROUP_NOT_FOUND') return new ApiError(404, e.message);
   // 采集库里没有该 goodsId（写发布状态时拒绝悬空记录）→ 404
@@ -1667,7 +1668,94 @@ const routes = {
     //   既有字段一个不改、语义一字不动（老调用方不受影响）；`withPublishState=0` 可显式关掉。
     if (url.searchParams.get('withPublishState') === '0') return page;
     const { states } = collectPublishStatesFor(page.items.map((it) => it.goodsId));
-    return { ...page, items: page.items.map((it) => ({ ...it, publishState: states[String(it.goodsId)] ?? null })) };
+    // 模板名：ID → 名字那一跳（mapCollectedRow 早就有 refTemplateId，但 UI 显示不了名字）。
+    // 映射来自 collect_templates 表（十几行、走主键），比扫 detail_json 便宜几个数量级。
+    // 取不到名字就留 null，前端回落显示裸 ID —— 不显示一个空标签，也不编一个名字。
+    const tplNames = collectTemplateNameMap();
+    return {
+      ...page,
+      items: page.items.map((it) => ({
+        ...it,
+        publishState: states[String(it.goodsId)] ?? null,
+        refTemplateName: it.refTemplateId ? (tplNames[String(it.refTemplateId)] ?? null) : null,
+      })),
+    };
+  },
+
+  /**
+   * 商品模板列表（采集页「商品模板管理」；对齐竞品：ID / 名称 / 类目筛选）。
+   *
+   * 真相源是 `collect_templates` 表（可 CRUD），**不是**从采集数据聚合 ——
+   * 竞品那张表有新增/编辑/删除/创建时间，聚合做不出这些。首次建表时会一次性把
+   * 采集数据里已存在的模板灌进去（db.mjs 的 seedCollectTemplates），此后与采集数据无关。
+   *
+   * 每项带两个计数，语义不同，别混：
+   *   `goodsCount` 采集数据里引用该模板的项数（模板有多常用）
+   *   `boundCount` `ref_template_id` 绑成它的项数（人改绑后变）
+   */
+  async 'GET /api/collect/templates'(url) {
+    const p = url.searchParams;
+    return {
+      ok: true,
+      templates: listCollectTemplates({
+        id: p.get('id') || undefined,
+        name: p.get('name') || undefined,
+        catName: p.get('catName') || undefined,
+      }),
+      nameMap: collectTemplateNameMap(),
+    };
+  },
+
+  /**
+   * 新增商品模板。
+   *
+   * `id` **可缺省**（竞品创建表单没有 ID 输入栏）：缺省时后端分配 `MAX(id)+1`。
+   * 显式传 id 仍可用（导入 / 修数据），重复 → 409 `TEMPLATE_ID_TAKEN`；
+   * 名称空 / 超 64 → 400 且整条拒绝。
+   *
+   * 「引用商品」两栏（shopMallId / shopProductId）可选：竞品创建时要选店铺+商品，
+   * 我们只把它作为**快照**存下来（shopProductId 进 shop_product_id 列，发布时要用它查商品详情），
+   * 不做存在性校验（那要连 Temu）。
+   */
+  async 'POST /api/collect/templates/create'(_url, _params, body) {
+    return withDbErrors(() => ({ ok: true, template: createCollectTemplate(body ?? {}) }));
+  },
+
+  /**
+   * 创建商品模板弹窗的下拉数据源：店铺列表 + 商品列表。
+   * 两者都来自本地库（account_mall / 采集数据里的 product_template.data.products），**不联网**。
+   */
+  async 'GET /api/collect/template-options'() {
+    return withDbErrors(() => ({
+      ok: true,
+      shops: listCollectShops(),
+      products: listCollectProducts(),
+    }));
+  },
+
+  /**
+   * 改商品模板。**ID 不可改**（它是 ref_template_id 的绑定键，改了会让引用全变悬空）。
+   * id 不存在 → 404；没有可改字段 → 400。
+   */
+  async 'POST /api/collect/templates/update'(_url, _params, body) {
+    return withDbErrors(() => {
+      const r = updateCollectTemplate(body?.id, body ?? {});
+      if (r.updated === 0) throw new ApiError(404, '商品模板不存在：' + JSON.stringify(body?.id));
+      return { ok: true, ...r };
+    });
+  },
+
+  /**
+   * 批量删除商品模板，并把仍引用它的采集项解绑（ref_template_id = NULL，同一事务）。
+   *
+   * `deleted === 0` → 404（与 groups/delete 同口径）：删不存在的 ID 是 no-op，
+   * 报成功会让人以为删掉了。批量传多个 id 时把 deleted / unbound 如实回给前端，
+   * 文案用真实值而不是「已删除 N 个」。
+   */
+  async 'POST /api/collect/templates/delete'(_url, _params, body) {
+    const r = withDbErrors(() => deleteCollectTemplates(body?.ids));
+    if (r.deleted === 0) throw new ApiError(404, '商品模板不存在：' + JSON.stringify(body?.ids));
+    return { ok: true, ...r };
   },
 
   /** 采集库统计 */
@@ -2000,13 +2088,26 @@ const routes = {
     });
   },
 
-  /** 行级绑定商品模板（写 `ref_template_id`；空串/null ⇒ 解绑） */
+  /**
+   * 行级绑定商品模板（写 `ref_template_id`；空串/null ⇒ 解绑）。
+   *
+   * 返回体带回最新整行 + `refTemplateName`，与 mall / group 两条行级写路由同构 ——
+   * 前端 `patchRow(r?.row)` 靠它就地刷新列表列；少了 row 绑定成功后列上还是旧值。
+   * `refTemplateName` 也要一起给：`mapCollectedRow` 只有 refTemplateId，没有名字。
+   */
   async 'POST /api/collect/goods/:goodsId/ref-template'(_url, params, body) {
-    return withDbErrors(() => {
+    const out = withDbErrors(() => {
       const r = bindGoodsRefTemplate(params.goodsId, body.refTemplateId ?? null);
       if (r.updated === 0) throw new ApiError(404, '采集库没有该商品：' + r.goodsId);
-      return { ok: true, ...r, row: getGoodsRowById(r.goodsId) };
+      return r;
     });
+    const row = getGoodsRowById(out.goodsId);
+    const names = collectTemplateNameMap();
+    return {
+      ok: true,
+      ...out,
+      row: row ? { ...row, refTemplateName: row.refTemplateId ? (names[String(row.refTemplateId)] ?? null) : null } : null,
+    };
   },
 
   /** 行级设置本地分组（`groupId: null` ⇒ 解绑；悬空 id → 404 GROUP_NOT_FOUND） */

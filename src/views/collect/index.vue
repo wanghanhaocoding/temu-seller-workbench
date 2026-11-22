@@ -311,7 +311,8 @@
             </template>
 
             <template v-else-if="column.key === 'template'">
-              <span v-if="record.refTemplateId">{{ record.refTemplateId }}</span>
+              <span v-if="record.refTemplateName">{{ record.refTemplateName }}</span>
+              <span v-else-if="record.refTemplateId" class="muted" :title="record.refTemplateId">{{ record.refTemplateId }}</span>
               <span v-else class="muted">-</span>
               <div><a @click="openTplModal([record])">{{ record.refTemplateId ? '改绑' : '绑定' }}</a></div>
             </template>
@@ -919,20 +920,235 @@
     <!-- ── 弹窗：引用模板（写 ref_template_id）─────────────── -->
     <a-modal
       v-model:open="tplOpen"
-      title="引用模板（商品模板）"
+      title="绑定商品模板"
       :confirm-loading="saving"
+      :width="620"
       ok-text="绑定"
       cancel-text="取消"
       @ok="submitTpl"
     >
       <a-alert
-        type="warning"
+        v-if="templatesLoading"
+        type="info"
         show-icon
-        message="商品模板管理模块尚未接入：只能手动输入模板 ID（写 ref_template_id，不做存在性校验）"
+        message="正在读取模板清单…"
         style="margin-bottom: 8px"
       />
-      <a-input v-model:value="tplValue" placeholder="模板 ID（清空 = 解绑 ref_template_id）" />
+      <a-alert
+        v-else-if="templatesError"
+        type="error"
+        show-icon
+        :message="`模板清单读取失败：${templatesError}`"
+        description="模板存在本地库里，不需要联网。"
+        style="margin-bottom: 8px"
+      />
+      <a-alert
+        v-else-if="!templates.length"
+        type="warning"
+        show-icon
+        message="一个模板都没有"
+        description="collect_templates 表当前 0 行（可能被删空了）。可关掉本弹窗，在「商品模板管理」里新增。"
+        style="margin-bottom: 8px"
+      />
+
+      <!-- 表单**不再挂 v-else**：清单读取失败/为空时也渲染，保留手输模板 ID 的兜底。
+           早前是 v-else，一旦 GET /api/collect/templates 失败用户就完全无法绑定
+           （且那时的错误提示指向一个本弹窗里不存在的「右上角刷新」）。 -->
+      <a-form layout="vertical">
+        <a-form-item label="选择商品模板" required>
+          <a-select
+            v-model:value="tplValue"
+            show-search
+            option-filter-prop="label"
+            placeholder="选一个模板（清空 = 解绑）"
+            style="width: 100%"
+            allow-clear
+            :filter-option="false"
+            @search="onTplSearch"
+          >
+            <a-select-option
+              v-for="t in templates"
+              :key="t.id"
+              :value="t.id"
+              :label="`${t.name || '(未命名)'}｜${t.catName || '类目未知'}`"
+            >
+              <div class="tpl-opt">
+                <div class="tpl-opt-name">
+                  {{ t.name || '(未命名模板)' }}
+                  <a-tag v-if="String(t.id) === String(tplValue)" color="blue" size="small">当前</a-tag>
+                </div>
+                <div class="tpl-opt-meta">
+                  {{ t.catName || '类目未知' }} · SKU {{ t.skuCount }} 个
+                  <template v-if="t.shopProductId"> · 店铺商品 {{ t.shopProductId }}</template>
+                  <template v-else> · 店铺商品未知</template>
+                </div>
+                <div class="tpl-opt-meta">
+                  采集项 {{ t.goodsCount }} 条
+                  <template v-if="t.boundCount"> · 已绑 {{ t.boundCount }} 条</template>
+                  <template v-else> · 未绑过</template>
+                </div>
+              </div>
+            </a-select-option>
+          </a-select>
+          <div v-if="templatesError || !templates.length" class="hint">
+            清单不可用时可手输模板 ID（ref_template_id 绑的就是它）；
+            <a @click="loadTemplates()">重试读取清单</a>。
+          </div>
+        </a-form-item>
+
+        <a-alert
+          v-if="pickedTemplate"
+          type="info"
+          show-icon
+          style="margin-bottom: 0"
+        >
+          <template #message>
+            <div>已选：<b>{{ pickedTemplate.name || '(未命名)' }}</b>（{{ pickedTemplate.catName || '类目未知' }}）</div>
+          </template>
+          <template #description>
+            <div>淘金模板 ID <code>{{ pickedTemplate.id }}</code>（绑定写的是这个）</div>
+            <div>店铺商品 ID <code>{{ pickedTemplate.shopProductId ?? '未知' }}</code>（发布时要用它查商品详情，两者不是一回事）</div>
+            <div>SKU 规格 {{ pickedTemplate.skuCount }} 个 · 采集项引用 {{ pickedTemplate.goodsCount }} 条 · 已绑 {{ pickedTemplate.boundCount }} 条</div>
+          </template>
+        </a-alert>
+      </a-form>
+
       <div class="hint" style="margin-top: 8px">将应用到 {{ tplTargets.length }} 行。</div>
+    </a-modal>
+
+    <!-- ── 弹窗：商品模板管理（真表：筛选 + 增改删）─────────────── -->
+    <a-modal
+      v-model:open="tplManageOpen"
+      title="采集商品模板管理"
+      :width="880"
+      :footer="null"
+    >
+      <a-form layout="inline" :model="tplFilter" style="margin-bottom: 12px">
+        <a-form-item label="ID">
+          <a-input v-model:value="tplFilter.id" placeholder="ID" allow-clear style="width: 110px" @pressEnter="applyTplFilter" />
+        </a-form-item>
+        <a-form-item label="模板名称">
+          <a-input v-model:value="tplFilter.name" placeholder="请输入模板名称" allow-clear style="width: 160px" @pressEnter="applyTplFilter" />
+        </a-form-item>
+        <a-form-item label="类目">
+          <a-input v-model:value="tplFilter.catName" placeholder="请输入类目名称" allow-clear style="width: 160px" @pressEnter="applyTplFilter" />
+        </a-form-item>
+        <a-form-item>
+          <a-space>
+            <a-button type="primary" :loading="templatesLoading" @click="applyTplFilter">查询</a-button>
+            <a-button @click="resetTplFilter">重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-form>
+
+      <div class="tpl-toolbar">
+        <a-space>
+          <a-button type="primary" size="small" @click="openTplEdit(null)">新增</a-button>
+          <a-button size="small" danger :disabled="!tplSelected.length" @click="doBatchDeleteTpl">删除</a-button>
+        </a-space>
+        <span class="hint">模板是本工具自己库里的表（可增改删）。<a @click="loadTemplates()">刷新</a></span>
+      </div>
+
+      <a-table
+        size="small"
+        :columns="tplManageColumns"
+        :data-source="templates"
+        :loading="templatesLoading"
+        :pagination="false"
+        row-key="id"
+        :row-selection="{ selectedRowKeys: tplSelected, onChange: (k) => (tplSelected = k) }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'name'">
+            <div>{{ record.name || '(未命名模板)' }}</div>
+            <div class="hint">{{ record.catName || '类目未知' }}</div>
+          </template>
+          <template v-else-if="column.key === 'refs'">
+            <div>{{ record.goodsCount }} 条</div>
+            <div class="hint">已绑 {{ record.boundCount }} 条</div>
+          </template>
+          <template v-else-if="column.key === 'action'">
+            <a-space size="small">
+              <a @click="openTplEdit(record)">编辑</a>
+              <a class="d-fail" @click="doDeleteTpl(record)">删除</a>
+            </a-space>
+          </template>
+        </template>
+      </a-table>
+    </a-modal>
+    <!-- ── 弹窗：创建 / 编辑商品模板（结构对齐竞品「创建商品模板」）── -->
+    <a-modal
+      v-model:open="tplEditOpen"
+      :title="tplEditOriginalId ? `编辑商品模板 #${tplEditOriginalId}` : '创建商品模板'"
+      :confirm-loading="tplSaving"
+      :width="620"
+      ok-text="确定"
+      cancel-text="取消"
+      @ok="submitTplEdit"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="模板名称" required>
+          <a-input v-model:value="tplEditName" placeholder="请输入模板名称" />
+          <div v-if="tplEditOriginalId" class="hint">ID #{{ tplEditOriginalId }} 是绑定键（采集行的 ref_template_id 绑的就是它），不可改。</div>
+          <div v-else class="hint">ID 由后端自动分配，不用手输。</div>
+        </a-form-item>
+      </a-form>
+
+      <!-- 引用商品：选店铺 → 选商品（级联；编辑时预填当前值）── -->
+      <div class="tpl-section">引用商品</div>
+      <a-form layout="vertical">
+        <a-form-item label="选择店铺">
+          <a-select
+            v-model:value="tplEditShopMallId"
+            placeholder="请选择店铺"
+            allow-clear
+            :loading="tplOptionsLoading"
+            :options="tplShopOptions"
+          />
+        </a-form-item>
+        <a-form-item label="选择商品">
+          <a-select
+            v-model:value="tplEditShopPid"
+            placeholder="请选择商品"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            :loading="tplOptionsLoading"
+            :options="tplProductOptions"
+          />
+          <!-- 如实说明：这个下拉**不按店铺筛**。采集数据里的模板对象不带店铺字段， -->
+          <!-- 所以「选择店铺 → 选择商品」只是记录关系，不是真级联。早前用 disabled + -->
+          <!-- 「请先选择店铺」暗示了一个不存在的依赖：选完店铺 A 仍列出全部商品。 -->
+          <div class="hint">
+            列出采集数据里出现过的全部商品（{{ tplProducts.length }} 个），<b>不按店铺筛选</b>。
+            <template v-if="!tplOptionsLoading && !tplProducts.length">当前为空。</template>
+          </div>
+        </a-form-item>
+      </a-form>
+
+      <!-- 商品配置：选中商品后带出；没选就空态（对齐竞品的「暂无数据」）── -->
+      <div class="tpl-section">商品配置</div>
+      <div v-if="pickedTplProduct" class="tpl-config">
+        <a-descriptions size="small" :column="1" bordered>
+          <a-descriptions-item label="商品">{{ pickedTplProduct.productName || '(未命名商品)' }}</a-descriptions-item>
+          <a-descriptions-item label="类目">{{ pickedTplProduct.catName || '未知' }}</a-descriptions-item>
+          <a-descriptions-item label="店铺商品 ID"><code>{{ pickedTplProduct.productId }}</code></a-descriptions-item>
+          <a-descriptions-item label="来源模板">#{{ pickedTplProduct.templateId }} {{ pickedTplProduct.templateName }}</a-descriptions-item>
+        </a-descriptions>
+        <div class="hint" style="margin-top: 8px">
+          发布时要用「店铺商品 ID」去查商品详情拿骨架；上面那个模板 ID 是另一回事，别混。
+        </div>
+      </div>
+      <a-empty v-else description="暂无数据" :image="simpleImage" />
+
+      <a-form v-if="tplEditOriginalId" layout="vertical" style="margin-top: 12px">
+        <a-form-item label="类目">
+          <a-input v-model:value="tplEditCat" placeholder="请输入类目名称" />
+        </a-form-item>
+        <a-form-item label="SKU 数">
+          <a-input-number v-model:value="tplEditSkuCount" :precision="0" :min="0" style="width: 100%" />
+        </a-form-item>
+      </a-form>
     </a-modal>
 
     <!-- ── 弹窗：设置分组（collect_groups）────────────────── -->
@@ -1058,6 +1274,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { message, Modal } from 'ant-design-vue';
 import { ReloadOutlined, SettingOutlined, SwapOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue';
 import { h } from 'vue';
+import { Empty } from 'ant-design-vue';
+const simpleImage = Empty.PRESENTED_IMAGE_SIMPLE;
 import { createLatestGuard } from '@/utils/latest';
 import {
   fetchCollectedGoods,
@@ -1083,6 +1301,11 @@ import {
   fetchCollectedCarouselImage,
   confirmCollectedPublished,
   unconfirmCollectedPublished,
+  fetchCollectTemplates,
+  createCollectTemplate,
+  updateCollectTemplate,
+  deleteCollectTemplates,
+  fetchCollectTemplateOptions,
   fetchExport,
 } from '@/api/temu';
 
@@ -2667,12 +2890,32 @@ async function submitMall() {
 const tplOpen = ref(false);
 const tplTargets = ref([]);
 const tplValue = ref('');
+/**
+ * 绑定弹窗里手输模板 ID 的兜底。
+ *
+ * 为什么需要 @search 而不是直接让 a-select 自由输入：`show-search` 只做过滤、
+ * 不产生新 value，手打的字会被直接丢弃，看着像「选了但没选上」。
+ * 这里把原始输入接过来：是纯数字就当 tplValue（写 ref_template_id 的路径），
+ * 否则忽略（留着让用户继续选）。
+ */
+function onTplSearch(v) {
+  const s = String(v ?? '').trim();
+  if (s && /^\d+$/.test(s)) tplValue.value = s;
+}
+
 function openTplModal(rows) {
   const ids = (rows ?? []).map((r) => r.goodsId);
   if (!ids.length) return;
   tplTargets.value = ids;
   tplValue.value = ids.length === 1 ? (rows[0].refTemplateId ?? '') : '';
+  // 筛选条件清零：templates 与 tplFilter 是模块级共享的，不清就会继承「商品模板管理」
+  // 弹窗上一次的筛选结果 —— 绑定下拉里只看到被筛中的那几个，用户会误判模板不存在。
+  tplFilter.id = '';
+  tplFilter.name = '';
+  tplFilter.catName = '';
   tplOpen.value = true;
+  // 无条件重拉：列表可能为空、也可能是别的筛选条件留下的子集
+  loadTemplates();
 }
 async function submitTpl() {
   const ids = [...tplTargets.value];
@@ -2785,7 +3028,7 @@ function submitDeleteGroup(g) {
   });
 }
 
-/* ── 工具栏：侵权检测 / 商品模板管理（未接入 → 一律「待接入」，绝不假装）── */
+/* ── 工具栏：侵权检测（未接入，如实空态）/ 商品模板管理（已接入：真表 + 增改删）── */
 function handleInfringementDetect() {
   Modal.info({
     title: '侵权检测：待接入',
@@ -2801,19 +3044,217 @@ function handleInfringementDetect() {
   });
 }
 
+/* ── 商品模板（真表 collect_templates：筛选 + 增改删，对齐竞品弹窗）── */
+const templates = ref([]);
+const templatesLoading = ref(false);
+const templatesError = ref('');
+const tplManageOpen = ref(false);
+/** 筛选（对齐竞品那一行：ID / 模板名称 / 类目） */
+const tplFilter = reactive({ id: '', name: '', catName: '' });
+/** 模板管理弹窗里的勾选（批量删除用） */
+const tplSelected = ref([]);
+const tplManageColumns = [
+  { title: 'ID', dataIndex: 'id', key: 'id', width: 90 },
+  { title: '模板名称', key: 'name', width: 200 },
+  { title: '类目', dataIndex: 'catName', key: 'catName', width: 180 },
+  { title: '创建时间', dataIndex: 'createTime', key: 'createTime', width: 180 },
+  { title: '采集项引用 / 已绑', key: 'refs', width: 150 },
+  { title: '操作', key: 'action', width: 100 },
+];
+
+/** 模板清单加载的竞态守卫（与采集列表同一个工具；必须在 loadTemplates 之前声明） */
+const tplLoadGuard = createLatestGuard();
+
+/**
+ * 拉模板清单（带当前筛选）。
+ * 失败**不静默**：错误文案进 templatesError，弹窗里显式报出来。早期这里是个
+ * 「待接入」的假按钮，要能用的第一件事就是别把失败藏起来。
+ */
+async function loadTemplates() {
+  // 在途保护：单次要 1s+，连点两次「查询」几乎必然「后发先至/先发后至」，
+  // 列表可能停在旧筛选结果上，用户以为筛选没生效。与采集列表同用 createLatestGuard。
+  const seq = tplLoadGuard.begin();
+  templatesLoading.value = true;
+  templatesError.value = '';
+  try {
+    const r = await fetchCollectTemplates({
+      id: tplFilter.id.trim() || undefined,
+      name: tplFilter.name.trim() || undefined,
+      catName: tplFilter.catName.trim() || undefined,
+    });
+    if (!tplLoadGuard.isLatest(seq)) return;
+    templates.value = r?.templates ?? [];
+  } catch (e) {
+    if (!tplLoadGuard.isLatest(seq)) return;
+    templates.value = [];
+    templatesError.value = e?.message ?? String(e);
+  } finally {
+    if (tplLoadGuard.isLatest(seq)) templatesLoading.value = false;
+  }
+}
+
+function applyTplFilter() { loadTemplates(); }
+function resetTplFilter() {
+  tplFilter.id = '';
+  tplFilter.name = '';
+  tplFilter.catName = '';
+  loadTemplates();
+}
+
 function openTemplateManage() {
-  Modal.info({
-    title: '商品模板管理：待接入',
-    width: 620,
-    content: h('div', [
-      h('p', '本工具没有「商品模板管理」模块：不编造模板列表、不伪造模板数据。'),
-      h('ul', { style: 'padding-left: 18px' }, [
-        h('li', '「商品模板」列直接显示库列 ref_template_id；当前全库为空 → 一律显示「-」。'),
-        h('li', '绑定入口可用：工具栏「引用模板」或行内「绑定」→ 手动输入模板 ID → POST /api/collect/goods/:goodsId/ref-template。'),
-      ]),
-    ]),
+  tplManageOpen.value = true;
+  tplSelected.value = [];
+  loadTemplates();
+}
+
+/** 当前在绑定弹窗里选中的那个模板（用于下方详情回显） */
+const pickedTemplate = computed(
+  () => templates.value.find((t) => String(t.id) === String(tplValue.value)) ?? null,
+);
+
+/* ── 新增 / 编辑 / 删除模板 ───────────────── */
+const tplEditOpen = ref(false);
+const tplEditOriginalId = ref(null);   // null = 新增；有值 = 编辑（ID 锁定）
+const tplEditName = ref('');
+const tplEditCat = ref('');
+const tplEditShopMallId = ref(undefined);   // 引用商品：店铺
+const tplEditShopPid = ref('');             // 引用商品：商品（= 店铺商品 ID）
+const tplEditSkuCount = ref(0);
+const tplSaving = ref(false);
+/** 抑制一次级联清空：openTplEdit 预选店铺时会改变 tplEditShopMallId，但那不是用户主动换店铺 */
+const suppressShopCascade = ref(false);
+
+/* 「选择店铺 / 选择商品」的下拉数据源（本地库，不联网） */
+const tplShops = ref([]);
+const tplProducts = ref([]);
+const tplOptionsLoading = ref(false);
+const tplShopOptions = computed(() => tplShops.value.map((s) => ({
+  value: s.mallId,
+  label: s.mallName ? `${s.mallName}（${s.mallId}）` : String(s.mallId),
+})));
+const tplProductOptions = computed(() => tplProducts.value.map((p) => ({
+  value: p.productId,
+  label: `${String(p.productName).slice(0, 40) || '(未命名商品)'}｜${p.catName || '类目未知'}`,
+})));
+/** 「商品配置」区回显：当前选中的那个商品 */
+const pickedTplProduct = computed(
+  () => tplProducts.value.find((p) => String(p.productId) === String(tplEditShopPid.value)) ?? null,
+);
+
+async function loadTplOptions() {
+  tplOptionsLoading.value = true;
+  try {
+    const r = await fetchCollectTemplateOptions();
+    tplShops.value = r?.shops ?? [];
+    tplProducts.value = r?.products ?? [];
+  } catch (e) {
+    tplShops.value = [];
+    tplProducts.value = [];
+    message.error('店铺/商品列表读取失败：' + e.message);
+  } finally {
+    tplOptionsLoading.value = false;
+  }
+}
+
+function openTplEdit(record) {
+  templatesError.value = '';
+  if (record) {
+    tplEditOriginalId.value = record.id;
+    tplEditName.value = record.name ?? '';
+    tplEditCat.value = record.catName ?? '';
+    tplEditShopPid.value = record.shopProductId ?? '';
+    // 只有一个店铺时直接预选，少一次点击；多个店铺时不猜
+    tplEditShopMallId.value = tplShops.value.length === 1 ? tplShops.value[0].mallId : undefined;
+    tplEditSkuCount.value = record.skuCount ?? 0;
+  } else {
+    tplEditOriginalId.value = null;
+    tplEditName.value = '';
+    tplEditCat.value = '';
+    tplEditShopPid.value = '';
+    tplEditShopMallId.value = tplShops.value.length === 1 ? tplShops.value[0].mallId : undefined;
+    tplEditSkuCount.value = 0;
+  }
+  // 上面的预选会触发 watch 级联清空 → 先置抑制标志，让本次赋值不抹掉已存的 shopProductId。
+  // 不这么办的话：编辑一个已存模板时只改名字保存，shopProductId 会被静默写成 NULL。
+  suppressShopCascade.value = true;
+  tplEditOpen.value = true;
+  if (!tplShops.value.length) loadTplOptions();
+}
+
+// 店铺变了 → 清掉已选商品（竞品是级联的：换店铺后原来的商品选择不该留着）。
+// 但 openTplEdit 里的「预选」也会改变这个值 —— 那时不能清，否则编辑即丢数据。
+watch(tplEditShopMallId, () => {
+  if (suppressShopCascade.value) { suppressShopCascade.value = false; return; }
+  tplEditShopPid.value = '';
+});
+
+async function submitTplEdit() {
+  const name = String(tplEditName.value ?? '').trim();
+  if (!name) { message.warning('模板名称必填'); return; }
+  tplSaving.value = true;
+  try {
+    if (tplEditOriginalId.value != null) {
+      await updateCollectTemplate(tplEditOriginalId.value, {
+        name, catName: tplEditCat.value, shopProductId: tplEditShopPid.value, skuCount: tplEditSkuCount.value,
+      });
+      message.success(`已保存模板 #${tplEditOriginalId.value}`);
+    } else {
+      const created = await createCollectTemplate({
+        name, catName: tplEditCat.value,
+        shopMallId: tplEditShopMallId.value,
+        shopProductId: tplEditShopPid.value,
+      });
+      message.success(`已新增模板 #${created?.template?.id}`);
+    }
+    tplEditOpen.value = false;
+    await loadTemplates();
+  } catch (e) {
+    message.error(e.message);
+  } finally {
+    tplSaving.value = false;
+  }
+}
+
+function doDeleteTpl(record) {
+  Modal.confirm({
+    title: `删除商品模板 #${record.id}？`,
+    content: `「${record.name || '(未命名)'}」会被删掉；仍引用它的采集项会解绑（ref_template_id 置空）。`
+      + `当前已绑 ${record.boundCount ?? 0} 条。`, 
+    okText: '删除',
+    okType: 'danger',
+    onOk: async () => {
+      try {
+        const r = await deleteCollectTemplates([record.id]);
+        message.success(`已删除模板 #${record.id}${r?.unbound ? `，解绑 ${r.unbound} 条采集项` : ''}`);
+        await loadTemplates();
+      } catch (e) {
+        message.error(e.message);
+      }
+    },
   });
 }
+
+function doBatchDeleteTpl() {
+  const ids = [...tplSelected.value];
+  if (!ids.length) return;
+  Modal.confirm({
+    title: `删除选中的 ${ids.length} 个商品模板？`,
+    content: '仍引用它们的采集项会解绑（ref_template_id 置空）。',
+    okText: '删除',
+    okType: 'danger',
+    onOk: async () => {
+      try {
+        const r = await deleteCollectTemplates(ids);
+        message.success(`已删除 ${r?.deleted ?? 0} 个模板${r?.unbound ? `，解绑 ${r.unbound} 条采集项` : ''}`);
+        tplSelected.value = [];
+        await loadTemplates();
+      } catch (e) {
+        message.error(e.message);
+      }
+    },
+  });
+}
+
 
 /* ── 行内：人工确认「已发布」/ 撤销（W2 写路由；两次确认 + 只写本地记录）──────
  * 语义（严格对齐 W2）：
@@ -3329,6 +3770,30 @@ onUnmounted(() => {
 .muted {
   color: #8c8c8c;
 }
+
+/* 商品模板下拉项：一行名字、一行类目/SKU/店铺ID、一行引用计数 */
+.tpl-opt { line-height: 1.5; padding: 2px 0; }
+.tpl-opt-name { font-weight: 500; }
+.tpl-opt-meta { font-size: 12px; color: #8c8c8c; }
+
+/* 模板管理弹窗工具栏：左按钮右提示 */
+.tpl-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+/* 创建/编辑模板弹窗的分区标题（对齐竞品「引用商品」「商品配置」） */
+.tpl-section {
+  font-weight: 600;
+  padding: 6px 0;
+  margin: 4px 0 8px;
+  border-top: 1px solid #f0f0f0;
+}
+.tpl-config { margin-bottom: 4px; }
 
 .group-row {
   display: flex;

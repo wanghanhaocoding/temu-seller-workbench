@@ -105,7 +105,13 @@ export function detectCategory(text, cats = loadCategories()) {
 
 /**
  * 收件目录里每张图的品类（file → 品类 | null），一次读 index.json 算完整张表。
- * 只看订单规格（spec）这一个窄字段；账本缺失/损坏/没配品类 → 空 Map。
+ *
+ * 匹配文本 = **订单规格 + 商品名**，任一处命中就算。
+ * 为什么必须两个都看：规格常常是纯尺寸（「40cmX60cm」），品类词在商品名里
+ * （「长方形法兰绒地垫…」）；只匹配规格的结果就是大量「未分类」。
+ * 商品名优先级更高（先匹配它）—— 规格里的尺寸词可能与多个品类撞。
+ *
+ * 账本缺失/损坏/没配品类 → 空 Map（不猜品类，全部走通用反推）。
  */
 export function categoryMapFor(inAbs) {
   const map = new Map();
@@ -120,8 +126,14 @@ export function categoryMapFor(inAbs) {
   }
   for (const im of images) {
     if (!im?.file) continue;
-    const specs = (im.orders ?? []).map((o) => o?.spec ?? '').filter(Boolean);
-    map.set(im.file, specs.map((s) => detectCategory(s, cats)).find(Boolean) ?? null);
+    const orders = im.orders ?? [];
+    // 商品名优先：它才是品类词所在处；规格（纯尺寸）只作兜底
+    const names = orders.map((o) => o?.title ?? '').filter(Boolean);
+    const specs = orders.map((o) => o?.spec ?? '').filter(Boolean);
+    const hit = names.map((s) => detectCategory(s, cats)).find(Boolean)
+      ?? specs.map((s) => detectCategory(s, cats)).find(Boolean)
+      ?? null;
+    map.set(im.file, hit);
   }
   return map;
 }

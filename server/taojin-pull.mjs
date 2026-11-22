@@ -187,7 +187,9 @@ export function groupSourcesBySkc(orders = []) {
       const k = skc != null ? `skc:${skc}` : `obj:${s.objectKey}`;
       if (!byKey.has(k)) byKey.set(k, { ...s, orders: [] });
       const bucket = byKey.get(k);
-      bucket.orders.push({ orderId: s.orderId, orderNo: s.orderNo, skuId: s.skuId, spec: s.spec, quantity: null });
+      // title（商品名）必须一起存：品类识别原先只匹配 spec（纯尺寸如「40cmX60cm」），
+      // 而品类词在**商品名**里（「长方形法兰绒地垫…」）—— 不带 title 就永远未分类。
+      bucket.orders.push({ orderId: s.orderId, orderNo: s.orderNo, skuId: s.skuId, spec: s.spec, title: s.title, quantity: null });
       // 同一 SKC 下保留第一个可下载的 objectKey；后面重复上传的记下来不另存
       if (skc != null && bucket.objectKey !== s.objectKey) {
         bucket.dupObjectKeys = [...(bucket.dupObjectKeys ?? []), s.objectKey];

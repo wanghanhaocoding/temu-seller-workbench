@@ -318,6 +318,45 @@ export function bindCollectedRefTemplate(goodsId, refTemplateId = null) {
   return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/ref-template`, { refTemplateId });
 }
 
+/**
+ * 商品模板清单（采集页「商品模板管理」用）。
+ *
+ * 真相源是本工具自己的 `collect_templates` 表（可增改删），**不是**从采集数据聚合 ——
+ * 竞品那张表有新增/编辑/删除/创建时间，聚合做不出这些。首次建表时 db.mjs 会把
+ * 采集数据里已存在的模板一次性灌进去，此后与采集数据无关。
+ *
+ * ⚠ 两个 ID 不是一回事，UI 都要显示，别混：
+ *   `id`（淘金模板编号，ref_template_id 绑的是它）
+ *   `shopProductId`（真正的店铺商品 ID，发布时要用它查商品详情）
+ */
+export function fetchCollectTemplates({ id, name, catName } = {}) {
+  const params = {};
+  if (id) params.id = id;
+  if (name) params.name = name;
+  if (catName) params.catName = catName;
+  return http.get('/api/collect/templates', { params });
+}
+
+/** 新增商品模板。ID 重复 → 409；字段非法 → 400 且整条拒绝 */
+export function createCollectTemplate(body) {
+  return http.post('/api/collect/templates/create', body);
+}
+
+/** 改商品模板（name / catName / shopProductId / skuCount）。**ID 不可改** */
+export function updateCollectTemplate(id, body) {
+  return http.post('/api/collect/templates/update', { id, ...body });
+}
+
+/** 批量删除商品模板；仍引用它的采集项会解绑 */
+export function deleteCollectTemplates(ids) {
+  return http.post('/api/collect/templates/delete', { ids });
+}
+
+/** 创建/编辑模板弹窗的下拉数据源：店铺列表 + 商品列表（都来自本地库，不联网） */
+export function fetchCollectTemplateOptions() {
+  return http.get('/api/collect/template-options');
+}
+
 /** 行级设置本地分组（groupId 传 null ⇒ 解绑；悬空 id → 404） */
 export function setCollectedGroup(goodsId, groupId = null) {
   return http.post(`/api/collect/goods/${encodeURIComponent(goodsId)}/group`, { groupId });

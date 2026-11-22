@@ -290,17 +290,33 @@ const normalizeRatioText = (t) => (t === '自动比例' ? '自动' : t);
  * 不排除就会点到「开关」而不是「选项」，弹出层关掉、比例什么都没变。
  * 判定用「不在 ' + SEL.composer + ' 里」，比坐标可靠（弹出层位置随窗口尺寸变）。
  */
+/**
+ * 弹出层里「文本正好是 target」的那个选项。
+ *
+ * ⚠ 不能靠「不在 chat_input 里」来排除当前档位按钮：实测比例弹层**就渲染在
+ * composer 内部**，那么排会把真选项一起排掉。改成排除当前档位按钮**及其子树** ——
+ * 只有它（和它内部的 span）文本会等于当前档位，弹层选项的文本是目标档位。
+ */
 function ratioOptionExpr(target) {
   return [
     '(function () {',
     '  var want = ' + JSON.stringify(target) + ';',
     '  var bar = document.querySelector("' + SEL.composer + '");',
-    '  var bs = document.querySelectorAll("button,[role=button]");',
+    '  if (!bar) return null;',
+    // 先定位当前档位按钮（文本是「自动比例」或某个 x:y），它是要排除的对象
+    '  var curBtn = null;',
+    '  var bs = bar.querySelectorAll("button,[role=button]");',
     '  for (var i = 0; i < bs.length; i++) {',
-    '    var b = bs[i];',
-    '    if (bar && bar.contains(b)) continue;',
-    '    if ((b.textContent || "").trim() !== want) continue;',
-    '    var r = b.getBoundingClientRect();',
+    '    var t = (bs[i].textContent || "").trim();',
+    '    if (t === "自动比例" || /^\\d+:\\d+$/.test(t)) { curBtn = bs[i]; break; }',
+    '  }',
+    '  // 全文档找目标选项；排除当前档位按钮本身和它的子树',
+    '  var all = document.querySelectorAll("button,[role=button],[role=menuitem],[role=option],div,span");',
+    '  for (var j = 0; j < all.length; j++) {',
+    '    var el = all[j];',
+    '    if (curBtn && (el === curBtn || curBtn.contains(el))) continue;',
+    '    if ((el.textContent || "").trim() !== want) continue;',
+    '    var r = el.getBoundingClientRect();',
     '    if (r.width <= 0) continue;',
     '    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };',
     '  }',
@@ -354,14 +370,30 @@ async function selectRatio(send, evaluate, target) {
   // ② 已经是目标档位就什么都不做（省掉一次弹窗，也少一个失效点）
   if (normalizeRatioText(cur.text) === target) return;
 
-  // ③ 点开弹出层，等目标选项真的出现（点了没展开就白等）
-  await realClick(send, cur);
+  // 先等按钮就绪：见 ③ 的实测说明
+  await sleep(2500);
+
+  // ③ 点开弹出层，等目标选项真的出现。
+  //    ⚠ 刚切完图像生成模式时比例按钮虽已在 DOM 里，但点击**尚未就绪** —— 立即点
+  //    不会打开弹层。实测四种时序：立即点 ✗／切后等 3s ✓／hover 800ms ✓／JS click ✗。
+  //    就绪时间有波动（同一份代码先后跑出成功与失败），所以不能赌一个固定 sleep：
+  //    · 先等 2.5s 让按钮就绪（覆盖实测成功的路径）；
+  //    · 每次尝试**重新读坐标** —— 上一次点击可能改变布局，旧坐标会点空；
+  //    · 加长 hover（realClick 只 hover 120ms，这里 500ms）—— 实测 hover 更久必开。
   let opt = null;
-  const optDeadline = Date.now() + 8000;
-  while (Date.now() < optDeadline) {
+  for (let attempt = 1; attempt <= 4 && !opt; attempt++) {
+    const btn = (await evaluate(RATIO_BTN_EXPR)) ?? cur;
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: btn.x, y: btn.y });
     await sleep(500);
-    opt = await evaluate(ratioOptionExpr(target));
-    if (opt) break;
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: btn.x, y: btn.y, button: 'left', clickCount: 1 });
+    await sleep(60);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: btn.x, y: btn.y, button: 'left', clickCount: 1 });
+    const optDeadline = Date.now() + 2500;
+    while (Date.now() < optDeadline && !opt) {
+      await sleep(400);
+      opt = await evaluate(ratioOptionExpr(target));
+    }
+    if (!opt && attempt < 4) await sleep(1500);   // 给页面就绪时间再重点
   }
   if (!opt) throw new Error(`点开出图比例后没找到「${target}」选项（当前档位：${cur.text}）`);
   await realClick(send, opt);

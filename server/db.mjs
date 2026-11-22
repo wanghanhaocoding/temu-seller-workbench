@@ -103,6 +103,7 @@ ensureDetailJsonColumn();
  * 采集箱数据源扩展（T1 库层）
  *   collected_goods 再补 3 个可空列：ref_template_id / group_id / infringement_status
  *   + 新表 collect_groups（分组）
+ *   + 新表 collect_templates（商品模板，可 CRUD；首建时从 detail_json 灌种子）
  *   + 从 detail_json 回填 infringement_status（只写新列）
  * 与 ensureDetailJsonColumn 同一套口径：幂等探测 → [write-manifest] → 事务 → 校验，
  *   失败即 throw（不静默）。可空 + 无 DEFAULT + 无 NOT NULL ⇒ 不重写既有行、
@@ -124,7 +125,33 @@ const COLLECT_GROUPS_DDL = `CREATE TABLE IF NOT EXISTS collect_groups (
   update_time  TEXT NOT NULL
 )`;
 
+/**
+ * 商品模板表 DDL。
+ *
+ * 为什么是**真表**而不是从采集数据聚合：竞品「采集商品模板管理」有新增/编辑/删除/创建时间，
+ * 那是一张可 CRUD 的表；聚合只能读，做不出这些。
+ *
+ * `id` **不是自增**：它就是淘金的模板编号（8441/10647…），`collected_goods.ref_template_id`
+ * 绑的就是它。竞品「新增」表单第一栏就是手输 ID，所以这里必须是调用方给定。
+ *
+ * `shop_product_id` / `sku_count` 竞品表里没有，但发布时要用（`product().info(shopProductId)`
+ * 取骨架），所以随模板一起存成快照。
+ */
+const COLLECT_TEMPLATES_DDL = `CREATE TABLE IF NOT EXISTS collect_templates (
+  id              INTEGER PRIMARY KEY,
+  name            TEXT NOT NULL,
+  cat_name        TEXT,
+  shop_product_id TEXT,
+  sku_count       INTEGER,
+  create_time     TEXT NOT NULL,
+  update_time     TEXT NOT NULL
+)`;
+
 const rowsIn = (handle) => handle.prepare('SELECT COUNT(*) AS n FROM collected_goods').get().n;
+const templateRowsIn = (handle) => {
+  if (!tableExists(handle, 'collect_templates')) return -1;   // 表不在 → 让调用方走建表分支
+  return handle.prepare('SELECT COUNT(*) AS n FROM collect_templates').get().n;
+};
 const tableExists = (handle, name) => handle
   .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(name).n === 1;
 const columnNames = (handle, table) => handle
@@ -142,16 +169,19 @@ const columnNames = (handle, table) => handle
  * 落地顺序：先 `node scripts/backup-temu-db.mjs`（db+wal+shm 三件套）→ 本函数（import 期一次）。
  *
  * @param {import('better-sqlite3').Database} [handle] 目标库（默认本模块的采集库）
- * @returns {{skipped:boolean, addedColumns:string[], createdTable:boolean, before:number, after:number}}
+ * @returns {{skipped:boolean, addedColumns:string[], createdTable:boolean, createdGroups:boolean, createdTemplates:boolean, seededTemplates:number, before:number, after:number}}
+ *   `createdTable` 是 `createdGroups` 的历史别名（check-collect-box-schema.mjs 仍在断言它），
+ *   两个值始终相同；新代码请用 createdGroups / createdTemplates。
  */
 export function ensureCollectBoxSchema(handle = db) {
   const before = rowsIn(handle);
   const existing = new Set(columnNames(handle, 'collected_goods'));
   const missing = COLLECT_EXT_COLUMNS.filter((c) => !existing.has(c.name));
   const hasGroups = tableExists(handle, 'collect_groups');
+  const hasTemplates = tableExists(handle, 'collect_templates');
 
-  if (!missing.length && hasGroups) {
-    if (before > 0) console.log('[migrate] 采集箱扩展（ref_template_id/group_id/infringement_status + collect_groups）已存在，跳过（rows=' + before + '）');
+  if (!missing.length && hasGroups && hasTemplates) {
+    if (before > 0) console.log('[migrate] 采集箱扩展（ref_template_id/group_id/infringement_status + collect_groups + collect_templates）已存在，跳过（rows=' + before + '）');
     return { skipped: true, addedColumns: [], createdTable: false, before, after: before };
   }
 
@@ -162,23 +192,99 @@ export function ensureCollectBoxSchema(handle = db) {
   if (!hasGroups) {
     console.log('[write-manifest] ' + COLLECT_GROUPS_DDL.replace(/\s+/g, ' ') + ' @ ' + handle.name + ' (新表 / 无外键 / name UNIQUE 自带 1 条隐式索引)');
   }
+  if (!hasTemplates) {
+    console.log('[write-manifest] ' + COLLECT_TEMPLATES_DDL.replace(/\s+/g, ' ') + ' @ ' + handle.name + ' (新表 / 无外键 / id 由调用方给定=淘金模板编号)');
+  }
 
   handle.pragma('busy_timeout = 8000'); // 常驻 api-server 持连接，避免 SQLITE_BUSY
   handle.transaction(() => {
     for (const c of missing) handle.exec(c.ddl);
     if (!hasGroups) handle.exec(COLLECT_GROUPS_DDL);
+    if (!hasTemplates) handle.exec(COLLECT_TEMPLATES_DDL);
   })();
+
+  // 一次性种子：把采集数据里已存在的模板灌进新表。
+  // 为什么必须种子：模板早就埋在 detail_json 里，不灌进去用户看到的是一个空表，
+  // 而「商品模板」列本来能显示名字。灌完这张表就是唯一真相源，此后与采集数据无关。
+  //
+  // 幂等判据是「**表行数为 0**」而不是「表不存在」：建表提交后、种子插到一半时崩溃，
+  // 表已存在但只有部分行 —— 用「表不存在」判断的话下次启动 hasTemplates=true，
+  // 种子永不重跑，缺的模板没有任何自愈路径。用 INSERT OR IGNORE + 行数判空，
+  // 任何半途状态都能在下次启动自愈（15 行，成本可忽略）。
+  // 顺带解掉并发首迁：两个进程同时首迁都看到空表并各自灌，裸 INSERT 会撞主键
+  // 让后到者进程起不来；OR IGNORE 下后者静默跳过。
+  let seeded = 0;
+  if (!hasTemplates || templateRowsIn(handle) === 0) {
+    seeded = seedCollectTemplates(handle);
+  }
 
   const after = rowsIn(handle);
   const nowCols = new Set(columnNames(handle, 'collected_goods'));
   const stillMissing = COLLECT_EXT_COLUMNS.filter((c) => !nowCols.has(c.name)).map((c) => c.name);
   const groupsNow = tableExists(handle, 'collect_groups');
-  console.log('[migrate] 采集箱扩展 added=[' + missing.map((c) => c.name).join(',') + '] collect_groups=' + groupsNow + ' rows: ' + before + ' -> ' + after);
-  if (stillMissing.length || !groupsNow) {
-    throw new Error('[migrate] 校验失败：缺列=' + stillMissing.join(',') + ', collect_groups=' + groupsNow);
+  const templatesNow = tableExists(handle, 'collect_templates');
+  console.log('[migrate] 采集箱扩展 added=[' + missing.map((c) => c.name).join(',') + '] collect_groups=' + groupsNow + ' collect_templates=' + templatesNow + ' seeded=' + seeded + ' rows: ' + before + ' -> ' + after);
+  if (stillMissing.length || !groupsNow || !templatesNow) {
+    throw new Error('[migrate] 校验失败：缺列=' + stillMissing.join(',') + ', collect_groups=' + groupsNow + ', collect_templates=' + templatesNow);
   }
   if (after !== before) throw new Error('[migrate] 校验失败：rows ' + before + ' -> ' + after + '（迁移不得增删行）');
-  return { skipped: false, addedColumns: missing.map((c) => c.name), createdTable: !hasGroups, before, after };
+  return { skipped: false, addedColumns: missing.map((c) => c.name), createdTable: !hasGroups, createdGroups: !hasGroups, createdTemplates: !hasTemplates, seededTemplates: seeded, before, after };
+}
+
+/**
+ * 从采集数据聚合模板并灌进 `collect_templates`（幂等：只在表空时调用）。
+ *
+ * `create_time` 取该模板被引用项里**最早的 `raw.create_time`** —— 那是淘金侧真实存在的时间，
+ * 比「导入本工具的此刻」更接近事实；取不到才退 now()。
+ *
+ * SQL 留在本文件（ARCH-003：`collected_goods` 的读取只在 db.mjs）。用 json_extract 只取模板段，
+ * 不物化整行 26KB 的 detail_json。
+ *
+ * @returns {number} 灌入的行数
+ */
+function seedCollectTemplates(handle = db) {
+  const rows = listCollectTemplateRows(handle);
+
+  const byId = new Map();
+  for (const r of rows) {
+    let tpl = null;
+    try { tpl = JSON.parse(String(r.templateJson ?? 'null')); } catch { /* 坏行跳过，不阻断种子 */ }
+    if (!tpl?.id) continue;
+    const id = String(tpl.id);
+    const itemTime = r.itemCreateTime ? String(r.itemCreateTime) : null;
+    let rec = byId.get(id);
+    if (!rec) {
+      const p = Array.isArray(tpl.data?.products) ? tpl.data.products[0] : null;
+      rec = {
+        id,
+        name: tpl.name ?? '',
+        catName: tpl.cat_name ?? null,
+        shopProductId: p?.productId != null && p.productId !== '' ? String(p.productId) : null,
+        skuCount: Array.isArray(tpl.data?.productSkuSpecTableData) ? tpl.data.productSkuSpecTableData.length : 0,
+        earliest: itemTime,
+      };
+      byId.set(id, rec);
+    } else if (itemTime && (!rec.earliest || itemTime < rec.earliest)) {
+      rec.earliest = itemTime;
+    }
+  }
+
+  const now = nowIso();
+  const ins = handle.prepare(`
+    INSERT OR IGNORE INTO collect_templates (id, name, cat_name, shop_product_id, sku_count, create_time, update_time)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  let n = 0;
+  handle.transaction(() => {
+    for (const t of byId.values()) {
+      // 淘金的 'YYYY-MM-DD HH:mm:ss' 不是 ISO-8601；补成 ISO 才好被前端 dayjs 稳定解析
+      const ct = t.earliest ? `${t.earliest.replace(' ', 'T')}Z` : now;
+      // OR IGNORE：已存在的行 changes=0。只数真插入的，日志才反映「这次补了多少」
+      if (ins.run(t.id, t.name, t.catName, t.shopProductId, t.skuCount, ct, now).changes > 0) n++;
+    }
+  })();
+  console.log('[collect_templates] seeded ' + n + ' rows from collected_goods.detail_json（聚合到 ' + byId.size + ' 个，其余已存在则忽略）');
+  return n;
 }
 
 /**
@@ -408,8 +514,304 @@ export function deleteCollectGroup(id, handle = db) {
   return r;
 }
 
-/* ── 行级绑定（均为单列 UPDATE；只写对应新列，不动其余列）── */
+/* ── 商品模板 CRUD（采集页「商品模板管理」；竞品同构：筛选 + 增改删 + 创建时间）── */
 
+/** 模板名：必填、≤64（与分组同口径） */
+function requireTemplateName(name) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean) throw invalidInput('[collect_templates] 模板名称不能为空');
+  if (clean.length > 64) throw invalidInput('[collect_templates] 模板名称过长（>64）：' + clean.length);
+  return clean;
+}
+
+/** 类目名：可空，但**有值就得有上限**（与 name 同口径；不截断会让超长值静默入库） */
+function optionalTemplateCatName(v) {
+  if (v == null || v === '') return null;
+  const clean = String(v).trim();
+  if (!clean) return null;
+  if (clean.length > 64) throw invalidInput('[collect_templates] 类目名过长（>64）：' + clean.length);
+  return clean;
+}
+
+/** SKU 数：必须是非负整数。NaN/小数/字符串静默兜 0 会把人填错的值藏起来 */
+function optionalSkuCount(v) {
+  if (v == null || v === '') return 0;
+  const n = Number(v);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+    throw invalidInput('[collect_templates] SKU 数必须是非负整数：' + JSON.stringify(v));
+  }
+  return n;
+}
+
+/**
+ * 模板 ID：必填正整数。
+ * 为什么是正整数而不是自增：这个 ID 就是淘金的模板编号，`ref_template_id` 绑的是它；
+ * 竞品「新增」表单第一栏就是手输 ID。
+ */
+function requireTemplateId(id) {
+  const n = Number(id);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
+    throw invalidInput('[collect_templates] 模板 ID 必须为正整数：' + JSON.stringify(id));
+  }
+  return n;
+}
+
+function throwTemplateIdTaken(e, id) {
+  const err = new Error(`[collect_templates] 模板 ID 已存在：${id}`);
+  err.code = 'TEMPLATE_ID_TAKEN';
+  return err;
+}
+
+/** 模板行 → 出口形状（含被多少采集项引用 / 其中多少已绑） */
+function mapTemplateRow(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    catName: r.cat_name ?? null,
+    shopProductId: r.shop_product_id ?? null,
+    skuCount: r.sku_count ?? 0,
+    createTime: r.create_time,
+    updateTime: r.update_time,
+    goodsCount: r.goods_count ?? 0,
+    boundCount: r.bound_count ?? 0,
+  };
+}
+
+/**
+ * 模板列表（支持 ID / 名称 / 类目筛选，对齐竞品弹窗那一行）。
+ * `goodsCount` = 采集数据里引用该模板的项数（与绑定无关，是「这个模板有多常用」）；
+ * `boundCount` = `ref_template_id` 绑成它的项数。两者分开：人改绑后前者不变、后者变。
+ *
+ * ⚠ 两个计数**不能写成相关子查询**：那等于每个模板各扫一遍 collected_goods
+ * （每行约 26KB 的 detail_json 要重新 json_extract 解析）。真库实测 15 个模板
+ * 要 6.9~9.5 秒，而且是 better-sqlite3 的**同步**调用 —— 整个 api-server 事件循环
+ * 被堵住，同一进程里其它请求一起 stalls；且随模板数线性恶化（~100 个模板 ≈ 60s，
+ * 正好撞前端 axios 超时变硬失败）。
+ * 改成**两次 GROUP BY 全表扫 + JS join**：实测 1.17s（1063ms 取 goods + 104ms 取 bound）。
+ * 不给 collected_goods 加表达式索引 —— db.mjs:105-111 自述「不建索引（保持 structural
+ * 回滚可用）」，为这一个读接口破例不值得。
+ */
+export function listCollectTemplates({ id, name, catName } = {}, handle = db) {
+  const where = [];
+  const params = {};
+  // LIKE ESCAPE 子句：转义 % 和 _，否则用户搜「100%」会被当成任意后缀。
+  // 反斜杠用 fromCharCode 构造 —— 直接写 '\\' 在编辑器/工具链里会被还原成空串，
+  // 变成 `ESCAPE ''`，better-sqlite3 抛 "ESCAPE expression must be a single character"，
+  // 而调用方只看到空列表（实测踩过）。
+  const LIKE_ESCAPE = ' LIKE @p ESCAPE ' + Q + BS + Q;
+  if (id != null && id !== '') { where.push('t.id = @id'); params.id = requireTemplateId(id); }
+  if (name) { where.push('t.name' + LIKE_ESCAPE); params.p = likePattern(name); }
+  if (catName) { where.push('t.cat_name' + LIKE_ESCAPE); params.p = likePattern(catName); }
+  const tail = where.length ? ' WHERE ' + where.join(' AND ') : '';
+
+  // 两个计数各一次全表聚合（不是每模板一次）；key 一律 String 化后与 t.id 比对
+  const goodsById = new Map();
+  for (const r of handle.prepare(`
+    SELECT json_extract(detail_json, '$.raw.product_template.id') AS tid, COUNT(*) AS n
+      FROM collected_goods
+     WHERE json_extract(detail_json, '$.source') = 'taojin-collect-import'
+       AND json_extract(detail_json, '$.raw.product_template.id') IS NOT NULL
+     GROUP BY tid
+  `).all()) goodsById.set(String(r.tid), r.n);
+
+  const boundById = new Map();
+  for (const r of handle.prepare(`
+    SELECT ref_template_id AS rid, COUNT(*) AS n
+      FROM collected_goods
+     WHERE ref_template_id IS NOT NULL AND ref_template_id != ''
+     GROUP BY rid
+  `).all()) boundById.set(String(r.rid), r.n);
+
+  return handle.prepare(`
+    SELECT t.id, t.name, t.cat_name, t.shop_product_id, t.sku_count, t.create_time, t.update_time
+      FROM collect_templates t ${tail}
+     ORDER BY t.id ASC
+  `).all(params).map((r) => mapTemplateRow({
+    ...r,
+    goods_count: goodsById.get(String(r.id)) ?? 0,
+    bound_count: boundById.get(String(r.id)) ?? 0,
+  }));
+}
+
+/**
+ * LIKE 通配符转义：`%` / `_` 是 SQL 通配符，用户搜「100%」会被当成任意后缀。
+ * 只转义，**不包 %** —— 包通配符是 `likePattern` 的事，两个职责分开。
+ */
+function likeEscape(s) {
+  return String(s ?? '').replace(/([\\%_])/g, '\\$1');
+}
+
+/** 包成 `%转义后的值%`（子串匹配） */
+function likePattern(s) {
+  return '%' + likeEscape(String(s ?? '').trim()) + '%';
+}
+
+/** 单个反斜杠字符（SQL 的 LIKE ESCAPE 用；避开源码里的转义层） */
+const BS = String.fromCharCode(92);
+/** 单引号字符（同上） */
+const Q = String.fromCharCode(39);
+
+/**
+ * 新增模板。
+ *
+ * `id` **可缺省**：竞品「创建商品模板」表单没有 ID 输入栏，ID 由后端分配。
+ * 缺省时取 `MAX(id)+1` —— 已种子的行保留淘金原 ID（6692~12758），新行从其后继续，
+ * 不会与既有绑定冲突。显式传 id 仍可用（导入 / 修数据用），重复 → 409。
+ *
+ * 删掉「当前最大 ID 的模板」再新建会复用那个 ID —— 没有正确性影响（旧行没了、
+ * 它的绑定已在删除时解绑），所以不为此引入序列表。
+ */
+export function createCollectTemplate(input = {}, handle = db) {
+  const hasId = input.id != null && input.id !== '';
+  const id = hasId ? requireTemplateId(input.id) : nextTemplateId(handle);
+  const name = requireTemplateName(input.name);
+  const catName = optionalTemplateCatName(input.catName);
+  const shopProductId = input.shopProductId == null || input.shopProductId === ''
+    ? null : String(input.shopProductId).trim() || null;
+  const skuCount = optionalSkuCount(input.skuCount);
+  const now = nowIso();
+  console.log('[write-manifest] INSERT INTO collect_templates (id=' + id + ', name=' + name + ') @ ' + handle.name);
+  let info;
+  try {
+    info = handle.prepare(`
+      INSERT INTO collect_templates (id, name, cat_name, shop_product_id, sku_count, create_time, update_time)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, name, catName, shopProductId, skuCount, now, now);
+  } catch (e) {
+    // `id` 是 INTEGER PRIMARY KEY（rowid 别名），重复插入抛的是 SQLITE_CONSTRAINT_PRIMARYKEY
+    // 而不是 _UNIQUE；只判前者会让 409 退化依赖 SQLite 的英文 message，换措辞就静默变 500。
+    if (e.code === 'SQLITE_CONSTRAINT_UNIQUE' || e.code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
+      || /UNIQUE/i.test(String(e && e.message))) {
+      throw throwTemplateIdTaken(e, id);
+    }
+    throw e;
+  }
+  if (info.changes !== 1) throw new Error('[collect_templates] 插入未生效（changes=' + info.changes + '）');
+  return { id, name, catName, shopProductId, skuCount, createTime: now, updateTime: now, goodsCount: 0, boundCount: 0 };
+}
+
+/** 下一个可用的模板 ID（现有最大 + 1；空表 = 1） */
+function nextTemplateId(handle = db) {
+  const row = handle.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM collect_templates').get();
+  return Number(row?.m ?? 0) + 1;
+}
+
+/**
+ * 改模板（名称 / 类目 / 店铺商品ID / SKU 数）。**ID 不可改** —— 它是绑定键，改了会让
+ * `ref_template_id` 全部指向一个不存在的模板。id 不存在 → `{updated: 0}`（调用方 404）。
+ */
+export function updateCollectTemplate(id, patch = {}, handle = db) {
+  const tid = requireTemplateId(id);
+  const sets = [];
+  const args = [];
+  if ('name' in patch) { sets.push('name = ?'); args.push(requireTemplateName(patch.name)); }
+  if ('catName' in patch) { sets.push('cat_name = ?'); args.push(optionalTemplateCatName(patch.catName)); }
+  if ('shopProductId' in patch) { sets.push('shop_product_id = ?'); args.push(patch.shopProductId == null || patch.shopProductId === '' ? null : String(patch.shopProductId).trim() || null); }
+  if ('skuCount' in patch) { sets.push('sku_count = ?'); args.push(optionalSkuCount(patch.skuCount)); }
+  if (!sets.length) throw invalidInput('[collect_templates] 没有可更新的字段（name / catName / shopProductId / skuCount；ID 不可改）');
+  const now = nowIso();
+  console.log('[write-manifest] UPDATE collect_templates SET ' + sets.map((s) => s.split(' = ')[0]).join(',') + ' WHERE id = ' + tid + ' @ ' + handle.name);
+  const info = handle.prepare('UPDATE collect_templates SET ' + sets.join(', ') + ', update_time = ? WHERE id = ?').run(...args, now, tid);
+  return { updated: info.changes, id: tid, updateTime: now };
+}
+
+/**
+ * 批量删除模板，并把仍引用它的采集项**解绑**（`ref_template_id = NULL`，同一事务）。
+ * 与 deleteCollectGroup 同一条纪律：不留悬空引用。
+ */
+export function deleteCollectTemplates(ids, handle = db) {
+  const list = (Array.isArray(ids) ? ids : []).map((x) => requireTemplateId(x));
+  if (!list.length) throw invalidInput('[collect_templates] 缺少 ids');
+  // 双端 CAST 成 TEXT：`ref_template_id` 列是 TEXT，而模板 ID 在 JS 侧是 number。
+  // `WHERE ref_template_id IN (?)` 绑数字**不匹配**（SQLite 的 IN 不做列亲和转换，实测
+  // unbound=0 而行内 boundCount 用 CAST 却能命中）—— 必须两边都显式转成同一类型。
+  const keys = list.map((x) => String(x));
+  const ph = keys.map(() => '?').join(',');
+  const tx = handle.transaction((idList) => {
+    const unbound = handle.prepare(`UPDATE collected_goods SET ref_template_id = NULL WHERE CAST(ref_template_id AS TEXT) IN (${ph})`).run(...idList).changes;
+    const deleted = handle.prepare(`DELETE FROM collect_templates WHERE CAST(id AS TEXT) IN (${ph})`).run(...idList).changes;
+    return { deleted, unbound };
+  });
+  const r = tx(keys);
+  console.log('[collect_templates] delete ids=[' + keys.join(',') + '] deleted=' + r.deleted + ' unbound=' + r.unbound);
+  return { ...r, ids: list };
+}
+
+/** `模板ID → 名称` 映射（采集列表列显示用；表只有十几行，比扫 detail_json 便宜几个数量级） */
+export function collectTemplateNameMap(handle = db) {
+  const out = {};
+  for (const r of handle.prepare('SELECT id, name FROM collect_templates').all()) {
+    if (r.name) out[String(r.id)] = r.name;
+  }
+  return out;
+}
+
+/**
+ * 店铺列表（创建商品模板弹窗的「选择店铺」用）。
+ *
+ * 来源是 `account_mall`（账号 ↔ 店铺绑定），与 collected_goods **同一个物理库**（都是 data/temu.db），
+ * 这里只读、不写，所以不构成跨模块写耦合。
+ * 为什么不用采集箱里的 `mall_id`：那一百多个值只是淘金导入时带的裸 ID，没有店名，
+ * 选起来等于猜。
+ */
+export function listCollectShops(handle = db) {
+  const hasTable = handle.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='account_mall'").get().n === 1;
+  if (!hasTable) return [];
+  return handle.prepare(`
+    SELECT m.mall_id AS mallId, m.mall_name AS mallName, a.account AS account
+      FROM account_mall m LEFT JOIN accounts a ON a.id = m.account_id
+     ORDER BY m.mall_id ASC
+  `).all();
+}
+
+/**
+ * 商品列表（创建商品模板弹窗的「选择商品」用）。
+ *
+ * 来源是采集数据里 `raw.product_template.data.products[]` —— 那是**真实的店铺商品**
+ * （productId / 名称 / 类目），淘金导入时一起存了。聚合去重后 15 个。
+ *
+ * 为什么不用 products 表：那张表当前 0 行（没跑过商品同步），而且它是「本店在售商品」\ * 全量快照，与「采集箱引用了哪些商品」不是一回事。
+ */
+/**
+ * 商品列表（创建商品模板弹窗的「选择商品」用）。
+ *
+ * 来源是采集数据里 `raw.product_template.data.products[]` —— 那是**真实的店铺商品**
+ * （productId / 名称 / 类目），淘金导入时一起存了。聚合去重后 15 个。
+ *
+ * 为什么不用 products 表：那张表当前 0 行（没跑过商品同步），而且它是「本店在售商品」
+ * 全量快照，与「采集箱引用了哪些商品」不是一回事。
+ *
+ * ⚠ `mallId` 目前**恒为 null**：采集数据里的模板对象不带店铺字段。所以前端
+ * 「选择店铺 → 选择商品」那个级联**筛不动**任何东西 —— 与其用 disabled 暗示一个
+ * 不存在的依赖，不如把 mallId 如实带回，由 UI 据实展示（见 create 弹窗的说明）。
+ */
+export function listCollectProducts(handle = db) {
+  const rows = listCollectTemplateRows(handle);
+  const byId = new Map();
+  for (const r of rows) {
+    let tpl = null;
+    try { tpl = JSON.parse(String(r.templateJson ?? 'null')); } catch { /* 坏行跳过 */ }
+    if (!tpl?.id) continue;
+    for (const p of Array.isArray(tpl.data?.products) ? tpl.data.products : []) {
+      if (p?.productId == null || p.productId === '') continue;
+      const pid = String(p.productId);
+      if (!byId.has(pid)) {
+        byId.set(pid, {
+          productId: pid,
+          productName: p.productName ?? '',
+          catId: p.catId ?? null,
+          catName: p.catName ?? '',
+          mallId: null,
+          templateId: String(tpl.id),
+          templateName: tpl.name ?? '',
+        });
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.productId.localeCompare(b.productId));
+}
+
+/* ── 行级绑定（均为单列 UPDATE；只写对应新列，不动其余列）── */
 /**
  * 行级绑定商品模板（`ref_template_id`，可空；空串/null ⇒ 解绑为 NULL）。
  * @param {string|number} goodsId
@@ -1107,6 +1509,28 @@ export function listCollectedSummaries({ limit = 200 } = {}) {
     try { fetchStatus = JSON.parse(r.detail_json ?? 'null')?.fetchStatus ?? 'none'; } catch { fetchStatus = 'parse_error'; }
     return { goodsId: r.goods_id, title: r.title ?? '', fetchStatus };
   });
+}
+
+/**
+ * 采集数据里的模板段（ARCH-003：`collected_goods` 的读取只在 db.mjs，上层不内联 SQL）。
+ *
+ * 只取 `raw.product_template` 那一段 JSON 文本，不物化整行约 26KB 的 detail_json。
+ * 调用方：`seedCollectTemplates`（灌种子）与 `listCollectProducts`（创建弹窗的商品下拉）——
+ * 两者都要解析同一个模板对象，所以提取只写一处。
+ *
+ * 只认淘金导入格式（`source='taojin-collect-import'`）：我们自己采的 envelope 没有
+ * `raw.product_template`，硬取只会得到一堆 null。
+ *
+ * @returns {{templateJson:string|null, itemCreateTime:string|null}[]}
+ */
+export function listCollectTemplateRows(handle = db) {
+  return handle.prepare(`
+    SELECT json_extract(detail_json, '$.raw.product_template') AS templateJson,
+           json_extract(detail_json, '$.raw.create_time')       AS itemCreateTime
+      FROM collected_goods
+     WHERE json_extract(detail_json, '$.source') = 'taojin-collect-import'
+       AND json_extract(detail_json, '$.raw.product_template.id') IS NOT NULL
+  `).all();
 }
 
 /**

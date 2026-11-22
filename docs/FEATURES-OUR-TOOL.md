@@ -449,6 +449,11 @@
 | GET | `/api/collect/goods/:goodsId/exists` | 采集箱存在性查询（只读；扩展点击前预检 —— 已在箱里即跳过采集：不读页面 / 不发采集请求 / 不写库，回 `{goodsId, exists}`） |
 | POST | `/api/collect/detail/prepare` | 下发详情提取脚本（按 goodsIds） |
 | GET | `/api/collect/groups` | 采集箱分组列表（只读；含每组商品数 `goodsCount`）。回 `{ok:true, groups:[…]}` |
+| GET | `/api/collect/templates` | **商品模板列表**（采集页「商品模板管理」；对齐竞品弹窗的 ID/名称/类目筛选，query 同名字段可选）。真相源是 `collect_templates` **真表**（可增改删），不是从采集数据聚合 —— 竞品那张表有新增/编辑/删除/创建时间，聚合做不出这些。每项 `{id, name, catName, shopProductId, skuCount, createTime, updateTime, goodsCount, boundCount}`，另回 `nameMap`（模板ID→名字）供列表列显示。`goodsCount`=采集数据里引用该模板的项数，`boundCount`=`ref_template_id` 绑成它的项数（改绑后变），两者语义不同别混。⚠ `id`（淘金模板编号，`ref_template_id` 绑的是它）与 `shopProductId`（真正的店铺商品 ID，发布时要用它查商品详情）**不是一回事** |
+| POST | `/api/collect/templates/create` | 新增商品模板。body `{name, catName?, shopMallId?, shopProductId?, skuCount?, id?}`。**`id` 可缺省**（竞品「创建商品模板」表单没有 ID 输入栏）：缺省时后端分配 `MAX(id)+1`；显式传仍可用（导入/修数据），重复 → 409 `TEMPLATE_ID_TAKEN`。`shopProductId` 是**店铺商品 ID**（发布时要用它查商品详情），与模板 ID 不是一回事。名称空/超64 → 400 且整条拒绝 |
+| GET | `/api/collect/template-options` | 创建/编辑模板弹窗的下拉数据源：`shops`（来自 `account_mall`，含 mallId/mallName/account）+ `products`（来自采集数据 `raw.product_template.data.products[]`，含 productId/名称/类目/所属模板，实测 15 个真实商品）。**两者都来自本地库，不联网** |
+| POST | `/api/collect/templates/update` | 改商品模板。body `{id, name?, catName?, shopProductId?, skuCount?}`。**ID 不可改**（它是 `ref_template_id` 的绑定键，改了会让引用全变悬空）；id 不存在 → 404；没有可改字段 → 400 |
+| POST | `/api/collect/templates/delete` | 批量删除商品模板。body `{ids:[…]}`；**仍引用它的采集项会一并解绑**（`ref_template_id=NULL`，同一事务，不留悬空引用）|
 | POST | `/api/collect/groups` | 新建分组；body `{name}`（去首尾空白、≤64 字）；重名 → **409**（`GROUP_NAME_TAKEN`）、空名/超长 → 400 |
 | POST | `/api/collect/groups/rename` | 重命名分组；body `{id,name}`（不改 `create_time`）；id 不存在 → 404、重名 → 409 |
 | POST | `/api/collect/groups/delete` | 删除分组；body `{id}`。**引用处理 = 级联解绑**：同一事务把仍挂在该组的行 `group_id` 置 NULL，回 `{deleted,unbound}`（**不静默丢数据**：`unbound` 随响应返回，商品行与其它列一字不动）；id 不存在 → 404 |

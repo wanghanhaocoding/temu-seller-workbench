@@ -661,6 +661,24 @@ assertOk('账本里没有的图 → null', categoryForImage('nope.jpg', CAT_IN) 
 assertOk('目录不存在 → null（不炸）', categoryForImage('x.jpg', path.join(TMP, 'no-such-dir')) === null);
 assertOk('一次建表：Map 覆盖账本里全部图', categoryMapFor(CAT_IN).size === 3, String(categoryMapFor(CAT_IN).size));
 
+// 品类词在**商品名**里，规格只是纯尺寸（实测淘金订单就是这样）—— 两个字段都要匹配。
+// 修好之前只匹配 spec，导致「长方形法兰绒地垫 80cmX120cm」这类全部未分类。
+const CAT_IN2 = path.join(TMP, 'cat-in2');
+fs.mkdirSync(CAT_IN2, { recursive: true });
+fs.writeFileSync(path.join(CAT_IN2, 'index.json'), JSON.stringify({ images: [
+  { file: 'A.jpg', orders: [{ orderNo: 'A', spec: '80cmX120cm', title: '长方形法兰绒地垫 黑色花卉图案 适用于客厅入口' }] },
+  { file: 'B.jpg', orders: [{ orderNo: 'B', spec: '50cmX80cm', title: '1PC,2PC,3PC 法兰绒防滑橡胶底地垫' }] },
+  { file: 'C.jpg', orders: [{ orderNo: 'C', spec: '40cmX60cm', title: '大容量布艺收纳箱 带提手' }] },
+  { file: 'D.jpg', orders: [{ orderNo: 'D', spec: '40cmX60cm' }] },
+  { file: 'E.jpg', orders: [{ orderNo: 'E', spec: '40cmX60cm', title: '' }] },
+] }));
+assertOk('商品名含品类词 → 地垫（规格是纯尺寸）', categoryForImage('A.jpg', CAT_IN2)?.name === '地垫', JSON.stringify(categoryForImage('A.jpg', CAT_IN2)));
+assertOk('商品名第二个关键词 → 地垫', categoryForImage('B.jpg', CAT_IN2)?.name === '地垫', JSON.stringify(categoryForImage('B.jpg', CAT_IN2)));
+assertOk('商品名含收纳箱 → 收纳箱', categoryForImage('C.jpg', CAT_IN2)?.name === '收纳箱', JSON.stringify(categoryForImage('C.jpg', CAT_IN2)));
+assertOk('旧账本没有 title → 仍走规格，不炸', categoryForImage('D.jpg', CAT_IN2) === null, JSON.stringify(categoryForImage('D.jpg', CAT_IN2)));
+assertOk('title 为空串 → 回落规格，不炸', categoryForImage('E.jpg', CAT_IN2) === null, JSON.stringify(categoryForImage('E.jpg', CAT_IN2)));
+assertOk('向后兼容：只有 spec 的账本照旧工作', categoryForImage('SKC1.jpg', CAT_IN)?.name === '收纳箱', JSON.stringify(categoryForImage('SKC1.jpg', CAT_IN)));
+
 // 反推调用点真用了品类（源码级契约：composeCutoutAsk 不能是个没人调的函数）
 const taskSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-task.mjs'), 'utf8');
 assertOk('runItem 的反推调用传入品类', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(taskSrc));
