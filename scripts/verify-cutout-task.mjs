@@ -6,18 +6,24 @@
  *
  * 覆盖：
  *   T1 注册形状与默认值（provider 默认免费通道、maxReal、needsTemu:false、不声明 sleepMs、retry 关闭、导出面）
- *   T2 模板与提示词拼装（正向/负向口径、DETAIL 注入、空描述收残渣、背景口径二选一）
- *   T3 演练隔离：dryRun 绝不调出图通道（桩计数 0），**不写产物**但写提示词留档（供 reuse）
+ *   T2 反推指令（唯一的提示词来路：默认文案/{{SUBJECT}}/品类段/可自定义）
+ *   T3 演练隔离：dryRun 绝不调出图通道（桩计数 0），**不写产物**但写提示词留档
  *   T4 真执行：桩恰好被调 1 次，实参完整（outDir/basename/onStep），消息带真实通道
- *   T5 skipExisting：skip 跳过不调通道；redo 照样重抠
+ *   T5 skipExisting：skip 跳过不调通道（且不调 Codex）；redo 照样重抠
  *   T6 候选：扫收件目录（只读）+ 扩展名白名单 + 同主干冲突明确报错
  *   T7 背景口径证据派生：有证据按证据，无证据默认白底
  *   T11 品类反推指令：配置读写/归一化/关键词识别/拼装/按图识别/没配库时零影响
- *   T12 预设提示词：默认关/开关与提示词联动/preset 模式不调 Codex（用的就是那段话）
+ *   T12 提示词链路：Codex 的产出**原样**就是发给豆包的提示词（换桩→整体换，证明没套模板）
+ *   T14 失败路径：Codex 空返回 → 该项失败且不出图
  *   T8 GET /api/cutout/state（临时 cwd 起 api-server 子进程）：
  *      空目录/非空清单/pending/done+缩略/失败态+失败信息去绝对路径/
  *      thumb 200/404、**真诱饵路径穿越**、无令牌 401
  *
+ * 桩有两路（都可整体替换，理由同 generators）：
+ *   generators['doubao-web'] —— 出图通道
+ *   askers.codex            —— 反推通道（Codex 走真实订阅，慢且花额度，
+ *                                且同一张图两次描述不一样，不换桩没法断言核心约束）
+ * 两者都在脚本末尾前保持桩状态，别在中途还原成真实通道（会挂住 waitDone）。
  * 环境隔离（先例 verify-sensenova-image.mjs）：顶部先设 TEMU_DB_PATH / AI_CONFIG_PATH 到临时目录，
  * 再动态 import —— 否则直跑会打开并写**真实库**（task_job/task_log）与真实 ai-config。
  */
@@ -60,11 +66,14 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 const { startTask, getTaskStatus, getTaskDef, listTaskLog } = await import('../server/task-runner.mjs');
 await import('../server/cutout-task.mjs');
 const {
-  generators, buildCutoutPrompt, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
+  generators, askers, ASK_FOR_CUTOUT, TEMPLATE_FILE, CUTOUT_TEMPLATE,
   resolveOptions, backgroundFromEvidence, IMAGE_EXTS, REAL_MAX, PROBE_EVIDENCE,
   ASK_TEMPLATE_FILE, readAskTemplate, buildAsk, composeCutoutAsk,
-  PANEL_ASK_FILE, PANEL_TEMPLATE_FILE, readPanelAsk, readPanelTemplate,
 } = await import('../server/cutout-task.mjs');
+// 已删符号只能这样取：直接写 `PROMPT_MODES` 会因未声明而抛 ReferenceError，
+// 整个脚本会在第一条断言前就崩掉（实测踩过：退出码 1 且日志只剩 16 行）。
+const cutoutExports = await import('../server/cutout-task.mjs');
+const gone = (name) => cutoutExports[name] === undefined;
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
 
 const IN_DIR = path.join(TMP, 'in');
@@ -79,8 +88,21 @@ fs.writeFileSync(path.join(IN_DIR, 'b.png'), PNG_1PX);
 const FAST = { batchSize: 10, delayMs: 5, batchPauseMs: 10 };
 const OPTS = {
   provider: 'doubao-web', inputDir: IN_DIR, outDir: OUT_DIR, promptDir: PROMPT_DIR,
-  promptMode: 'template', background: 'transparent', skipExisting: 'skip',
+  skipExisting: 'skip',
 };
+// 反推通道整体换成桩：Codex 走真实订阅既慢又要额度，且**同一张图两次描述不一样**
+// （模型非确定性）—— 不换桩就没法断言「发给豆包的就是 Codex 的产出」这条核心约束。
+// 换下来的真实现仍在 askers.codex 里，页面/CLI 路径一个字节都没改。
+const REAL_CODEX_ASK = askers.codex;
+const CODEX_STUB_DETAIL = '桩描述：一只横宽竖高的长方体收纳箱，箱身挺括，顶盖闭合，正面有三层抽屉与黄铜把手。';
+let codexCalls = [];
+function stubCodex(detail = CODEX_STUB_DETAIL) {
+  codexCalls = [];
+  askers.codex = async (args) => { codexCalls.push(args); return detail; };
+}
+/** 只清计数、保留当前桩（换不换描述用 stubCodex，清计数用这个） */
+function resetCodexCalls() { codexCalls = []; }
+stubCodex();
 const itemsOf = (names) => names.map((n) => ({ key: n, label: n, payload: { file: n } }));
 
 async function waitDone(timeoutMs = 20000) {
@@ -121,33 +143,32 @@ assertOk('不声明 sleepMs（D-EXEC-2）', def.sleepMs === 0, String(def.sleepM
 const fieldOf = (n) => (def.fields ?? []).find((f) => f.name === n);
 assertOk('provider 默认 = doubao-web（免费通道）', fieldOf('provider')?.default === 'doubao-web', String(fieldOf('provider')?.default));
 assertOk('inputDir 带 check:\'dir\'（前端「校验目录」按钮）', fieldOf('inputDir')?.check === 'dir');
-assertOk('promptMode 六态含 direct / preset / panel / reuse', (fieldOf('promptMode')?.options ?? []).map((o) => o.value).join(',') === 'direct,preset,panel,codex,reuse,template', JSON.stringify((fieldOf('promptMode')?.options ?? []).map((o) => o.value)));
+assertOk('**不再有 promptMode 字段**（口径已固定为 Codex 反推即提示词）', fieldOf('promptMode') === undefined, JSON.stringify(fieldOf('promptMode') ?? null));
 assertOk('导出面齐全（计划点名要求值级断言可执行）', [
   ['resolveOptions', typeof resolveOptions],
   ['CUTOUT_TEMPLATE', typeof CUTOUT_TEMPLATE],
   ['IMAGE_EXTS', IMAGE_EXTS instanceof Set],
   ['backgroundFromEvidence', typeof backgroundFromEvidence],
-  ['buildCutoutPrompt', typeof buildCutoutPrompt],
-].every(([, t]) => (typeof t === 'string' ? t !== 'undefined' : t === true)), 'resolveOptions=' + typeof resolveOptions + ' CUTOUT_TEMPLATE=' + typeof CUTOUT_TEMPLATE);
+  ['buildAsk', typeof buildAsk],
+  ['composeCutoutAsk', typeof composeCutoutAsk],
+  ['readAskTemplate', typeof readAskTemplate],
+].every(([, t]) => (typeof t === 'string' ? t !== 'undefined' : t === true)), '');
+// 口径相关的导出必须真的没了 —— 否则「删干净」只停留在人的印象里
+assertOk('PROMPT_MODES 已删除', gone('PROMPT_MODES'), String(cutoutExports.PROMPT_MODES));
+assertOk('buildCutoutPrompt 已删除（没有任何模板拼装）', gone('buildCutoutPrompt'), String(cutoutExports.buildCutoutPrompt));
+assertOk('readTemplate 已删除（模板只剩探针诊断在用）', gone('readTemplate'), String(cutoutExports.readTemplate));
+assertOk('readPanelAsk / readPanelTemplate 已删除', gone('readPanelAsk') && gone('readPanelTemplate'), '');
+assertOk('panel 常量已删除', gone('PANEL_ASK_FILE') && gone('PANEL_TEMPLATE_FILE') && gone('ASK_FOR_PANEL') && gone('PANEL_TEMPLATE'), '');
+assertOk('resolveOptions 不再认 promptMode（传了也被忽略）', resolveOptions({ promptMode: 'panel' }).promptMode === undefined, JSON.stringify(resolveOptions({ promptMode: 'panel' })));
+assertOk('resolveOptions 不再产 template', resolveOptions({}).template === undefined, '');
 
-/* ── T2 模板与提示词拼装 ─────────────────────────── */
-console.log('\n=== T2 模板与提示词拼装 ===');
-const templateText = fs.readFileSync(TEMPLATE_FILE, 'utf8');
-// 模板口径：保留商品主体、去掉背景（与「原样重绘整幅画面」相反，已按实测需求纠正）
-assertOk('模板要求去掉背景、只留商品主体', /去掉背景/.test(templateText) && /只保留/.test(templateText));
-assertOk('模板不再要求原样重绘整幅画面（旧口径已废）', !/原样重绘/.test(templateText));
-assertOk('模板要求印花与参考图一致（不改字不改色）', /不改字/.test(templateText) && /不改色/.test(templateText));
-assertOk('模板要求不裁切商品边缘', /不裁切/.test(templateText));
-assertOk('模板要求纯色干净背景', /纯色/.test(templateText) && /无阴影/.test(templateText));
+/* ── T2 反推指令（唯一的提示词来路）─────────────────── */
+console.log('\n=== T2 反推指令 ===');
+// 提示词不再有模板拼装那一步，所以这里只守「发给 Codex 的话」。
+// TEMPLATE_FILE 仍在（TASK-001 探针读它做独立诊断），但不属于本任务的链路。
+assertOk('TEMPLATE_FILE 仍在（探针诊断用，不属本任务链路）', fs.existsSync(TEMPLATE_FILE), TEMPLATE_FILE);
 assertOk('话术要求只描述商品主体（不描述背景）', ASK_FOR_CUTOUT.includes('商品主体') && /不要描述背景/.test(ASK_FOR_CUTOUT));
-const built = buildCutoutPrompt({ detail: '一个白色陶瓷马克杯', background: 'transparent' });
-assertOk('拼装结果含主体描述（DETAIL 真被注入）', built.includes('白色陶瓷马克杯'));
-assertOk('提示词不再带背景口径（满版图无底色概念）', !/背景完全透明|纯白背景/.test(built) && !/背景完全透明|纯白背景/.test(buildCutoutPrompt({ detail: 'x', background: 'white' })));
-assertOk('拼装结果为连续一段（无换行）', !built.includes('\n'));
-const noDetail = buildCutoutPrompt({ detail: '', background: 'white' });
-assertOk('空描述时不留「：；」残渣', !/：\s*[；。]/.test(noDetail), noDetail.slice(0, 60));
 assertOk('resolveOptions 非法通道夹回免费通道', resolveOptions({ provider: 'ark2' }).provider === 'doubao-web' && resolveOptions({ provider: 'ark' }).provider === 'ark');
-assertOk('resolveOptions 非法 promptMode 夹回 codex', resolveOptions({ promptMode: 'x' }).promptMode === 'codex');
 
 /* ── T2b 「给 GPT 的反推指令」可自定义 ───────────────── */
 console.log('\n=== T2b 反推指令可自定义 ===');
@@ -163,34 +184,9 @@ assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('商品�
 assertOk('resolveOptions 透传 askPrompt', resolveOptions({ askPrompt: 'X' }).askPrompt === 'X');
 assertOk('resolveOptions 缺省 askPrompt = 空串（走文件默认）', resolveOptions({}).askPrompt === '');
 assertOk('askPrompt 字段为 textarea 并提示留空', fieldOf('askPrompt')?.type === 'textarea' && /留空/.test(fieldOf('askPrompt')?.placeholder ?? ''), `${fieldOf('askPrompt')?.type}`);
-// 商品名此前被 resolveOptions 丢掉，永远只填「商品」（既有 bug，顺手修）
 assertOk('resolveOptions 归一化 subject', resolveOptions({ subject: ' 收纳箱 ' }).subject === '收纳箱' && resolveOptions({}).subject === '商品');
-assertOk('页面上的商品名真进了提示词', buildCutoutPrompt({ template: '保留{{SUBJECT}}主体', subject: resolveOptions({ subject: '床品' }).subject }).includes('保留床品主体'));
-
-/* ── T2d panel 口径：满版印刷面板（与 codex 口径是两个产物，不是松紧差别）── */
-console.log('\n=== T2d panel 口径（满版印刷面板）===');
-// 这一节守的是「两个口径必须真的分开」：只要任一份文件/兜底常量漂成另一口径的措辞，
-// 用户拿到的就不是自己要的那张图，而且不报错、只是安静地出错图。
-const panelAskText = readPanelAsk();
-const panelTemplateText = readPanelTemplate();
-assertOk('panel 反推指令来自 ask-panel.txt', panelAskText === fs.readFileSync(PANEL_ASK_FILE, 'utf8').trim());
-assertOk('panel 正向模板来自 prompt-panel.txt', panelTemplateText === fs.readFileSync(PANEL_TEMPLATE_FILE, 'utf8').trim());
-assertOk('panel 话术要的是满版平面图', /满版平面图/.test(panelAskText));
-assertOk('panel 话术点名只取印字那块面板', /印着图案或文字的那一块面板/.test(panelAskText));
-assertOk('panel 话术要求透视矫正', /透视/.test(panelAskText));
-assertOk('panel 话术要求底色铺满四角', /铺满/.test(panelAskText));
-assertOk('panel 模板输出满版平面图（不是商品图）', /满版印刷平面图/.test(panelTemplateText));
-assertOk('panel 模板明确无白边', /无白边/.test(panelTemplateText));
-assertOk('panel 模板要求底色铺满四边和四角', /铺满画布四边和四角/.test(panelTemplateText));
-assertOk('panel 模板要求矫正透视（梯形透视→方正）', /梯形透视/.test(panelTemplateText));
-assertOk('panel 模板不要求商品居中留白（那是 codex 口径）', !/商品居中/.test(panelTemplateText));
-assertOk('resolveOptions(panel) 取到面板模板', resolveOptions({ promptMode: 'panel' }).template === panelTemplateText);
-assertOk('resolveOptions(panel) 话术默认切到面板指令', buildAsk({ mode: 'panel' }).includes('满版平面图') && !buildAsk({ mode: 'panel' }).includes('我要把商品主体抠出来'));
-assertOk('buildAsk 默认（codex）没被 panel 污染', buildAsk({}).includes('商品主体'));
-assertOk('composeCutoutAsk(panel) 仍注入 {{SUBJECT}}', composeCutoutAsk({ subject: '收纳箱', mode: 'panel' }).includes('收纳箱'));
-assertOk('codex 口径的模板与话术分毫未动', resolveOptions({}).template.includes('去掉背景') && readAskTemplate().includes('商品主体'));
-assertOk('显式 promptTemplate 仍优先于口径默认', resolveOptions({ promptMode: 'panel', promptTemplate: 'CUSTOM' }).template === 'CUSTOM');
-assertOk('panel 留空 askPrompt 时不落到 codex 默认', !buildAsk({ mode: 'panel' }).includes('我要把商品主体抠出来'));
+assertOk('页面上的商品名真进了反推指令', buildAsk({ subject: resolveOptions({ subject: '床品' }).subject }).includes('床品'));
+assertOk('composeCutoutAsk 注入 {{SUBJECT}}', composeCutoutAsk({ subject: '收纳箱' }).includes('收纳箱'));
 // 品类段照旧拼在面板话术后面（面板图同样有品类差异）
 assertOk('panel 也拼品类专项段', composeCutoutAsk({ mode: 'panel', category: { name: '地垫', instruction: '圆角' } }).includes('圆角'));
 
@@ -223,7 +219,6 @@ assertOk('resolveOptions 不再带 background（已从抠图链路拔掉）', !(
 /* ── T3 演练隔离：桩计数 0 + 不写产物 + 写提示词留档 ───────── */
 console.log('\n=== T3 演练：绝不调出图通道、不写产物 ===');
 let calls = [];
-const realDoubao = generators['doubao-web'];
 generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
 
 const outBefore = fs.readdirSync(OUT_DIR).length;
@@ -241,42 +236,53 @@ let st = await waitDone();
 assertOk('出图通道调用数 = 0（演练隔离）', calls.length === 0, `实际 ${calls.length}`);
 assertOk('needsTemu:false：取不到客户端也能跑（不静默中止）', clientCalled === true && st.status === 'done', `clientCalled=${clientCalled} status=${st.status}`);
 assertOk('演练不写产物目录（out 里没有新文件）', fs.readdirSync(OUT_DIR).length === outBefore, `before=${outBefore} after=${fs.readdirSync(OUT_DIR).length}`);
-assertOk('演练写了提示词留档（供真执行 reuse）', fs.existsSync(path.join(PROMPT_DIR, 'a.prompt.txt')), PROMPT_DIR);
+assertOk('演练写了提示词留档（供人复制去豆包手工出图）', fs.existsSync(path.join(PROMPT_DIR, 'a.prompt.txt')), PROMPT_DIR);
 assertOk('2 项全成功且计数自洽', st.ok === 2 && st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
 
 /* ── T4 真执行：桩恰好 1 次 + 实参完整 ─────────────── */
 console.log('\n=== T4 真执行：桩恰好 1 次 ===');
 calls = [];
+resetCodexCalls();
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'reuse' }, dryRun: false, ...FAST,
+  items: itemsOf(['a.png']), options: { ...OPTS }, dryRun: false, ...FAST,
 });
 assertOk('启动成功', r.started === true, r.reason ?? '');
 st = await waitDone();
 assertOk('出图通道恰好被调 1 次', calls.length === 1, `实际 ${calls.length}`);
+assertOk('反推通道恰好被调 1 次（不重复看图）', codexCalls.length === 1, `实际 ${codexCalls.length}`);
 const arg = calls[0] ?? {};
 assertOk('实参 imagePath 指向收件目录原图', String(arg.imagePath ?? '').endsWith(`${path.sep}a.png`), String(arg.imagePath));
 assertOk('实参 outDir 已 resolve 到产物目录', path.resolve(arg.outDir ?? '') === path.resolve(OUT_DIR), String(arg.outDir));
 assertOk('实参 basename = 主干', arg.basename === 'a', String(arg.basename));
 assertOk('实参带 onStep 进度回调', typeof arg.onStep === 'function');
-assertOk('reuse 复用了演练留档的同一段提示词', String(arg.prompt ?? '') === fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim());
+// 本任务最核心的一条：Codex 的产出**原样**就是发给豆包的提示词
+assertOk('**发给豆包的就是 Codex 的产出**（一个字符不改）',
+  String(arg.prompt ?? '') === CODEX_STUB_DETAIL,
+  String(arg.prompt ?? '').slice(0, 80));
+assertOk('不是模板拼出来的（证明没有套模板那一步）',
+  !/请以我提供的图片为唯一视觉参考/.test(String(arg.prompt ?? '')),
+  String(arg.prompt ?? '').slice(0, 80));
 assertOk('真执行消息标明真实通道（免费）', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /豆包网页版（免费通道）/.test(String(l.message))), String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(0, 60));
 assertOk('计数自洽', st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
 
 /* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
 console.log('\n=== T5 skipExisting ===');
 calls = [];
+resetCodexCalls();
 fs.writeFileSync(path.join(OUT_DIR, 'b.png'), PNG_1PX);   // 预置产物（跳过判定只看 .png 本身）
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['b.png']), options: { ...OPTS, promptMode: 'reuse' }, dryRun: false, ...FAST,
+  items: itemsOf(['b.png']), options: { ...OPTS }, dryRun: false, ...FAST,
 });
 st = await waitDone();
 assertOk('skip：记为跳过且不调通道', st.skipped === 1 && calls.length === 0, `skipped=${st.skipped} calls=${calls.length}`);
+assertOk('skip：连 Codex 都不调（省额度，不白看图）', codexCalls.length === 0, `实际 ${codexCalls.length}`);
 calls = [];
+resetCodexCalls();
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['b.png']), options: { ...OPTS, promptMode: 'reuse', skipExisting: 'redo' }, dryRun: false, ...FAST,
+  items: itemsOf(['b.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
 });
 st = await waitDone();
 assertOk('redo：照样调通道（不被跳过）', calls.length === 1 && st.ok === 1, `calls=${calls.length} ok=${st.ok}`);
@@ -297,7 +303,10 @@ assertOk('同主干不同扩展名 → 明确报错（不静默只抠一张）',
 fs.rmSync(path.join(IN_DIR, 'dup.jpg'));
 fs.rmSync(path.join(IN_DIR, 'dup.png'));
 
-generators['doubao-web'] = realDoubao;
+// 注意：这里**不**把 generators['doubao-web'] 还原成真实通道。
+// T6 之后还有 T8/T10/T12/T14 要起任务，一旦还原就会去调真豆包（没有浏览器窗口，
+// 任务永远不结束 → waitDone 超时整个脚本崩掉）。桩一路保持到脚本结束，
+// 进程退出时自然消失，不会影响页面/CLI（那是另一个进程）。
 
 /* ── T9 图源拉取（淘金出海「待整理」）：配置与失败路径（死端口，不碰真窗口/真接口）── */
 console.log('=== T9 图源拉取配置与失败路径 ===');
@@ -335,7 +344,7 @@ autoMod.saveAutoConfig({ enabled: true, maxPerCycle: 1 });
 const planA = autoMod.planAutoCut(autoDirs);
 assertOk('每轮上限生效（上限 1 张、待处理 2 张）', planA.action === 'run' && planA.items.length === 1 && planA.total === 2, JSON.stringify(planA).slice(0, 80));
 autoMod.saveAutoConfig({ maxPerCycle: 20 });
-const busyTask = startTask({ taskId: 'cutout', getClient: () => null, items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'template' }, dryRun: true, batchSize: 10, delayMs: 400, batchPauseMs: 10 });
+const busyTask = startTask({ taskId: 'cutout', getClient: () => null, items: itemsOf(['a.png']), options: { ...OPTS }, dryRun: true, batchSize: 10, delayMs: 400, batchPauseMs: 10 });
 const busyPlan = autoMod.planAutoCut(autoDirs);
 assertOk('引擎有任务在跑 → 本轮不触发（task-busy）', busyPlan.action === 'skip' && busyPlan.reason === 'task-busy', busyPlan.reason);
 await busyTask; await waitDone();
@@ -441,14 +450,20 @@ try {
   const absWin = encodeURIComponent('C:/Windows/win.ini');
   assertOk('绝对路径载荷 → 404', (await apiOf(api, `/api/cutout/state?thumb=${absWin}`)).status === 404);
 
-  // 失败态：reuse 模式 + 空留档 → runItem 提前返回 ok:false（离线、不调通道）
-  fs.writeFileSync(path.join(api.cwd, 'data', 'cutout', 'prompts', 'pending.prompt.txt'), '');
+  // 失败态：inputDir 指向一个没有这张图的目录 → runItem 提前返回 ok:false
+  // （离线、不调 Codex、不调豆包）。
+  // 注：此前用「reuse 模式 + 空留档」触发，reuse 已随口径一起删掉；
+  // 这条守的其实是「失败项带原因、且原因里不含绝对路径（R-05）」，换哪条早退路径都等价。
+  // 「Codex 返回空」那条在本进程用桩覆盖（见 T14）。
+  // 文件名仍用 a.png（它确实在收件目录里，失败清单才能按名字对上）。
+  // 文件名用 pending.png：它在收件目录里且**没有产物**（a.png 已有 out/a.png，
+  // 会被 skipExisting 挡掉记成 skipped 而不是 failed）。
   const startRes = await fetch(`http://127.0.0.1:${api.port}/api/tasks/cutout/start`, {
     method: 'POST',
     headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       items: [{ key: 'pending.png', label: 'pending.png', payload: { file: 'pending.png' } }],
-      options: { provider: 'doubao-web', inputDir: 'data/cutout/in', outDir: 'data/cutout/out', promptDir: 'data/cutout/prompts', promptMode: 'reuse', background: 'white', skipExisting: 'skip' },
+      options: { provider: 'doubao-web', inputDir: 'data/cutout/no-such-dir', outDir: 'data/cutout/out', promptDir: 'data/cutout/prompts', skipExisting: 'skip' },
       dryRun: true,
     }),
   });
@@ -711,123 +726,73 @@ assertOk('向后兼容：只有 spec 的账本照旧工作', categoryForImage('S
 const taskSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-task.mjs'), 'utf8');
 assertOk('runItem 的反推调用传入品类', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(taskSrc));
 
-/* ── T12 预设提示词：开关 + 一段话，整链路不调 Codex ───────── */
-console.log('\n=== T12 预设提示词（不调 Codex）===');
-const {
-  loadPreset, savePreset, applyPresetSubject, PRESET_CONFIG_FILE, MAX_PROMPT_CHARS,
-} = await import('../server/cutout-preset.mjs');
-assertOk('配置路径走环境隔离（不碰真实 data/cutout/preset.json）', PRESET_CONFIG_FILE === process.env.CUTOUT_PRESET_CONFIG, PRESET_CONFIG_FILE);
-assertOk('长度上限 20000', MAX_PROMPT_CHARS === 20000, String(MAX_PROMPT_CHARS));
+/* ── T12 提示词链路：Codex 产出即提示词（本任务唯一的来路）───────── */
+console.log('\n=== T12 提示词链路（Codex 产出即提示词）===');
+// 这一节是删掉口径之后的核心：曾经有 preset/panel/codex/reuse/template 六种来源，
+// 每一种都会把 Codex 的描述再加工一遍；现在只有一条 —— 原样发给豆包。
+// 守的是两条：① 发的就是 Codex 返回的那段；② 中间没有任何模板拼装。
 
-// 没配过：一切照旧（与加这个功能之前完全一致）
-assertOk('没配过 → 默认关 + 空', loadPreset().enabled === false && loadPreset().prompt === '');
-assertOk('没配过 → 页面 taskOptions 仍走 codex', resolveOptions({}).promptMode === 'codex', resolveOptions({}).promptMode);
-
-// 开关没开就跑 preset → 明确报错，且**不调出图通道**（早退，不白跑）
+// ① 桩返回什么，发给豆包的就是什么（一个字符不改）
 calls = [];
-generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 1 }; };
+stubCodex('桩描述A：竖版长方形盖毯，正面满幅奶牛花纹印花，四角方正。');
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'preset' }, dryRun: false, ...FAST,
+  items: itemsOf(['a.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
 });
+assertOk('启动成功', r.started === true, r.reason ?? '');
 st = await waitDone();
-assertOk('开关没开 → 启动即被拒/该项失败（不猜着跑）', r.started === false || st.failed === 1, `started=${r.started} failed=${st.failed}`);
-assertOk('开关没开 → 出图通道 0 次', calls.length === 0, `实际 ${calls.length}`);
-
-// 保存 + 归一化
-const PRESET_TEXT = '生成图片：把画面中的{{SUBJECT}}主体完整抠出来，只保留商品本身，去掉背景与拍摄环境；表面印花逐字保留、不改字不改色；商品居中，背景纯白。';
-const savedPreset = savePreset({ prompt: PRESET_TEXT });
-assertOk('只传 prompt → 开关保持关（拨开关不用连提示词一起提交）', savedPreset.enabled === false);
-assertOk('prompt 已 trim 落盘', savedPreset.prompt === PRESET_TEXT.trim());
-assertOk('读回一致', loadPreset().prompt === PRESET_TEXT.trim());
-assertOk('落盘到隔离配置路径', fs.existsSync(PRESET_CONFIG_FILE));
-assertOk('只拨开关 → prompt 不被抹掉', savePreset({ enabled: true }).prompt === PRESET_TEXT.trim());
-assertOk('开关已开', loadPreset().enabled === true);
-
-// 非法输入：空提示词直接挡掉（开着时它是唯一话术来源，空串会让每张都失败）
-let presetThrew = false;
-try { savePreset({ prompt: '   ' }); } catch { presetThrew = true; }
-assertOk('空提示词 → 报错', presetThrew);
-presetThrew = false;
-try { savePreset({ prompt: 'x'.repeat(MAX_PROMPT_CHARS + 1) }); } catch { presetThrew = true; }
-assertOk('超长 → 报错', presetThrew);
-assertOk('保存失败不改动已有配置（无半保存）', loadPreset().prompt === PRESET_TEXT.trim() && loadPreset().enabled === true);
-
-// {{SUBJECT}} 占位：与模板/反推指令同一套口径
-assertOk('{{SUBJECT}} 被替换', applyPresetSubject('抠出{{SUBJECT}}', '收纳箱') === '抠出收纳箱');
-assertOk('没有占位时原样返回', applyPresetSubject('整段话', '收纳箱') === '整段话');
-assertOk('resolveOptions 认 preset', resolveOptions({ promptMode: 'preset' }).promptMode === 'preset');
-assertOk('非法 promptMode 仍回退 codex', resolveOptions({ promptMode: 'nope' }).promptMode === 'codex');
-
-// 行为：preset 模式跑真执行，发给豆包的就是那段话本身
-calls = [];
-fs.rmSync(path.join(OUT_DIR, 'a.png'), { force: true });   // 清掉可能存在的产物，否则会被 skipExisting 跳过
-r = await startTask({
-  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['a.png']), options: { ...OPTS, promptMode: 'preset' }, dryRun: false, ...FAST,
-});
-assertOk('preset 模式启动成功', r.started === true, r.reason ?? '');
-st = await waitDone();
-assertOk('出图通道被调 1 次（该出图照样出图）', calls.length === 1, `实际 ${calls.length}`);
-assertOk('**发给豆包的就是预设那段话**（SUBJECT 已替换）',
-  String(calls[0]?.prompt ?? '') === applyPresetSubject(PRESET_TEXT, '商品'),
+assertOk('桩返回什么，发给豆包的就是什么（逐字相同）',
+  String(calls[0]?.prompt ?? '') === '桩描述A：竖版长方形盖毯，正面满幅奶牛花纹印花，四角方正。',
   String(calls[0]?.prompt ?? '').slice(0, 80));
-assertOk('不是模板拼出来的（证明没用 codex 反推的描述）',
-  !/请以我提供的图片为唯一视觉参考/.test(String(calls[0]?.prompt ?? '')));
-assertOk('preset 模式同样落提示词留档', fs.existsSync(path.join(PROMPT_DIR, 'a.prompt.txt'))
-  && fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim() === applyPresetSubject(PRESET_TEXT, '商品'));
+assertOk('提示词留档落的也是同一段',
+  fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim() === '桩描述A：竖版长方形盖毯，正面满幅奶牛花纹印花，四角方正。');
 
-// 源码级契约：「不调 Codex」不能只靠人读代码 —— preset 必须是 else-if 链的一支，
-// 且**该分支体内**不出现 askCodex（direct 等其它支才调）。
-// 注：此前用「askCodex 这个调用点排在 reuse 之前」来定位，direct 插进 preset 与 reuse
-// 之间后那句话就不再成立（第一个 askCodex 现在属于 direct 支），所以改成直接看分支体。
+// ② 换一段完全不同的桩，产物提示词也跟着整体换掉 → 证明没有套死的模板骨架
+stubCodex('桩描述B：全铺满的平面图，无白边，只要正面。');
+calls = [];
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['a.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
+});
+st = await waitDone();
+assertOk('换一段桩 → 提示词整体换成它（证明没有模板骨架在外面包着）',
+  String(calls[0]?.prompt ?? '') === '桩描述B：全铺满的平面图，无白边，只要正面。',
+  String(calls[0]?.prompt ?? '').slice(0, 80));
+
+// ③ 发给 Codex 的话 = 反推指令 + 品类段，且带上了图路径
+const askArg = codexCalls[0] ?? {};
+assertOk('反推调用带了 imagePath（指向收件目录原图）', String(askArg.imagePath ?? '').endsWith(`${path.sep}a.png`), String(askArg.imagePath));
+assertOk('反推调用带了 ask（不是空话）', String(askArg.ask ?? '').length > 20, String(askArg.ask ?? '').slice(0, 40));
+assertOk('ask 里没有模板那套「商品居中/纯白背景」', !/商品居中/.test(String(askArg.ask ?? '')) && !/纯白背景/.test(String(askArg.ask ?? '')), '');
+
+// 源码级契约：runItem 里必须直接出现 `const prompt = await askers.codex(`
+// —— 有这一步才说明「Codex 的返回值就是 prompt 变量本身」，而不是先赋给 detail 再加工。
 const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
-const presetIdx = runItemSrc.indexOf("cfg.promptMode === 'preset'");
-const presetBranchEnd = runItemSrc.indexOf('else if', presetIdx + 1);
-assertOk('preset 分支挡住了 askCodex（该分支体内无 Codex 调用）',
-  presetIdx >= 0 && presetBranchEnd > presetIdx && !runItemSrc.slice(presetIdx, presetBranchEnd).includes('await askCodex('),
-  `presetIdx=${presetIdx} presetBranchEnd=${presetBranchEnd}`);
-// 服务端自动抠图那条路也要认这个开关，否则会出现「页面用预设、服务端还在调 Codex」
+assertOk('runItem 直接把反推结果当 prompt（无中间加工）',
+  /const prompt = await askers\.codex\(/.test(runItemSrc),
+  (runItemSrc.match(/const prompt = [^\n]*/) ?? [''])[0]);
+assertOk('runItem 里不再有模板拼装调用', !/buildCutoutPrompt/.test(runItemSrc), '');
+assertOk('runItem 里不再按 promptMode 分支', !/promptMode/.test(runItemSrc), '');
+assertOk('runItem 仍把品类拼进反推指令', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(runItemSrc), '');
+
+// 服务端自动抠图那条路也必须是同一条链路（不再跟着预设开关切）
 const autoSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-auto.mjs'), 'utf8');
-assertOk('服务端自动抠图按开关切 promptMode', /loadPreset\(\)\.enabled \? 'preset' : 'codex'/.test(autoSrc));
+assertOk('服务端自动抠图不再按开关切口径', !/loadPreset|promptMode/.test(autoSrc), '');
+assertOk('服务端自动抠图直接复用同一份 options', /startTask\(\s*\{\s*taskId: 'cutout'[\s\S]{0,200}options,\s*dryRun: false\s*\}/.test(autoSrc), '');
 
-/* ── T13 纯反推（direct）：Codex 产出即提示词，不套模板 ───────── */
-console.log('\n=== T13 纯反推（direct）：产出直接用，不套模板 ===');
-assertOk('direct 排在口径下拉第一位（最显眼）',
-  (fieldOf('promptMode')?.options ?? [])[0]?.value === 'direct',
-  String((fieldOf('promptMode')?.options ?? [])[0]?.value));
-assertOk('direct 的说明写明「不套模板」',
-  /不套模板/.test(String((fieldOf('promptMode')?.options ?? []).find((o) => o.value === 'direct')?.label ?? '')), '');
-assertOk('resolveOptions 认 direct', resolveOptions({ promptMode: 'direct' }).promptMode === 'direct', resolveOptions({ promptMode: 'direct' }).promptMode);
-// direct 不加工提示词，所以模板选哪份都无关紧要 —— 但它不该因此变成 panel 模板
-assertOk('direct 不换成面板模板', resolveOptions({ promptMode: 'direct' }).template === fs.readFileSync(TEMPLATE_FILE, 'utf8').trim(), '');
-assertOk('显式 promptTemplate 仍优先', resolveOptions({ promptMode: 'direct', promptTemplate: 'CUSTOM' }).template === 'CUSTOM');
-
-// direct 的反推指令 = 页面填的那段（默认取 ask-template.txt）+ 品类段，与 codex 同源
-// 注：buildAsk 会替 {{SUBJECT}}，所以要和同口径的 codex 比，不能和裸文件比
-assertOk('direct 的 ask 与 codex 同源（默认反推指令）',
-  buildAsk({ mode: 'direct' }) === buildAsk({ mode: 'codex' }),
-  buildAsk({ mode: 'direct' }).slice(0, 40));
-assertOk('direct 不用面板口径那份指令',
-  buildAsk({ mode: 'direct' }) !== buildAsk({ mode: 'panel' }), '');
-assertOk('direct 的 ask 带品类段（不静默丢品类）',
-  composeCutoutAsk({ mode: 'direct', category: { name: '收纳箱', instruction: '全铺满' } }).endsWith('全铺满'), '');
-
-// 源码级契约。第 4 条（分支体内没有 buildCutoutPrompt）是这个模式的**全部意义**：
-// 套模板会把写进 ask 的「铺满 / 只要正面 / 不要分段」冲掉 ——
-// 实测同一张收纳箱：套模板 → 白底商品图；不套 → 满版印刷图。
-const directIdx = runItemSrc.indexOf("cfg.promptMode === 'direct'");
-const directBranchEnd = runItemSrc.indexOf('else if', directIdx + 1);
-const directBody = directIdx >= 0 ? runItemSrc.slice(directIdx, directBranchEnd) : '';
-assertOk('runItem 有 direct 分支', directIdx >= 0, `directIdx=${directIdx}`);
-assertOk('direct 分支调 askCodex', directBody.includes('await askCodex('), directBody.slice(0, 80));
-assertOk('direct 分支 prompt 直接取 detail（不加工）', /prompt\s*=\s*detail\s*;/.test(directBody), directBody.slice(0, 200));
-assertOk('**direct 分支不套模板**（无 buildCutoutPrompt 调用）', !directBody.includes('buildCutoutPrompt'), directBody.slice(0, 200));
-assertOk('direct 分支把品类拼进 ask', /category:\s*cat/.test(directBody), directBody.slice(0, 200));
-assertOk('direct 分支排在 reuse 之前（链上位置固定）',
-  directIdx >= 0 && directIdx < runItemSrc.indexOf("cfg.promptMode === 'reuse'"), '');
-assertOk('direct 分支排在 preset 之后（preset 仍是最先挡掉 Codex 的那支）',
-  directIdx > presetIdx, `presetIdx=${presetIdx} directIdx=${directIdx}`);
+/* ── T14 失败路径：Codex 返回空 → 该项失败且不调出图通道 ───────── */
+console.log('\n=== T14 失败路径（Codex 空返回 / 抛错）===');
+stubCodex('');
+calls = [];
+r = await startTask({
+  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+  items: itemsOf(['a.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
+});
+st = await waitDone();
+assertOk('Codex 空返回 → 该项失败（不猜着跑）', st.failed === 1 && st.ok === 0, `failed=${st.failed} ok=${st.ok}`);
+assertOk('Codex 空返回 → 不出图（不拿空提示词去调豆包）', calls.length === 0, `实际 ${calls.length}`);
+assertOk('失败原因点名是 Codex 空返回', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /Codex 没返回内容/.test(String(l.message))), '');
+stubCodex();   // 恢复默认桩
 
 console.log('');
 if (bad === 0) {

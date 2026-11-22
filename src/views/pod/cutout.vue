@@ -78,10 +78,7 @@
         <a-tag color="green">已完成 {{ counts.done }}</a-tag>
         <a-tag color="red">失败 {{ counts.failed }}</a-tag>
         <a-divider type="vertical" />
-        <span>口径：</span>
-        <a-select v-model:value="promptMode" style="width: 190px" @change="onPromptModeChange">
-          <a-select-option v-for="m in MODE_OPTIONS" :key="m.value" :value="m.value">{{ m.label }}</a-select-option>
-        </a-select>
+        <span>提示词：Codex 反推即用<span class="hint">（原样发豆包，不套模板）</span></span>
         <a-divider type="vertical" />
         <a-button size="small" @click="openCatModal">
           品类反推提示词<span v-if="categories.length" class="hint">（{{ categories.length }}）</span>
@@ -500,33 +497,19 @@ async function copyPreview() {
 }
 
 /**
- * 抠图口径：两个**不同的产物**，不是松紧差别。
- *   codex → 去背景商品图（商品居中、四边留干净留白、纯白底）—— 商品主图用
- *   panel → 满版印刷面板（只取印字那块面板、透视矫正、底色铺满四角、无白边）—— 印刷稿用
- * 选错口径不会报错，只会安静地给出另一张图，所以做成显式下拉而不是猜。
- * 存 localStorage：这是每次开工都要用的选择，不该每刷一次页面就重置。
+ * 提示词口径：只有一种 —— Codex 反推即提示词。
+ *
+ * Codex 按「反推指令 + 品类段」看图产出，返回值**原样**发给豆包，不套模板。
+ * 这是使用者手工流程的复刻（他给 Codex 的那段话里已写全要求：铺满/只要正面/不要分段）。
+ *
+ * 曾经有 codex / panel / direct 等好几个口径做下拉选择，2026-11-22 全部删掉：
+ *   · 除 direct 外的每一种都会把 Codex 的描述再套一层模板，而模板里写死的
+ *     「商品居中 / 四边留白 / 纯白背景」与指令里要求的「铺满 / 全铺满」直接矛盾
+ *     —— 实测同一张收纳箱：套模板出白底商品图，不套出满版印刷图
+ *   · panel 建好后从没真用过（data/cutout/prompts 里零份 panel 留档）
+ *   · 选错口径不报错，只是安静地给出另一张图，所以做成下拉本身就是个坑
+ * 想自己写要求 → 任务配置里的「给 GPT 的反推指令」；按品类另写的走品类反推提示词。
  */
-const MODE_KEY = 'cutout_prompt_mode';
-const MODE_OPTIONS = [
-  { value: 'direct', label: '反推即提示词' },
-  { value: 'codex', label: '去背景商品图' },
-  { value: 'panel', label: '满版印刷面板' },
-];
-function readInitialMode() {
-  try {
-    const v = localStorage.getItem(MODE_KEY);
-    if (MODE_OPTIONS.some((o) => o.value === v)) return v;
-  } catch { /* 隐私模式下读不了就用默认 */ }
-  return 'codex';
-}
-const promptMode = ref(readInitialMode());
-function onPromptModeChange(v) {
-  try { localStorage.setItem(MODE_KEY, String(v)); } catch { /* 写不了就算了，不影响本次 */ }
-  const label = MODE_OPTIONS.find((o) => o.value === v)?.label ?? v;
-  message.info(v === 'panel'
-    ? `口径：${label} —— 只取印字那块面板出满版印刷稿，无白边`
-    : `口径：${label} —— 抠出商品主体、去背景、居中留白`);
-}
 /** 原图列预拉并发上限：一页同时开太多连接会把本地服务连接占满 */
 const SRC_PRELOAD_CONCURRENCY = 4;
 /** 后端 start 会等整批跑完才返回：给足超时，否则默认 60s 会把「仍在正常跑」误报成失败 */
@@ -813,12 +796,9 @@ async function poll() {
   }
 }
 
-/** promptMode：默认 codex（看图反推提示词 → 出图 → 落档，一次做完）
- *  direct（反推即提示词）= 复刻手工流程：Codex 的产出**原样**发给豆包，不套模板。
- *  区别在于套不套模板：codex/panel 会把 detail 塞进模板骨架，
- *  而模板里写死的「商品居中/四边留白/纯白背景」会冲掉 ask 里要求的「铺满/只要正面」
- *  （实测：同一张收纳箱，套模板出白底商品图，不套出满版印刷图）。
- *  比例不走这条链路 —— 由豆包那边单独设（见 taskOptions 的 ratio）。
+/** 任务选项：Codex 反推即提示词（看图 → 出图 → 落档，一次做完）
+ *  不传 promptMode —— 后端只有这一种来路（见 server/cutout-task.mjs 顶部说明）。
+ *  比例不走提示词这条链路，由豆包那边的固定档位单独设（见下面 ratio）。
  *  不传 background：由任务默认值决定（读 TASK-001 探针证据；无证据→白底），页面不替它宣称透明底 */
 function taskOptions() {
   return {
@@ -826,7 +806,6 @@ function taskOptions() {
     inputDir: dirs.inputDir,
     outDir: dirs.outDir,
     promptDir: dirs.promptDir,
-    promptMode: promptMode.value,
     skipExisting: 'skip',
   };
 }
