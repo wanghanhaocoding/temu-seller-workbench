@@ -39,6 +39,7 @@ process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
+process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');
 delete process.env.ARK_API_KEY;
@@ -661,6 +662,33 @@ assertOk('账本里没有的图 → null', categoryForImage('nope.jpg', CAT_IN) 
 assertOk('目录不存在 → null（不炸）', categoryForImage('x.jpg', path.join(TMP, 'no-such-dir')) === null);
 assertOk('一次建表：Map 覆盖账本里全部图', categoryMapFor(CAT_IN).size === 3, String(categoryMapFor(CAT_IN).size));
 
+// ── 逐张反推品类覆盖（行内下拉）──
+// 自动识别认不出/认错时，人能直接指定；覆盖存独立文件，不写 index.json（会被重写抹掉）。
+{
+  const { saveCategory, categoryFor, CATEGORY_CONFIG_FILE, loadCategoryOverrides } = await import('../server/cutout-category-override.mjs');
+  assertOk('隔离到临时文件（不碰真实 data/cutout/category-overrides.json）', CATEGORY_CONFIG_FILE === process.env.CUTOUT_CATEGORY_CONFIG, CATEGORY_CONFIG_FILE);
+  assertOk('初始无覆盖', Object.keys(loadCategoryOverrides().categories).length === 0);
+  assertOk('指定品类生效', saveCategory('a.jpg', '地垫').category === '地垫' && categoryFor('a.jpg', null) === '地垫');
+  assertOk('覆盖压过自动识别', categoryFor('a.jpg', '收纳箱') === '地垫');
+  assertOk('没覆盖 → 回落自动识别', categoryFor('b.jpg', '毛巾') === '毛巾');
+  assertOk('自动识别也没有 → null（走通用指令）', categoryFor('c.jpg', null) === null);
+  assertOk('「自动」= 清除覆盖', saveCategory('a.jpg', '自动').category === null && categoryFor('a.jpg', '收纳箱') === '收纳箱');
+  assertOk('空串等同清除', saveCategory('a.jpg', '收纳箱').category === '收纳箱' && saveCategory('a.jpg', '').category === null);
+  assertOk('不存在的品类被拒（不造空品类）', (() => { try { saveCategory('a.jpg', '不存在的品类'); return 'no-throw'; } catch { return 'rejected'; } })() === 'rejected');
+  assertOk('被拒后原值不动', categoryFor('a.jpg', null) === null);
+  assertOk('空图片名被拒', (() => { try { saveCategory('', '地垫'); return 'no-throw'; } catch { return 'rejected'; } })() === 'rejected');
+  // 键口径：覆盖表用**完整文件名**（a.jpg），不是去扩展名的 basename（a），
+  // 也不是带目录的完整路径。runItem 里 src 是完整路径、basename 去扩展名，
+  // 两个直接查都匹配不上（实测踩过：品类段拼不进去），必须 path.basename(src)。
+  // 必须在「空串等同清除」之后单独设一次值，否则读到的是刚被清空的表。
+  saveCategory('a.jpg', '地垫');
+  assertOk('键是完整文件名（不是 basename，也不是完整路径）',
+    categoryFor('a.jpg', null) === '地垫' && categoryFor('a', null) === null
+    && categoryFor('/some/dir/a.jpg', null) === null,
+    JSON.stringify(loadCategoryOverrides().categories));
+  saveCategory('a.jpg', '自动');
+  assertOk('文件真的落盘了', fs.existsSync(path.join(TMP, 'category-overrides.json')));
+}
 // 品类词在**商品名**里，规格只是纯尺寸（实测淘金订单就是这样）—— 两个字段都要匹配。
 // 修好之前只匹配 spec，导致「长方形法兰绒地垫 80cmX120cm」这类全部未分类。
 const CAT_IN2 = path.join(TMP, 'cat-in2');

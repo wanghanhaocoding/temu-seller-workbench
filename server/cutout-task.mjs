@@ -32,7 +32,8 @@ import { fileURLToPath } from 'node:url';
 
 import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
-import { categoryForImage, categoryAskSuffix } from './cutout-categories.mjs';
+import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
+import { categoryFor } from './cutout-category-override.mjs';
 import { loadPreset, applyPresetSubject } from './cutout-preset.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, DOUBAO_RATIOS } from './doubao-web.mjs';
 
@@ -375,11 +376,17 @@ registerTask({
     // 品类专项要求：按订单规格认出品类别（收纳箱/地垫/毛巾…），把用户为这个类别单独写的
     // 反推要求拼进去。不同品类的描述重点完全不同，通用指令只能给个平均水准。
     // 识别不到（没配库/账本没这张图/规格没命中）→ null，行为与加这个功能之前一致。
+    // 人工逐张覆盖优先（页面下拉选的）—— 自动识别认不出或认错时，人能直接指定。
     // preset 模式整段不透 Codex，品类那段无处可拼，所以直接不认（顺带省一次 index.json 读）。
-    const cat = cfg.promptMode === 'preset'
+    const autoCat = cfg.promptMode === 'preset'
       ? null
       : categoryForImage(basename, path.resolve(cfg.inputDir));
-    if (cat?.name) engine?.note?.(`品类：${cat.name}`);
+    // ⚠ 覆盖表的键是**完整文件名**（如 SKC99101221525.jpg），与 ratios.json 同口径；
+    // 而上面的 basename 是去掉扩展名的（prompt 留档命名用），src 是带目录的完整路径 ——
+    // 三者都不同。拿 src 或 basename 去查覆盖表会永远匹配不上（实测踩过：品类段拼不进去）。
+    const catName = categoryFor(path.basename(src), autoCat?.name ?? null);
+    const cat = catName ? (autoCat?.name === catName ? autoCat : loadCategories().find((c) => c.name === catName) ?? null) : null;
+    if (cat?.name) engine?.note?.(`品类：${cat.name}${catName === autoCat?.name ? '' : '（人工指定）'}`);
 
     // 1) 提示词
     //    · preset ：用监控页开关里那份预设提示词，整段不透 Codex（快、省，且每次措辞完全一致）

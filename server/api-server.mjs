@@ -47,6 +47,7 @@ import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
+import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
@@ -1758,6 +1759,19 @@ const routes = {
     return { ok: true, ...r };
   },
 
+  /**
+   * 设/清某张图的反推品类（页面行内下拉）。
+   * body `{name, category}`；`category` 传 null / '' / '自动' = 清除覆盖，回到自动识别。
+   * 只认「品类反推提示词」里已配的品类 —— 手输新名字会造出没有 instruction 的空品类。
+   */
+  async 'POST /api/cutout/category'(url, params, body) {
+    try {
+      return { ok: true, ...saveCategory(body?.name, body?.category ?? null) };
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
+  },
+
   /** 采集库统计 */
   async 'GET /api/collect/stats'() {
     return { stats: goodsStats(), keywords: goodsKeywords() };
@@ -2821,9 +2835,11 @@ function cutoutState() {
     : [];
   // 图源账本：哪张图属于哪个店铺/订单/SKU/SKC（拉取时落的，页面以前没展示）
   const metaOf = cutoutOrderMeta(inAbs);
-  // 品类识别（按订单规格命中关键词）：页面显示用，也让用户直接看到
+  // 品类识别（订单规格 + 商品名命中关键词）：页面显示用，也让用户直接看到
   // 「我写的品类指令对哪张图生效、哪张图还没归类」
   const catOf = categoryMapFor(inAbs);
+  // 逐张品类覆盖表（一次读完整轮，别在 map 里逐张读文件）
+  const overrides = loadCategoryOverrides().categories;
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   // 逐张比例覆盖表（一次读完整轮，别在 map 里逐张读文件）
   const ratioOverrides = loadRatios().ratios;
@@ -2842,6 +2858,7 @@ function cutoutState() {
     // 为什么只显示、不当默认：实测拉回来的商品图有 2400×2400 方的，而使用者要的大部分是 3:2，
     // 所以「原图比例」只是参考，生效比例默认仍走全局 3:2，个别不对的由人单独改。
     const meta = metaOf.get(e.name) ?? null;
+    const autoCat = catOf.get(e.name) ?? null;   // 自动识别的品类（未被人改过的原始结论）
     const dims = /\(^(\d+)×(\d+)$\)/.exec(meta?.size ?? '') ?? null;
     let srcRatio = dims ? ratioOf(Number(dims[1]), Number(dims[2])) : null;
     if (!srcRatio && !dims) {
@@ -2873,8 +2890,18 @@ function cutoutState() {
       result: done ? { file: `${stem}.png`, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
       // 原图缩略：待抠的就是这张（产物预览只能看结果，看不到输入）
       srcUrl: `/api/cutout/state?src=${encodeURIComponent(e.name)}`,
-      // 品类（按订单规格识别）：null = 没匹配到关键词，反推仍用通用指令
-      category: cat ? { name: cat.name } : null,
+      // 品类（自动识别 + 逐张人工覆盖）。
+      //   category       当前生效的（覆盖优先），反推真用的是这个
+      //   categoryAuto   自动识别的结果，用于让人看出「这张是被改过的」
+      //   categoryOverridden 人工是否覆盖过
+      // 三者都出：前端下拉要显示当前值，也要能「改回自动」。
+      category: (() => {
+        const over = overrides[e.name];           // 人工指定的品类名（可能覆盖掉自动识别的）
+        const hit = over ? loadCategories().find((c) => c.name === over) ?? null : autoCat;
+        return hit ? { name: hit.name } : null;
+      })(),
+      categoryAuto: autoCat ? { name: autoCat.name } : null,
+      categoryOverridden: !!overrides[e.name],
       failMessage: fail ? stripAbsPaths(fail.message ?? '失败') : null,
       // 图源归因：店铺/SKU/SKC/规格/订单号（来自 in/index.json；没拉取过就是 null）
       source: metaOf.get(e.name) ?? null,

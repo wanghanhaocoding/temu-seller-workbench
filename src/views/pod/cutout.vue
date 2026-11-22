@@ -223,8 +223,25 @@
           <template v-else-if="column.key === 'prompt'">
             <div class="prompt-cell">
               <a-space size="small" wrap>
-                <a-tag v-if="record.category" color="geekblue" size="small">{{ record.category.name }}</a-tag>
-                <a-tooltip v-else title="订单规格没匹配到任何品类关键词，反推用通用指令；点「品类反推提示词」可添加">
+                <!-- 反推提示词（品类）行内下拉：默认跟随自动识别，认不出/认错时人工指定。
+                     改过的行（与自动识别结果不同）橙框标出。 -->
+                <a-select
+                  :value="record.category?.name ?? '自动'"
+                  size="small"
+                  class="cat-select"
+                  :class="record.categoryOverridden ? 'cat-overridden' : ''"
+                  :dropdown-match-select-width="false"
+                  @change="(v) => changeRowCategory(record, v)"
+                >
+                  <a-select-option value="自动">
+                    <span>自动识别</span>
+                    <span class="hint">（{{ record.categoryAuto?.name ?? '未分类' }}）</span>
+                  </a-select-option>
+                  <a-select-option v-for="c in categories" :key="c.name" :value="c.name">
+                    {{ c.name }}
+                  </a-select-option>
+                </a-select>
+                <a-tooltip v-if="!record.category" title="订单规格和商品名都没匹配到品类关键词，反推用通用指令">
                   <a-tag size="small">未分类</a-tag>
                 </a-tooltip>
                 <span v-if="record.prompt" class="hint">{{ record.prompt.chars }} 字</span>
@@ -367,11 +384,11 @@ import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
+  saveCutoutCategory,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
 const PAGE_SIZE = 20;
-
 /* ── 图片预览：看大图 + 下载 + 复制 ───────────────── */
 /**
  * object URL 只能喂给 <img> 看，下载和复制要的是 Blob 本身，所以两份都留着。
@@ -407,6 +424,31 @@ async function changeRowRatio(record, v) {
       };
     }
     message.success(`${record.name} 出图比例 → ${next}（下次重抠生效）`);
+  } catch (e) {
+    message.error('保存失败：' + e.message);
+  }
+}
+
+/**
+ * 行内下拉改反推品类：选完即存，下次抠图生效。
+ * 「自动识别」= 清除覆盖，回到按订单规格+商品名的自动识别。
+ * 就地更新这一行，不 load() —— 否则分页/勾选会被重置。
+ */
+async function changeRowCategory(record, v) {
+  const next = v === '自动' || v == null || v === '' ? null : String(v);
+  try {
+    await saveCutoutCategory(record.name, next);
+    const i = items.value.findIndex((x) => x.name === record.name);
+    if (i >= 0) {
+      items.value[i] = {
+        ...items.value[i],
+        category: next ? { name: next } : record.categoryAuto,
+        categoryOverridden: !!next,
+      };
+    }
+    message.success(next
+      ? `${record.name} 反推提示词 → ${next}（下次抠图生效）`
+      : `${record.name} 反推提示词 → 自动识别`);
   } catch (e) {
     message.error('保存失败：' + e.message);
   }
@@ -1145,6 +1187,10 @@ onBeforeUnmount(() => {
 .ratio-select { width: 76px; }
 .ratio-select :deep(.ant-select-selector) { font-family: monospace; font-size: 12px; }
 .ratio-overridden :deep(.ant-select-selector) { border-color: #fa8c16; }
+
+/* 行内反推品类下拉：比比例宽一点（要放「自动识别（地垫）」这种文字）；改过的橙框 */
+.cat-select { width: 130px; }
+.cat-overridden :deep(.ant-select-selector) { border-color: #fa8c16; }
 .ratio-tag { cursor: pointer; font-family: monospace; }
 /* 任务进度条：单张图时百分比只会 0%↔100%，所以把「正在处理哪张图 / 卡在哪一步」
    放在进度条下面一行，那是这段时间里唯一有信息量的东西。 */

@@ -402,11 +402,12 @@
 | POST | `/api/cutout/pull` | 手动拉一次淘金出海「待整理」（orderStatus 0）订单图进收件目录（需专用窗口已登录，未登录回可操作错误） |
 | POST | `/api/cutout/pull/settings` | 图源设置：自动拉取开关 + 间隔（5/15/30/60 分钟，落盘 data/cutout/pull.json；**默认关闭 = 手动拉取**） |
 | POST | `/api/cutout/ratio` | 逐张出图比例：body `{name, ratio}`。`ratio` 传 `null`/空串 = 清除覆盖、回到跟随全局默认（3:2）；只认豆包那 8 档，别的 400 并列出合法值。落盘 `data/cutout/ratios.json`（**不写 index.json** —— 那个每次拉取都重写，覆盖会被抹掉） |
+| POST | `/api/cutout/category` | 逐张反推品类（页面行内下拉）：body `{name, category}`。`category` 传 `null`/''/'自动' = 清除覆盖、回到按「订单规格 + 商品名」的自动识别；只认「品类反推提示词」里已配的品类（手输新名字会造出没有 instruction 的空品类，静默退回通用指令）。落盘 `data/cutout/category-overrides.json`，同样不写 index.json。⚠ 覆盖表的键是**完整文件名**（`SKC99101221525.jpg`）—— runItem 里的 `basename` 去扩展名、`src` 带目录，三者不同，拿错就永远匹配不上 |
 | POST | `/api/cutout/pull/open-login` | 打开淘金出海专用窗口并停在订单页（登录一次用；token 始终留在浏览器里） |
 | POST | `/api/cutout/pull/import-login` | 导入登录态：把日常浏览器里的 taojin_auth 写进专用窗口（一次性；token 只进浏览器、不回显） |
 | POST | `/api/cutout/auto/settings` | 服务端自动抠图设置：开关 + 每轮上限（落盘 data/cutout/auto.json）。**监控页入口已下线**（当前 enabled=false，调度空转） |
 | POST | `/api/cutout/preset` | 预设提示词：开关（开着 = 不调 Codex，直接用这段话）+ 提示词正文（上限 20000 字，支持 `{{SUBJECT}}`）。**监控页入口已下线**（当前 enabled=false） |
-| GET | `/api/cutout/categories` | 品类反推指令库（页面「品类反推提示词」编辑器用）：按订单规格认品类 → 把该品类的要求拼进 Codex 反推指令 |
+| GET | `/api/cutout/categories` | 品类反推指令库（页面「品类反推提示词」编辑器用）：按**订单规格 + 商品名**认品类 → 把该品类的要求拼进 Codex 反推指令。两个字段都看是因为淘金的规格常是纯尺寸（「40cmX60cm」），品类词在商品名里（「长方形法兰绒地垫…」）；商品名优先，规格兜底 |
 | POST | `/api/cutout/categories` | 整份替换品类库（编辑器提交整个列表，后端统一归一化校验；有一条不合法就整体报错、什么都不写，不做半保存） |
 | POST | `/api/cutout/probe` | 免费探针（独立诊断，不再接进抠图任务）：用收件目录的一张图跑一次 Codex 反推 + 豆包网页版生成 + alpha 校验，写 `data/evidence/` 下的 cutout-probe.json 并回结论（body.image 只接受收件目录内已有文件名）。用途：验证豆包能不能出透明底 —— 实测结论是不可用（返回无 alpha 通道），故抠图任务不再有背景参数 |
 | GET | `/api/cutout/state` | 自动抠图监控状态（收件目录待抠图列表 + 四态计数 + 任务进度；`?thumb=<图片名>` 回产物 PNG 二进制，basename 收口 + 白名单防穿越） |

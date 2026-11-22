@@ -544,6 +544,15 @@ export function saveCutoutRatio(name, ratio) {
   return http.post('/api/cutout/ratio', { name, ratio });
 }
 
+/**
+ * 设/清某张图的反推品类（行内下拉）。
+ * category 传 null/''/'自动' = 清除覆盖，回到按订单规格+商品名的自动识别。
+ * 只认「品类反推提示词」里已配的品类。
+ */
+export function saveCutoutCategory(name, category) {
+  return http.post('/api/cutout/category', { name, category });
+}
+
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
 export function fetchCutoutCategories() {
   return http.get('/api/cutout/categories');
