@@ -195,6 +195,30 @@ ok('同步与任务互斥护栏存在', /有任务在跑/.test(apiSrc) && /正�
 ok('拉取阶段会上报进度（防进度条卡住）', /phase: 'fetch'/.test(fs.readFileSync('server/product-sync-core.mjs', 'utf8')));
 ok('类目计数同时返回全库与在售', /countOnSale/.test(fs.readFileSync('server/product-db.mjs', 'utf8')));
 ok('筛选下拉计数跟随状态筛选', /const onlyOnSale = filters\.saleStatus === 100/.test(fs.readFileSync('src/views/temu/products.vue', 'utf8')));
+
+// ── 4.5) 抠图页「原图 vs 产物」对比 ─────────────────────
+// 为什么值得钉：对比是**纯前端**能力（复用列表里已加载的两张 blob，不新增路由），
+// 所以 verify-cutout-task 那套服务端断言覆盖不到它，而 vite build 只在打包时跑。
+// 曾经在这里写属性三元时漏了一个单引号，build 报 "Unterminated string constant"
+// 才发现的 —— 那种错静态看一眼很容易漏，所以把契约钉在这里。
+const cutoutView = fs.readFileSync('src/views/pod/cutout.vue', 'utf8');
+ok('抠图页有「对比」入口（操作列，且无产物时禁用）',
+  /openCompare\(record\.name\)/.test(cutoutView) && /:disabled="!record\.result"/.test(cutoutView));
+ok('对比弹窗并排两张且各带标签',
+  /compare-grid/.test(cutoutView) && /tag-src">原图</.test(cutoutView) && /tag-out">产物（抠后）</.test(cutoutView));
+ok('对比复用已加载的 blob（不新拉接口）',
+  /compareSrcUrl = computed\(\(\) => srcThumbs\[compareName\.value\]/.test(cutoutView)
+  && /compareOutUrl = computed\(\(\) => thumbs\[compareName\.value\]/.test(cutoutView));
+ok('对比打开前确保两张都加载完，缺东西时说明缺什么而不是弹空框',
+  /await Promise\.all\(\[loadSrcThumb\(name\), loadThumb\(name\)\]\)/.test(cutoutView)
+  && /compareMissing\.value = `没加载出来/.test(cutoutView)
+  && /return;\s*\/\/ 不弹空框/.test(cutoutView));
+ok('对比用 computed 取图（刷新/重抠后弹窗不挂旧图）',
+  /srcThumbs\[compareName\.value\] \?\? ''/.test(cutoutView));
+// 宽高比不同（原图 1:1 / 产物 3:2）时必须等高 + contain，不能拉伸
+ok('对比两张等高且 object-fit: contain（不因宽高比差异变形）',
+  /\.compare-stage \{[^}]*height: 62vh[^}]*\}/.test(cutoutView)
+  && /object-fit: contain/.test(cutoutView));
 ok('文档说明了「叶子类目 vs 展示类目」两套体系', /两套类目体系/.test(doc1) && /展示类目/.test(doc1));
 
 // 账号页「自动检测」（FEATURES §3.8 / 手册 §4.11 已写明）必须真的在代码里，

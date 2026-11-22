@@ -269,6 +269,14 @@
                 type="link"
                 @click="runOne(record)"
               >重抠</a-button>
+              <a-tooltip :title="record.result ? '原图 vs 产物 并排看大图' : '还没有产物，先抠一张'">
+                <a-button
+                  size="small"
+                  type="link"
+                  :disabled="!record.result"
+                  @click="openCompare(record.name)"
+                >对比</a-button>
+              </a-tooltip>
               <a-button
                 v-if="record.status !== 'processing'"
                 size="small"
@@ -344,6 +352,48 @@
       </div>
     </a-modal>
 
+    <!-- 原图 vs 产物 对比：并排放大两张，用同一高度对齐（各自 object-fit: contain）。
+         为什么不做「滑块叠图」对比：原图是场景实拍、产物是校正后的满版平面图，
+         两者构图与尺度本来就不对齐，叠在一起只会互相干扰，看不出谁对谁错。
+         并排 + 等高才是能真对比的摆法。
+         数据不新拉：两张的 blob 缩略列表里已经加载过（thumbs / srcThumbs），直接复用。 -->
+    <a-modal
+      v-model:open="compareOpen"
+      :title="`原图 vs 产物 · ${compareName}`"
+      width="1280px"
+      :footer="null"
+    >
+      <div v-if="compareMissing" class="hint" style="margin-bottom: 8px">
+        {{ compareMissing }}（点「刷新」再试）
+      </div>
+      <div class="compare-grid">
+        <figure class="compare-cell">
+          <figcaption>
+            <span class="compare-tag tag-src">原图</span>
+            <span class="hint">商品实拍</span>
+          </figcaption>
+          <div class="compare-stage">
+            <a-image v-if="compareSrcUrl" :src="compareSrcUrl" alt="原图" />
+            <a-spin v-else size="large" />
+          </div>
+        </figure>
+        <figure class="compare-cell">
+          <figcaption>
+            <span class="compare-tag tag-out">产物（抠后）</span>
+            <span class="hint">满版印刷平面图</span>
+          </figcaption>
+          <div class="compare-stage">
+            <a-image v-if="compareOutUrl" :src="compareOutUrl" alt="产物" />
+            <a-spin v-else size="large" />
+          </div>
+        </figure>
+      </div>
+      <div class="hint" style="margin-top: 10px">
+        两张都按同一高度对齐、各自居中不变形，所以宽高比差异（原图 1:1 / 产物 3:2）不会影响判断。
+        要单张看大图或下载，点缩略图或「看原图」。
+      </div>
+    </a-modal>
+
     <!-- 提示词全文：最终提示词（留档）+ 拼进反推指令的品类要求 -->
     <a-modal
       v-model:open="promptModalOpen"
@@ -396,6 +446,34 @@ const previewOpen = ref(false);
 const previewName = ref('');
 const previewKind = ref('out');  // 'out' = 产物 / 'in' = 原图
 const previewUrl = computed(() => (previewKind.value === 'out' ? thumbs[previewName.value] : srcThumbs[previewName.value]));
+
+/* ── 原图 vs 产物 对比 ─────────────────────────────── */
+const compareOpen = ref(false);
+const compareName = ref('');
+const compareMissing = ref('');
+// 用 computed 而不是在 openCompare 里快照：模态框打开期间如果有人点了「刷新」/「重抠」，
+// 两边会跟着换成新数据，不会出现「弹窗里还挂着旧图」这种 silently stale 的情况。
+const compareSrcUrl = computed(() => srcThumbs[compareName.value] ?? '');
+const compareOutUrl = computed(() => thumbs[compareName.value] ?? '');
+
+/**
+ * 打开对比弹窗。先把两张都确保加载完再开 —— 否则会弹出一个半边转圈的框，
+ * 而这两张的 blob 列表里很可能已经拉过了（原图列按页预拉、产物列自动预拉），
+ * 绝大多数情况是瞬间就开。
+ */
+async function openCompare(name) {
+  compareName.value = name;
+  compareMissing.value = '';
+  await Promise.all([loadSrcThumb(name), loadThumb(name)]);
+  const miss = [];
+  if (!compareSrcUrl.value) miss.push('原图');
+  if (!compareOutUrl.value) miss.push('产物');
+  if (miss.length) {
+    compareMissing.value = `没加载出来：${miss.join(' / ')}`;
+    return;   // 不弹空框 —— 缺东西时说清楚缺什么，比开一个半空的模态框好
+  }
+  compareOpen.value = true;
+}
 
 /* ── 逐张出图比例 ───────────────── */
 /** 豆包只认固定 8 档，所以比例是下拉而不是自由输入 */
@@ -602,7 +680,7 @@ const columns = [
   { title: '提示词', key: 'prompt', width: 240 },
   { title: '状态', key: 'status', width: 120 },
   { title: '产物预览', key: 'preview', width: 120 },
-  { title: '操作', key: 'action', width: 170 },
+  { title: '操作', key: 'action', width: 200 },
 ];
 
 const humanBytes = (n) => {
@@ -1206,6 +1284,50 @@ onBeforeUnmount(() => {
 }
 .prev-box img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
 .prev-empty { color: #bbb; font-size: 12px; }
+
+/* 原图 vs 产物 对比：并排等高。
+   等高是为了让「同一物理尺寸」可判 —— 两张各自 object-fit: contain 居中，
+   宽高比不同（原图 1:1 / 产物 3:2）时窄的那张两侧留白，不会拉伸变形。 */
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+ gap: 14px;
+  align-items: start;
+}
+.compare-cell {
+  margin: 0;
+  min-width: 0;
+}
+.compare-cell figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.compare-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+.tag-src { background: #8c8c8c; }
+.tag-out { background: #1677ff; }
+.compare-stage {
+  height: 62vh;
+  min-height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+/* a-image 默认会给自己套一层 inline-block 的壳，这里让它撑满舞台再由内部 img 收尾 */
+.compare-stage :deep(.ant-image) { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.compare-stage :deep(.ant-image img) { max-width: 100%; max-height: 100%; object-fit: contain; }
 .prompt-cell { line-height: 1.5; }
 /* 提示词预览：窄列里只露两行，全文走弹窗（原来行内展开会把行高撑爆） */
 .prompt-preview {
