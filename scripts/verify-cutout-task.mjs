@@ -166,20 +166,36 @@ console.log('\n=== T2 反推指令 ===');
 // 提示词不再有模板拼装那一步，所以这里只守「发给 Codex 的话」。
 // TEMPLATE_FILE 仍在（TASK-001 探针读它做独立诊断），但不属于本任务的链路。
 assertOk('TEMPLATE_FILE 仍在（探针诊断用，不属本任务链路）', fs.existsSync(TEMPLATE_FILE), TEMPLATE_FILE);
-assertOk('话术要求只描述商品主体（不描述背景）', ASK_FOR_CUTOUT.includes('商品主体') && /不要描述背景/.test(ASK_FOR_CUTOUT));
+assertOk('话术要的是满版印刷平面图（不再是商品主体描述）', /满版平面图/.test(ASK_FOR_CUTOUT), ASK_FOR_CUTOUT.slice(0, 40));
+// 回归钉桩：2026-11-22 收纳箱那次，默认指令还是旧「去背景商品图」文案，
+// 与品类里写的「铺满的平面图，全铺满」直接打架 —— Codex 听哪边全看运气，
+// 于是同一批图里盖毯出了满版印花、收纳箱出了带地板墙面阴影的立体商品图。
+// 这三句是旧口径的指纹，任一句回来就说明又漂了。
+assertOk('**内联兜底不含旧「去背景商品图」指纹**（去掉背景 / 视角与朝向 / 抠出商品主体）',
+  !/去掉背景/.test(ASK_FOR_CUTOUT) && !/视角与朝向/.test(ASK_FOR_CUTOUT) && !/抠出商品主体/.test(ASK_FOR_CUTOUT),
+  '旧口径指纹复现');
 assertOk('resolveOptions 非法通道夹回免费通道', resolveOptions({ provider: 'ark2' }).provider === 'doubao-web' && resolveOptions({ provider: 'ark' }).provider === 'ark');
 
 /* ── T2b 「给 GPT 的反推指令」可自定义 ───────────────── */
 console.log('\n=== T2b 反推指令可自定义 ===');
 const askText = readAskTemplate();
 assertOk('反推指令默认文案来自 ask-template.txt', askText === fs.readFileSync(ASK_TEMPLATE_FILE, 'utf8').trim());
-assertOk('反推指令含正向口径「商品主体」', buildAsk({}).includes('商品主体') && askText.includes('{{SUBJECT}}'));
-assertOk('反推指令不含反向口径「只保留图案本身」', !askText.includes('只保留图案本身'));
-assertOk('反推指令明确禁止描述背景', /不要描述背景/.test(askText));
-assertOk('反推指令要求逐字给出画面文字', /逐字/.test(askText));
-assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('商品主体'));
+// 文件侧同样不能回退成旧口径（与上面兜底常量那条成对）
+assertOk('**文件默认文案不含旧「去背景商品图」指纹**',
+  !/去掉背景/.test(askText) && !/视角与朝向/.test(askText) && !/抠出商品主体/.test(askText),
+  askText.slice(0, 60));
+// 兜底常量与文件必须同一份口径：文件被误删时会静默回退到兜底，
+// 两边漂了就等于把这个 bug 留了个备份（实测已经漂过一次，见 ASK_FOR_CUTOUT 注释）。
+assertOk('**内联兜底与 ask-template.txt 逐字一致**（防文件丢失静默回退）',
+  ASK_FOR_CUTOUT === askText,
+  `兜底 ${ASK_FOR_CUTOUT.length} 字 vs 文件 ${askText.length} 字`);
+assertOk('反推指令要的是满版印刷平面图（不再是去背景商品图）', /满版平面图/.test(askText) && askText.includes('{{SUBJECT}}'), askText.slice(0, 40));
+assertOk('反推指令要求铺满四边四角、无白边', /铺满四边和四角/.test(askText) && /无白边/.test(askText));
+assertOk('反推指令明确排除立体厚度/其它面/拍摄视角', /不要描述商品的立体厚度、其它面或拍摄视角/.test(askText));
+assertOk('反推指令要求文字按原图准确拼写', /按原图准确拼写/.test(askText));
+assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('满版平面图'));
 assertOk('填了 → 以页面上的为准', buildAsk({ ask: '自定义指令：{{SUBJECT}}' , subject: 'X' }) === '自定义指令：X');
-assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('商品主体'));
+assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('满版平面图'));
 assertOk('resolveOptions 透传 askPrompt', resolveOptions({ askPrompt: 'X' }).askPrompt === 'X');
 assertOk('resolveOptions 缺省 askPrompt = 空串（走文件默认）', resolveOptions({}).askPrompt === '');
 assertOk('askPrompt 字段为 textarea 并提示留空', fieldOf('askPrompt')?.type === 'textarea' && /留空/.test(fieldOf('askPrompt')?.placeholder ?? ''), `${fieldOf('askPrompt')?.type}`);
