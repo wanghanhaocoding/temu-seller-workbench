@@ -356,12 +356,17 @@
          为什么不做「滑块叠图」对比：原图是场景实拍、产物是校正后的满版平面图，
          两者构图与尺度本来就不对齐，叠在一起只会互相干扰，看不出谁对谁错。
          并排 + 等高才是能真对比的摆法。
-         数据不新拉：两张的 blob 缩略列表里已经加载过（thumbs / srcThumbs），直接复用。 -->
+         数据不新拉：两张的 blob 缩略列表里已经加载过（thumbs / srcThumbs），直接复用。
+
+         为什么全屏：这张图是要拿去看「抠得对不对」的，任何边框/留白都在抢注意力，
+         而两张并排本来就需要尽量大的画布。用 wrapClassName + CSS 把模态框铺满视口
+         （antd 的 Modal 没有内置 fullscreen，Drawer 才有，但这里要的是居中模态的语义）。 -->
     <a-modal
       v-model:open="compareOpen"
       :title="`原图 vs 产物 · ${compareName}`"
-      width="1280px"
+      wrap-class-name="compare-fullscreen"
       :footer="null"
+      :z-index="1200"
     >
       <div v-if="compareMissing" class="hint" style="margin-bottom: 8px">
         {{ compareMissing }}（点「刷新」再试）
@@ -388,7 +393,7 @@
           </div>
         </figure>
       </div>
-      <div class="hint" style="margin-top: 10px">
+      <div class="hint compare-foot">
         两张都按同一高度对齐、各自居中不变形，所以宽高比差异（原图 1:1 / 产物 3:2）不会影响判断。
         要单张看大图或下载，点缩略图或「看原图」。
       </div>
@@ -1291,18 +1296,24 @@ onBeforeUnmount(() => {
 .compare-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
- gap: 14px;
-  align-items: start;
+  gap: 14px;
+  align-items: stretch;
+  flex: 1;            /* 撑满模态框正文剩余高度 */
+  min-height: 0;      /* grid 子项要被压缩，否则会溢出正文把脚注顶出去 */
 }
 .compare-cell {
   margin: 0;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 .compare-cell figcaption {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
+  flex: none;
 }
 .compare-tag {
   display: inline-block;
@@ -1315,8 +1326,8 @@ onBeforeUnmount(() => {
 .tag-src { background: #8c8c8c; }
 .tag-out { background: #1677ff; }
 .compare-stage {
-  height: 62vh;
-  min-height: 320px;
+  flex: 1;            /* 接管 figcaption 之外的全部高度 */
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1328,6 +1339,40 @@ onBeforeUnmount(() => {
 /* a-image 默认会给自己套一层 inline-block 的壳，这里让它撑满舞台再由内部 img 收尾 */
 .compare-stage :deep(.ant-image) { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 .compare-stage :deep(.ant-image img) { max-width: 100%; max-height: 100%; object-fit: contain; }
+.compare-foot { margin-top: 10px; flex: none; }
+
+/* 全屏：antd Modal 没有内置 fullscreen（那是 Drawer 的能力），用 wrapClassName 铺满视口。
+   三处都要动：定位（居中 → 贴边）、尺寸（1280px/52vh → 100vw/100vh）、
+   content 改 flex 列布局让 body 接管剩余高度。少一处就会出现「有滚动条」或「图被压扁」。 */
+.compare-fullscreen .ant-modal {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  margin: 0;
+  top: 0;
+  padding-bottom: 0;
+}
+.compare-fullscreen .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  border-radius: 0;
+}
+.compare-fullscreen .ant-modal-header {
+  flex: none;
+  margin-bottom: 0;
+}
+.compare-fullscreen .ant-modal-body {
+  flex: 1;
+  min-height: 0;      /* 没有这条，flex 子项不会收缩，长图会把 body 撑出滚动条 */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+/* 关按钮在 100vh 的 content 里会被 flex 挤到角落，单独钉住右上角 */
+.compare-fullscreen .ant-modal-close {
+  top: 12px;
+  inset-inline-end: 16px;
+}
 .prompt-cell { line-height: 1.5; }
 /* 提示词预览：窄列里只露两行，全文走弹窗（原来行内展开会把行高撑爆） */
 .prompt-preview {

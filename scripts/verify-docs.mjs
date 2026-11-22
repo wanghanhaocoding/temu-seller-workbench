@@ -217,8 +217,20 @@ ok('对比用 computed 取图（刷新/重抠后弹窗不挂旧图）',
   /srcThumbs\[compareName\.value\] \?\? ''/.test(cutoutView));
 // 宽高比不同（原图 1:1 / 产物 3:2）时必须等高 + contain，不能拉伸
 ok('对比两张等高且 object-fit: contain（不因宽高比差异变形）',
-  /\.compare-stage \{[^}]*height: 62vh[^}]*\}/.test(cutoutView)
+  /\.compare-stage \{[^}]*flex: 1[^}]*\}/.test(cutoutView)
   && /object-fit: contain/.test(cutoutView));
+// 全屏：antd Modal 没有内置 fullscreen，靠 wrapClassName + 三处 CSS（定位/尺寸/flex 列布局）。
+// 少任何一处都会退化成「有滚动条」或「图被压扁」，而这种退化 build 不报错、看一眼也难发现。
+ok('对比弹窗铺满视口（wrapClassName + 100vw/100vh）',
+  /wrap-class-name="compare-fullscreen"/.test(cutoutView)
+  && /\.compare-fullscreen \.ant-modal \{[^}]*100vw/.test(cutoutView)
+  && /\.compare-fullscreen \.ant-modal-content \{[^}]*height: 100vh/.test(cutoutView));
+ok('全屏后正文仍是不滚动的 flex 列（min-height:0，防长图撑出滚动条）',
+  /\.compare-fullscreen \.ant-modal-body \{[^}]*min-height: 0/.test(cutoutView)
+  && /\.compare-grid \{[^}]*min-height: 0/.test(cutoutView)
+  && /\.compare-cell \{[^}]*min-height: 0/.test(cutoutView));
+ok('全屏弹窗不再写死 width/高度（旧 1280px + 62vh 已移除）',
+  !/width="1280px"/.test(cutoutView) && !/height: 62vh/.test(cutoutView));
 ok('文档说明了「叶子类目 vs 展示类目」两套体系', /两套类目体系/.test(doc1) && /展示类目/.test(doc1));
 
 // 账号页「自动检测」（FEATURES §3.8 / 手册 §4.11 已写明）必须真的在代码里，
