@@ -48,6 +48,7 @@ import { pullState, runPull, savePullConfig, openTaojinOrders, startPullSchedule
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
+import { saveSwapInput, generateSwap, swapOutputPath } from './pattern-swap.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
@@ -1255,6 +1256,23 @@ const routes = {
    */
   async 'GET /api/cutout/categories'() {
     return { ok: true, categories: loadCategories() };
+  },
+
+  /**
+   * 套图：两张图 → 豆包出图。同步等结果（一次 1~4 分钟），前端要给大超时。
+   * 只读本模块自己的 data/pattern-swap/in，不碰采集库/平台，天然在既有鉴权链内。
+   */
+  async 'POST /api/pattern-swap/generate'(url, params, body = {}) {
+    const baseName = body?.baseName;
+    const patternName = body?.patternName;
+    if (!baseName || !patternName) throw new ApiError(400, '缺少 baseName / patternName');
+    const r = await generateSwap({
+      baseName,
+      patternName,
+      prompt: body?.prompt,
+      ratio: String(body?.ratio ?? '自动'),
+    });
+    return { ...r, url: '/api/pattern-swap/image?file=' + encodeURIComponent(r.file) };
   },
 
   async 'POST /api/cutout/ref/remove'(url, params, body = {}) {
@@ -3343,6 +3361,27 @@ function streamCutoutRef(res, url, cors) {
   }
 }
 
+/** 套图输入图上传（base / pattern）：同参考图口径，raw 二进制 + 文件名走查询串 */
+async function uploadSwapImage(req, res, url, cors) {
+  try {
+    const buf = await readRawBody(req, 30 * 1024 * 1024 + 1);
+    return json(res, 200, saveSwapInput(url.searchParams.get('role'), url.searchParams.get('name'), buf), cors);
+  } catch (e) {
+    const msg = e?.message ?? '上传失败';
+    return json(res, /上限/.test(msg) ? 413 : 400, { ok: false, error: msg, message: msg }, cors);
+  }
+}
+
+function streamSwapImage(res, url, cors) {
+  try {
+    const content = fs.readFileSync(swapOutputPath(url.searchParams.get('file')));
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    json(res, 404, { ok: false, error: e?.message ?? '读取失败' }, cors);
+  }
+}
+
 async function uploadCarouselImage(req, res, url, cors) {
   try {
     const buf = await readRawBody(req, MAX_IMAGE_BYTES + 1);
@@ -3427,6 +3466,12 @@ const server = http.createServer(async (req, res) => {
       return streamCutoutSource(res, url, cors);
     }
     // 套图产物/原图缩略：同样是二进制，不能走 JSON 通道（必须在 matchRoute 之前）
+    if (url.pathname === '/api/pattern-swap/upload' && req.method === 'POST') {
+      return uploadSwapImage(req, res, url, cors);
+    }
+    if (url.pathname === '/api/pattern-swap/image') {
+      return streamSwapImage(res, url, cors);
+    }
     if (url.pathname === '/api/cutout/ref') {
       return req.method === 'POST' ? uploadCutoutRef(req, res, url, cors) : streamCutoutRef(res, url, cors);
     }

@@ -48,7 +48,11 @@ const norm = (r) => r.replace(/:[a-zA-Z]+/g, ':x').replace(/\/+/g, '/').trim();
 // ── 1) 代码里的路由 ──────────────────────────────────────
 const codeSet = new Set([...apiSrc.matchAll(/'(GET|POST) (\/api\/[^']+)'/g)].map((m) => norm(`${m[1]} ${m[2]}`)));
 // 有些路由是内联处理的（不在 routes 表里），例如 /api/handshake
-for (const m of apiSrc.matchAll(/url\.pathname === '(\/api\/[^']+)'/g)) codeSet.add(norm(`GET ${m[1]}`));
+for (const m of apiSrc.matchAll(/url\.pathname === '(\/api\/[^']+)'([^\n]*)/g)) {
+  // 同一行里的 req.method 守卫决定方法：上传类接口是 POST-only，一律记 GET 会误报「文档缺 GET」
+  const guard = (m[2] || '').match(/req\.method === '(GET|POST)'/);
+  codeSet.add(norm(`${guard ? guard[1] : 'GET'} ${m[1]}`));
+}
 
 // ── 2) 文档 API 表里声明的路由（按行解析） ────────────────
 function parseDocRoutes(text) {
@@ -205,12 +209,12 @@ const cutoutView = fs.readFileSync('src/views/pod/cutout.vue', 'utf8');
 ok('抠图页有「对比」入口（操作列，且无产物时禁用）',
   /openCompare\(record\.name\)/.test(cutoutView) && /:disabled="!record\.result"/.test(cutoutView));
 ok('对比弹窗并排两张且各带标签',
-  /compare-grid/.test(cutoutView) && /tag-src">原图</.test(cutoutView) && /tag-out">产物（抠后）</.test(cutoutView));
+  /compare-grid/.test(cutoutView) && /tag-src">(原图|参考图)</.test(cutoutView) && /tag-out">产物（抠后）</.test(cutoutView));
 ok('对比复用已加载的 blob（不新拉接口）',
   /compareSrcUrl = computed\(\(\) => srcThumbs\[compareName\.value\]/.test(cutoutView)
   && /compareOutUrl = computed\(\(\) => thumbs\[compareName\.value\]/.test(cutoutView));
 ok('对比打开前确保两张都加载完，缺东西时说明缺什么而不是弹空框',
-  /await Promise\.all\(\[loadSrcThumb\(name\), loadThumb\(name\)\]\)/.test(cutoutView)
+  /await Promise\.all\(\[\s*loadSrcThumb\(name\),\s*loadThumb\(name\)/.test(cutoutView)
   && /compareMissing\.value = `没加载出来/.test(cutoutView)
   && /return;\s*\/\/ 不弹空框/.test(cutoutView));
 ok('对比用 computed 取图（刷新/重抠后弹窗不挂旧图）',

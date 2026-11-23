@@ -73,6 +73,12 @@ const routes = [
     meta: { title: '日日新生图' },
   },
   {
+    path: '/pod/pattern',
+    name: 'PodPattern',
+    component: () => import('@/views/pod/pattern.vue'),
+    meta: { title: '套图' },
+  },
+  {
     path: '/pod/cutout',
     name: 'PodCutout',
     component: () => import('@/views/pod/cutout.vue'),

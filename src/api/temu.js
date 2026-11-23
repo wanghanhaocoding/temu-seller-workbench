@@ -580,6 +580,31 @@ export function fetchCutoutRef(stem, file) {
   return http.get('/api/cutout/ref', { params: { stem, file }, responseType: 'blob' });
 }
 
+/* ── 套图（pattern swap）：底图 + 图案 → 豆包出图 ─────────────────
+ *   POST /api/pattern-swap/upload?role=base|pattern&name=  上传（raw 二进制）
+ *   POST /api/pattern-swap/generate                        出图（同步等 1~4 分钟）
+ *   GET  /api/pattern-swap/image?file=                     取产物（blob）
+ */
+
+/** 上传套图输入图：role = base（底图）/ pattern（图案） */
+export function uploadSwapImage(role, file) {
+  return http.post('/api/pattern-swap/upload', file, {
+    params: { role, name: file.name },
+    headers: { 'Content-Type': 'application/octet-stream' },
+    timeout: 120000,
+  });
+}
+
+/** 跑一次套图（后端同步等豆包出图，给足 15 分钟） */
+export function generateSwap(body) {
+  return http.post('/api/pattern-swap/generate', body, { timeout: 15 * 60 * 1000 });
+}
+
+/** 取套图产物（blob） */
+export function fetchSwapImage(file) {
+  return http.get('/api/pattern-swap/image', { params: { file }, responseType: 'blob' });
+}
+
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
 export function fetchCutoutCategories() {
   return http.get('/api/cutout/categories');
