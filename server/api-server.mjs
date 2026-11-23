@@ -47,6 +47,7 @@ import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
+import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
@@ -1256,6 +1257,13 @@ const routes = {
     return { ok: true, categories: loadCategories() };
   },
 
+  async 'POST /api/cutout/ref/remove'(url, params, body = {}) {
+    const stem = body.stem ?? params.stem;
+    const file = body.file ?? params.file;
+    if (!stem || !file) throw new ApiError(400, '缺少 stem / file');
+    return removeRef(stem, file);
+  },
+
   async 'POST /api/cutout/categories'(url, params, body = {}) {
     try {
       return { ok: true, categories: saveCategories(body?.categories) };
@@ -1298,7 +1306,10 @@ const routes = {
   async 'POST /api/cutout/remove'(url, params, body = {}) {
     const names = Array.isArray(body?.names) ? body.names.map((n) => path.basename(String(n))) : [];
     if (!names.length) throw new ApiError(400, '缺少 names');
-    return removeCutoutItems(names);
+    const r = removeCutoutItems(names);
+    // 首图删了，挂在它主干上的自定义参考图也一并清掉（否则 refs 目录留孤儿，肉眼看不见却一直占盘）
+    for (const n of names) clearRefs(path.basename(n, path.extname(n)));
+    return r;
   },
 
   /**
@@ -2923,6 +2934,9 @@ function cutoutState() {
       srcRatio,
       ratio,
       ratioOverridden: !!ratioOverrides[e.name],
+      // 自定义参考图（额外角度）：反推与出图都会一起喂给模型
+      refs: listRefs(stem).map((r) => ({ file: r.file, url: r.url })),
+      maxRefs: MAX_REF_PER_IMAGE,
     };
   });
 
@@ -3294,6 +3308,41 @@ async function uploadRef(req, res, url, cors) {
  * 落盘名由**服务端生成**（不让客户端决定文件名）—— 所以客户端那个 name 只用来取扩展名，
  * 就算带 `../` 也构不成路径穿越（扩展名不过白名单就 400）。
  */
+/**
+ * 抠图的**额外参考图**（用户在页面上给某张首图补的角度图）。
+ * 与「参考图上传」同口径：raw 二进制 body + 文件名走查询串，避免 base64 撑爆 1MB 限制。
+ * 落盘名由服务端生成（序号 + 安全化名字），客户端的 name 只用来取扩展名。
+ */
+async function uploadCutoutRef(req, res, url, cors) {
+  try {
+    const stem = url.searchParams.get('stem');
+    if (!stem) return json(res, 400, { ok: false, error: '缺少 stem（首图主干名）' }, cors);
+    const buf = await readRawBody(req, MAX_CUTOUT_REF_BYTES + 1);
+    const saved = saveRef(stem, url.searchParams.get('name'), buf);
+    return json(res, 200, saved, cors);
+  } catch (e) {
+    const msg = e?.message ?? '上传失败';
+    return json(res, /上限/.test(msg) ? 413 : 400, { ok: false, error: msg, message: msg }, cors);
+  }
+}
+
+function streamCutoutRef(res, url, cors) {
+  try {
+    const stem = url.searchParams.get('stem');
+    const file = url.searchParams.get('file');
+    const hit = listRefs(stem).find((r) => r.file === path.basename(String(file ?? '')));
+    if (!hit) return json(res, 404, { ok: false, error: '参考图不存在' }, cors);
+    const content = fs.readFileSync(hit.path);
+    const ext = path.extname(hit.path).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.bmp' ? 'image/bmp' : 'image/jpeg';
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.end(content);
+  } catch (e) {
+    const msg = e?.message ?? '读取参考图失败';
+    json(res, 500, { ok: false, error: msg, message: msg }, cors);
+  }
+}
+
 async function uploadCarouselImage(req, res, url, cors) {
   try {
     const buf = await readRawBody(req, MAX_IMAGE_BYTES + 1);
@@ -3378,6 +3427,9 @@ const server = http.createServer(async (req, res) => {
       return streamCutoutSource(res, url, cors);
     }
     // 套图产物/原图缩略：同样是二进制，不能走 JSON 通道（必须在 matchRoute 之前）
+    if (url.pathname === '/api/cutout/ref') {
+      return req.method === 'POST' ? uploadCutoutRef(req, res, url, cors) : streamCutoutRef(res, url, cors);
+    }
     if (url.pathname === '/api/suit/state' && url.searchParams.get('thumb')) {
       return streamSuitThumb(res, url, cors);
     }

@@ -553,6 +553,33 @@ export function saveCutoutCategory(name, category) {
   return http.post('/api/cutout/category', { name, category });
 }
 
+/* ── 抠图：自定义参考图（额外角度）──────────────────────────────────
+ * 与服务端 server/cutout-refs.mjs 一一对应，以「首图主干名」为主键：
+ *   POST /api/cutout/ref?stem=&name=   上传（raw 二进制，同参考图口径）
+ *   GET  /api/cutout/ref?stem=&file=   取图（blob：<img src> 带不了 X-API-Token）
+ *   POST /api/cutout/ref/remove        删除
+ * 上传后 Codex 反推与豆包出图会用「首图 + 这些参考图」一起喂给模型。
+ */
+
+/** 上传一张自定义参考图（原始二进制，不走 JSON base64 —— 几 MB 的图会 413） */
+export function uploadCutoutRef(stem, file) {
+  return http.post('/api/cutout/ref', file, {
+    params: { stem, name: file.name },
+    headers: { 'Content-Type': 'application/octet-stream' },
+    timeout: 120000,
+  });
+}
+
+/** 删除一张自定义参考图 */
+export function removeCutoutRef(stem, file) {
+  return http.post('/api/cutout/ref/remove', { stem, file });
+}
+
+/** 取自定义参考图给预览（blob） */
+export function fetchCutoutRef(stem, file) {
+  return http.get('/api/cutout/ref', { params: { stem, file }, responseType: 'blob' });
+}
+
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
 export function fetchCutoutCategories() {
   return http.get('/api/cutout/categories');

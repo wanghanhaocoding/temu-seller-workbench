@@ -83,15 +83,28 @@ function quoteArg(v) {
 
 /**
  * 调 codex CLI 看图产出描述。
+ *
+ * 多张参考图：`imagePaths` 里的每一张都会用 `-i` 挂上去（codex 支持多次 -i）。
+ * 单张调用仍用 `imagePath`（既有调用方不用改）。多图时会在指令末尾补一句
+ * 「这些是同一商品的不同角度」，否则模型会把它们当成不同商品分别描述。
+ *
  * @returns {Promise<string>} 纯描述文本（已去掉可能的换行）
  */
-export function askCodex({ imagePath, ask = ASK_FOR_DETAIL, cwd, model, timeoutMs = 300000 } = {}) {
+export function askCodex({ imagePath, imagePaths, ask = ASK_FOR_DETAIL, cwd, model, timeoutMs = 300000 } = {}) {
+  const rawImgs = Array.isArray(imagePaths) && imagePaths.length ? imagePaths : [imagePath];
+  const imgs = rawImgs.filter(Boolean).map((p) => path.resolve(p));
+  if (!imgs.length) return Promise.reject(new Error('askCodex：至少需要一张参考图'));
+  const askText = imgs.length > 1
+    ? `${ask}
+
+（本次提供 ${imgs.length} 张参考图，它们是**同一个商品**的不同角度或局部细节：请综合全部图片判断商品的完整形态、结构与被遮挡的部分，不要把它们当作多个商品分别描述。）`
+    : ask;
   return new Promise((resolve, reject) => {
     const workDir = cwd ?? path.join(os.tmpdir(), 'pod-codex-cwd');
     fs.mkdirSync(workDir, { recursive: true });
     const outFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pod-codex-')), 'last.txt');
 
-    const args = ['exec', '-i', quoteArg(path.resolve(imagePath)), '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-o', quoteArg(outFile)];
+    const args = ['exec', ...imgs.flatMap((p) => ['-i', quoteArg(p)]), '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-o', quoteArg(outFile)];
     if (model) args.push('-m', quoteArg(model));
     args.push('-'); // 提示词从 stdin 读
 
@@ -142,6 +155,6 @@ export function askCodex({ imagePath, ask = ASK_FOR_DETAIL, cwd, model, timeoutM
     });
 
     child.stdin?.on('error', () => { /* 子进程提前退出时忽略 EPIPE */ });
-    child.stdin?.end(ask);
+    child.stdin?.end(askText);
   });
 }

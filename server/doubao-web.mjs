@@ -647,14 +647,19 @@ async function fetchResultBytes({ send, url, timeoutMs = 60000 }) {
  *   挤爆 Node 内置 WebSocket，连接以 1006 关闭后所有 CDP 调用永久挂起）。
  */
 export async function generateOne({
-  imagePath, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
+  imagePath, imagePaths, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
 } = {}) {
-  if (!imagePath || !fs.existsSync(path.resolve(imagePath))) throw new Error(`参考图不存在：${imagePath}`);
+  // 多张参考图：imagePaths 优先（第一张仍作为产物命名的主图）；单张调用照旧用 imagePath
+  const imgs = (Array.isArray(imagePaths) && imagePaths.length ? imagePaths : [imagePath])
+    .filter(Boolean).map((p) => path.resolve(p));
+  if (!imgs.length) throw new Error('参考图为空');
+  const missing = imgs.filter((p) => !fs.existsSync(p));
+  if (missing.length) throw new Error(`参考图不存在：${missing.join(', ')}`);
   if (!String(prompt ?? '').trim()) throw new Error('提示词为空');
 
   const step = (s) => { try { onStep?.(s); } catch { /* 进度回调不该影响主流程 */ } };
   const startedAt = Date.now();
-  const name = basename ?? path.basename(imagePath, path.extname(imagePath));
+  const name = basename ?? path.basename(imgs[0], path.extname(imgs[0]));
 
   await ensureDoubaoBrowser();
   const { send, evaluate, close } = await connect();
@@ -717,8 +722,9 @@ export async function generateOne({
     const h = await send('Runtime.evaluate', { expression: `document.querySelector('${SEL.fileInput}')` });
     const objectId = h.result?.result?.objectId;
     if (!objectId) throw new Error('拿不到上传输入框的句柄；当前锚点：' + await evaluate(listTestIds));
-    await send('DOM.setFileInputFiles', { files: [path.resolve(imagePath)], objectId });
-    await waitFor(evaluate, `document.querySelectorAll('${SEL.composer} img').length > ${composerImgs}`, { timeoutMs: 30000, intervalMs: 1000, label: '参考图附件就绪' });
+    await send('DOM.setFileInputFiles', { files: imgs, objectId });
+    // 附件就绪判据要等**全部**参考图到位（N 张就等基线 +N），否则提示词会在图还没传完时发出去
+    await waitFor(evaluate, `document.querySelectorAll('${SEL.composer} img').length >= ${composerImgs + imgs.length}`, { timeoutMs: 60000, intervalMs: 1000, label: '参考图附件就绪（' + imgs.length + ' 张）' });
 
     step('填入提示词');
     await evaluate(`(() => { const ed = document.querySelector('${SEL.input}'); if (!ed) return false; ed.focus(); return true; })()`);

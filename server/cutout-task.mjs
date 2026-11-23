@@ -36,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
+import { refPaths } from './cutout-refs.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, DOUBAO_RATIOS } from './doubao-web.mjs';
 
@@ -349,9 +350,16 @@ registerTask({
     //    不套模板 —— 模板里写死的「商品居中/四边留白/纯白背景」会冲掉指令里要求的
     //    「铺满/全铺满/只要正面」（实测：同一张收纳箱，套模板出白底商品图）。
     //    出图比例不在这条链路上，由豆包那边的固定档位单独设（见下面 gen 的 ratio）。
+    // 额外参考图：用户在页面上给这张首图补的其它角度/局部。Codex 反推与豆包出图**用同一组**，
+    // 否则「反推时看得全、出图时又只有一张」，被遮挡的部分依旧补不回来。
+    const extraRefs = refPaths(basename);
+    const imagePaths = [src, ...extraRefs];
+    if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
+
     engine?.note?.(`Codex 正在看图：${item.label}`);
     const prompt = await askers.codex({
       imagePath: src,
+      imagePaths,
       ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
     });
     engine?.note?.(null);
@@ -371,7 +379,7 @@ registerTask({
     fs.mkdirSync(absOut, { recursive: true });
     const t0 = Date.now();
     const r = await gen({
-      imagePath: src, prompt, outDir: absOut, basename,
+      imagePath: src, imagePaths, prompt, outDir: absOut, basename,
       ratio,
       onStep: (s) => engine?.note?.(`豆包：${s}`),
     });

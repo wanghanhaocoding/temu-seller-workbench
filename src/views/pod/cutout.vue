@@ -179,6 +179,21 @@
               <span v-if="record.srcRatio" class="hint">原图 {{ record.srcRatio }}</span>
               <span v-else class="hint">原图比例未知</span>
             </div>
+            <!-- 自定义参考图（额外角度）：补几张其它角度，Codex 反推与豆包出图都会一起看，
+                 被遮挡的结构才补得回来。挂在首图主干名上，重抠自动带上，不用每次重传。 -->
+            <div class="ref-line">
+              <span class="hint">参考图 {{ 1 + (record.refs?.length || 0) }} 张</span>
+              <span v-for="r in record.refs" :key="r.file" class="ref-chip" :title="r.file">
+                <img v-if="refThumbs[r.url]" :src="refThumbs[r.url]" alt="" />
+                <span v-else class="ref-ph">图</span>
+                <a class="ref-del" title="移除这张参考图" @click.prevent="dropRef(record, r)">×</a>
+              </span>
+              <label v-if="(record.refs?.length || 0) < (record.maxRefs ?? 4)" class="ref-add">
+                + 添加
+                <input type="file" accept="image/*" multiple @change="(e) => addRefs(record, e)" />
+              </label>
+              <span v-else class="hint">已达 {{ record.maxRefs ?? 4 }} 张上限</span>
+            </div>
           </template>
           <!-- 图源归因：同一张图可能被多张订单共用（实测有），所以按行列出而不是只取第一条 -->
           <template v-else-if="column.key === 'shop'">
@@ -436,7 +451,7 @@ import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
-  saveCutoutCategory,
+  saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
@@ -705,6 +720,9 @@ const inflight = new Set();
 // 原图缩略：<img> 带不了 X-API-Token，所以照样走 blob 拉
 const srcThumbs = reactive({});
 const srcInflight = reactive(new Set());
+// 自定义参考图缩略：key = 参考图的接口 url（stem+file 唯一）
+const refThumbs = reactive({});
+const refInflight = new Set();
 
 /**
  * 取产物缩略图。
@@ -733,6 +751,59 @@ function dropThumb(name) {
   URL.revokeObjectURL(thumbs[name]);
   delete thumbs[name];
   thumbBlobs.delete(name);
+}
+
+/* ── 自定义参考图（额外角度）─────────────────────────────────────
+ * 为什么需要：首图常常只拍到一面，被遮挡的结构（背面/侧面/提手接口）Codex 反推不出来、
+ * 豆包只能猜，于是出图要重抠。补 1~2 张同商品其它角度后，两张模型都能看全。
+ * 参考图挂在该首图的「主干名」上（服务端 data/cutout/refs/<stem>/），重抠时自动带上。 */
+async function loadRefThumb(stem, ref) {
+  const key = ref?.url;
+  if (!key || refThumbs[key] || refInflight.has(key)) return;
+  refInflight.add(key);
+  try {
+    const blob = await fetchCutoutRef(stem, ref.file);
+    if (blob) refThumbs[key] = URL.createObjectURL(blob);
+  } catch { /* 缩略图失败不打断主流程：行内仍显示文件名 */ } finally { refInflight.delete(key); }
+}
+
+function syncRefThumbs() {
+  for (const it of items.value) for (const r of it.refs ?? []) loadRefThumb(it.stem, r);
+}
+
+/** 给某张首图补参考图（可多选，超上限的部分直接不传并说明） */
+async function addRefs(record, ev) {
+  const files = Array.from(ev?.target?.files ?? []);
+  if (ev?.target) ev.target.value = '';            // 允许重复选同一张
+  if (!files.length) return;
+  const max = record.maxRefs ?? 4;
+  const room = max - (record.refs?.length ?? 0);
+  if (room <= 0) return message.warning(`这张首图已经有 ${max} 张参考图了（上限）`);
+  const take = files.slice(0, room);
+  if (files.length > room) message.warning(`每张首图最多再补 ${max} 张，本次只传前 ${room} 张`);
+  let ok = 0;
+  for (const file of take) {
+    try {
+      await uploadCutoutRef(record.stem, file);
+      ok += 1;
+    } catch (e) {
+      message.error(`${file.name} 上传失败：${e?.message ?? e}`);
+    }
+  }
+  if (ok) {
+    message.success(`已添加 ${ok} 张参考图（重抠时 Codex 与豆包都会一起看）`);
+    await poll();
+  }
+}
+
+async function dropRef(record, ref) {
+  try {
+    await removeCutoutRef(record.stem, ref.file);
+    if (refThumbs[ref.url]) { URL.revokeObjectURL(refThumbs[ref.url]); delete refThumbs[ref.url]; }
+    await poll();
+  } catch (e) {
+    message.error('删除参考图失败：' + (e?.message ?? e));
+  }
 }
 
 /** 原图缩略（原图列直接显示）：一张就几 MB，所以按页预拉、失败留按钮重试，不弹 toast。
@@ -824,6 +895,7 @@ function syncThumbs() {
   const alive = new Set(items.value.map((i) => i.name));
   for (const k of Object.keys(thumbs)) if (!alive.has(k)) dropThumb(k);
   for (const k of Object.keys(srcThumbs)) if (!alive.has(k)) dropSrcThumb(k);
+  syncRefThumbs();
 }
 
 /** 列表刷新后清掉失效选中项：行没了或变成处理中，残留在 selectedRowKeys 里会让批量删除报错 */
@@ -1253,6 +1325,14 @@ onBeforeUnmount(() => {
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
 .ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+/* 自定义参考图：行内小方片 + 「+ 添加」（label 包隐藏 input，点一下就能选文件） */
+.ref-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.ref-chip { position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; border: 1px solid #e5e5e5; background: #fafafa; }
+.ref-chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ref-ph { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: #bbb; font-size: 11px; }
+.ref-del { position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; line-height: 11px; text-align: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 11px; }
+.ref-add { cursor: pointer; font-size: 12px; color: #1677ff; border: 1px dashed #91caff; border-radius: 4px; padding: 2px 6px; }
+.ref-add input { display: none; }
 /* 行内比例下拉：窄、紧凑；改过的（非默认 3:2）用橙色边框标出来 */
 .ratio-select { width: 76px; }
 .ratio-select :deep(.ant-select-selector) { font-family: monospace; font-size: 12px; }
