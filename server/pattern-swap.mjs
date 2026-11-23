@@ -95,3 +95,29 @@ export async function generateSwap({ baseName, patternName, prompt, ratio = '自
   const bytes = fs.statSync(path.join(SWAP_OUT_DIR, file)).size;
   return { ok: true, file, bytes, width: info.width, height: info.height, ms: Date.now() - t0 };
 }
+
+/** 抠图收件目录（与 cutout-task.mjs 的 DEFAULT_IN_DIR 同值；套完直接进抠图队列用） */
+export const CUTOUT_IN_DIR = process.env.CUTOUT_IN_DIR ? path.resolve(process.env.CUTOUT_IN_DIR) : path.resolve('data', 'cutout', 'in');
+
+/**
+ * 把套图产物复制进抠图收件目录 —— 「套完直接抠」，不用手动下载再搬文件。
+ * 用**复制**而不是移动：产物留在 out 里，页面还能预览/下载；抠图那边按它自己的命名规则落产物。
+ * 重名自动加 -1/-2，不覆盖已有图。
+ */
+export function sendOutputsToCutout(files = []) {
+  const list = (Array.isArray(files) ? files : [files]).filter(Boolean);
+  if (!list.length) throw new Error('没有要送入的产物');
+  fs.mkdirSync(CUTOUT_IN_DIR, { recursive: true });
+  const copied = [];
+  for (const f of list) {
+    const src = swapOutputPath(f);
+    // 产物本身就带 swap- 前缀，别再叠一层（否则会变成 swap-swap-…）
+    const stem = path.basename(String(f), path.extname(String(f)));
+    let dst = path.join(CUTOUT_IN_DIR, stem + '.png');
+    let n = 1;
+    while (fs.existsSync(dst)) dst = path.join(CUTOUT_IN_DIR, `${stem}-${n++}.png`);
+    fs.copyFileSync(src, dst);
+    copied.push(path.basename(dst));
+  }
+  return { ok: true, copied: copied.length, files: copied, dir: CUTOUT_IN_DIR };
+}

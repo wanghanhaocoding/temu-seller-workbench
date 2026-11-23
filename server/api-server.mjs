@@ -48,7 +48,7 @@ import { pullState, runPull, savePullConfig, openTaojinOrders, startPullSchedule
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
-import { saveSwapInput, generateSwap, swapOutputPath } from './pattern-swap.mjs';
+import { saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout } from './pattern-swap.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
@@ -1295,6 +1295,11 @@ const routes = {
       ratio: String(body?.ratio ?? '自动'),
     });
     return { ...r, url: '/api/pattern-swap/image?file=' + encodeURIComponent(r.file) };
+  },
+
+  /** 套图产物复制进抠图收件目录（「套完直接抠」，不用手动搬文件） */
+  async 'POST /api/pattern-swap/send-to-cutout'(url, params, body = {}) {
+    return sendOutputsToCutout(body?.files ?? []);
   },
 
   async 'POST /api/cutout/ref/remove'(url, params, body = {}) {

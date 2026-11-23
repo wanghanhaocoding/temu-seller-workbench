@@ -405,6 +405,7 @@
 | POST | `/api/cutout/ratio` | 逐张出图比例：body `{name, ratio}`。`ratio` 传 `null`/空串 = 清除覆盖、回到跟随全局默认（3:2）；可选档位 = 选择器原生 8 档 + `1:2`（后者走提示词补丁，见 §8），别的 400 并列出合法值。落盘 `data/cutout/ratios.json`（**不写 index.json** —— 那个每次拉取都重写，覆盖会被抹掉） |
 | POST | `/api/pattern-swap/upload` | 套图输入图上传：raw 二进制 body + 查询串 `?role=base|pattern&name=<原文件名>`。base = 实拍场景底图（要保留的那张），pattern = 只要图案的那张。落盘 `data/pattern-swap/in/`，文件名由服务端生成（时间戳 + 安全化原名）。单张 30MB |
 | POST | `/api/pattern-swap/generate` | 跑一次套图：body `{baseName, patternName, prompt?, ratio?}`。**同步等结果**（豆包网页版 1~4 分钟），前端要给 15 分钟超时。两张图按「第一张=底图、第二张=图案」顺序喂给模型，提示词默认用模块里的 `DEFAULT_SWAP_PROMPT`（保留场景/褶皱，只换表面图案） |
+| POST | `/api/pattern-swap/send-to-cutout` | 把套图产物**复制**进抠图收件目录（`data/cutout/in`），body `{files:[]}`。「套完直接抠」不用手动搬文件；用复制而非移动（产物留在 out 里仍可预览/下载），重名自动加 `-1/-2` |
 | GET | `/api/pattern-swap/image` | 取套图产物（`?file=`），二进制通道（`<img>` 带不了 X-API-Token，前端走 blob） |
 | POST | `/api/cutout/ref` | 给某张首图上传一张**自定义参考图**（额外角度）：raw 二进制 body + 查询串 `?stem=<首图主干>&name=<原文件名>`，不走 JSON（base64 会撑爆 1MB 限制）；上限每张首图 4 张、单张 30MB。落盘 `data/cutout/refs/<stem>/NN-<安全名>.<ext>`（序号由服务端生成）。反推与出图时这张图会跟首图一起喂给 Codex / 豆包 |
 | GET | `/api/cutout/ref` | 取自定义参考图（blob，`?stem=&file=`）：`<img>` 带不了 X-API-Token，所以前端走 blob 再转 object URL |

@@ -6,54 +6,48 @@
         <a-tag color="green" style="margin-left: 8px">豆包网页版（免费通道）</a-tag>
       </template>
       <template #extra>
-        <span class="hint">底图 + 图案 → 把图案套到底图的商品上，保留实拍场景与褶皱</span>
+        <span class="hint">底图一张 + 图案 N 张 → 逐张套（一张底图配多个印花，就是 N 个 SKU）</span>
       </template>
 
       <a-row :gutter="12">
-        <a-col :span="12">
-          <div
-            class="slot"
-            :class="{ active: activeSlot === 'base', filled: !!base.url }"
-            @click="activeSlot = 'base'"
-          >
+        <a-col :span="10">
+          <div class="slot" :class="{ active: activeSlot === 'base', filled: !!base.url }" @click="activeSlot = 'base'">
             <div class="slot-head">
               <span class="slot-tag tag-base">底图</span>
-              <span class="hint">实拍场景图 —— 要保留的那张（商品形态/褶皱/环境都来自它）</span>
+              <span class="hint">实拍场景图 —— 商品形态/褶皱/环境都来自它</span>
             </div>
             <div class="slot-body">
               <img v-if="base.url" :src="base.url" alt="底图" />
               <div v-else class="slot-empty">
                 点这里后 <b>Ctrl+V 粘贴</b>，或
-                <label class="pick">选择文件<input type="file" accept="image/*" @change="(e) => pick(e, 'base')" /></label>
+                <label class="pick">选择文件<input type="file" accept="image/*" @change="(e) => pickBase(e)" /></label>
               </div>
             </div>
             <div v-if="base.name" class="hint slot-foot">
               {{ base.name }}<template v-if="base.width"> · {{ base.width }}×{{ base.height }}</template>
-              <a class="link" @click.stop="clearSlot('base')">移除</a>
+              <a class="link" @click.stop="clearBase">移除</a>
             </div>
           </div>
         </a-col>
 
-        <a-col :span="12">
-          <div
-            class="slot"
-            :class="{ active: activeSlot === 'pattern', filled: !!pattern.url }"
-            @click="activeSlot = 'pattern'"
-          >
+        <a-col :span="14">
+          <div class="slot" :class="{ active: activeSlot === 'pattern' }" @click="activeSlot = 'pattern'">
             <div class="slot-head">
               <span class="slot-tag tag-pattern">图案</span>
-              <span class="hint">只要图案的那张（会按底图商品的形状与走向贴上去）</span>
+              <span class="hint">可一次粘/选多张（{{ patterns.length }} 张）—— 每张套一次</span>
+              <label class="pick ml-auto">
+                + 添加
+                <input type="file" accept="image/*" multiple @change="(e) => pickPatterns(e)" />
+              </label>
             </div>
-            <div class="slot-body">
-              <img v-if="pattern.url" :src="pattern.url" alt="图案" />
-              <div v-else class="slot-empty">
-                点这里后 <b>Ctrl+V 粘贴</b>，或
-                <label class="pick">选择文件<input type="file" accept="image/*" @change="(e) => pick(e, 'pattern')" /></label>
+            <div class="pat-grid">
+              <div v-for="p in patterns" :key="p.name" class="pat-card">
+                <img :src="p.url" :alt="p.name" />
+                <span class="pat-del" title="移除" @click.stop="removePattern(p)">×</span>
               </div>
-            </div>
-            <div v-if="pattern.name" class="hint slot-foot">
-              {{ pattern.name }}<template v-if="pattern.width"> · {{ pattern.width }}×{{ pattern.height }}</template>
-              <a class="link" @click.stop="clearSlot('pattern')">移除</a>
+              <div v-if="!patterns.length" class="slot-empty pat-empty">
+                点这里后 <b>Ctrl+V 粘贴</b>（可连续粘多张），或点右上角「+ 添加」
+              </div>
             </div>
           </div>
         </a-col>
@@ -69,27 +63,40 @@
 
       <div class="row-line col">
         <span class="lbl">提示词</span>
-        <a-textarea v-model:value="prompt" :rows="4" :auto-size="{ minRows: 3, maxRows: 8 }" />
+        <a-textarea v-model:value="prompt" :auto-size="{ minRows: 3, maxRows: 8 }" />
       </div>
 
       <div class="row-line">
-        <a-button type="primary" :loading="generating" :disabled="!canGenerate" @click="generate">
-          {{ generating ? `生成中… ${elapsed}s（通常 1~4 分钟）` : '开始套图' }}
+        <a-button type="primary" :loading="generating" :disabled="!canGenerate" @click="generateAll">
+          {{ generating ? `套图中… ${progress.done}/${progress.total}（每张 1~4 分钟）` : `开始套图（${todoCount} 张）` }}
         </a-button>
-        <a-button v-if="result.url" @click="generate">再生成一张</a-button>
+        <a-button v-if="doneItems.length" @click="sendAllToCutout">全部送入抠图（{{ doneItems.length }}）</a-button>
         <span v-if="err" class="fail">{{ err }}</span>
       </div>
     </a-card>
 
-    <a-card v-if="result.url" size="small" title="产物">
-      <template #extra>
-        <a-space>
-          <span class="hint" v-if="result.width">{{ result.width }}×{{ result.height }} · {{ humanBytes(result.bytes) }}</span>
-          <a-button size="small" @click="download">下载</a-button>
-        </a-space>
-      </template>
-      <div class="result">
-        <img :src="result.url" alt="套图产物" />
+    <a-card v-if="items.length" size="small" title="进度">
+      <div class="res-grid">
+        <div v-for="it in items" :key="it.patternName" class="res-card">
+          <div class="res-thumb">
+            <img v-if="it.url" :src="it.url" :alt="it.patternName" @click="download(it)" />
+            <div v-else class="res-ph">
+              <a-spin v-if="it.status === 'running'" size="small" />
+              <span v-else-if="it.status === 'failed'" class="fail">失败</span>
+              <span v-else class="hint">待生成</span>
+            </div>
+          </div>
+          <div class="res-meta">
+            <span class="pat-name" :title="it.patternName">{{ it.patternName }}</span>
+            <span class="hint" v-if="it.width">{{ it.width }}×{{ it.height }} · {{ humanBytes(it.bytes) }}</span>
+            <span v-else-if="it.error" class="fail" :title="it.error">{{ it.error.slice(0, 40) }}</span>
+          </div>
+          <div class="res-actions">
+            <a-button v-if="it.url" size="small" type="link" @click="download(it)">下载</a-button>
+            <a-button v-if="it.url" size="small" type="link" @click="sendOneToCutout(it)">送入抠图</a-button>
+            <a-button v-if="it.status === 'failed'" size="small" type="link" @click="retryOne(it)">重试</a-button>
+          </div>
+        </div>
       </div>
     </a-card>
   </div>
@@ -98,7 +105,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
-import { uploadSwapImage, generateSwap, fetchSwapImage } from '@/api/temu';
+import { uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout } from '@/api/temu';
 
 /** 与服务端 server/pattern-swap.mjs 的 DEFAULT_SWAP_PROMPT 同文（改一处记得同步另一处） */
 const DEFAULT_PROMPT = '生成图片：把第二张图的图案套到第一张图的商品上。'
@@ -106,60 +113,68 @@ const DEFAULT_PROMPT = '生成图片：把第二张图的图案套到第一张�
   + '图案要按第一张图里商品的实际形状与走向贴合（跟着褶皱与透视走），不拉伸、不镜像、不裁切、不重复平铺；'
   + '商品上原有的其它图案、文字、水印全部去掉，不新增任何元素。';
 
-// 与服务端 supported 档位同序（1:2 也支持：走提示词末尾的比例）
 const ratioOptions = ['自动', '1:1', '9:16', '2:3', '3:4', '4:3', '3:2', '16:9', '1:2'];
 
 const prompt = ref(DEFAULT_PROMPT);
 const ratio = ref('自动');
-/** 当前接收粘贴的那一格：base / pattern。点哪格就是哪格，避免「粘完才发现粘错了地方」 */
+/** 当前接收粘贴的那一格：base / pattern */
 const activeSlot = ref('base');
 const generating = ref(false);
-const elapsed = ref(0);
 const err = ref('');
+const progress = reactive({ done: 0, total: 0 });
 
 const base = reactive({ name: '', url: '', width: null, height: null });
-const pattern = reactive({ name: '', url: '', width: null, height: null });
-const result = reactive({ url: '', blob: null, width: null, height: null, bytes: null, file: '' });
-
-let timer = null;
-const canGenerate = computed(() => !!base.name && !!pattern.name && !generating.value);
+/** 图案：可多张（一张底图配多个印花 = 多 SKU） */
+const patterns = reactive([]);
+/** 出图结果队列（与 patterns 一一对应） */
+const items = reactive([]);
 
 const humanBytes = (b) => (!b ? '—' : b > 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.round(b / 1024) + 'KB');
-
-function setSlot(slot, obj) {
-  const target = slot === 'base' ? base : pattern;
-  if (target.url) URL.revokeObjectURL(target.url);
-  Object.assign(target, obj);
-}
+const todoCount = computed(() => (base.name ? patterns.filter((p) => !items.find((i) => i.patternName === p.name && i.url)).length : 0));
+const canGenerate = computed(() => !!base.name && todoCount.value > 0 && !generating.value);
+const doneItems = computed(() => items.filter((i) => i.url));
 
 async function uploadTo(slot, file) {
   try {
     const r = await uploadSwapImage(slot, file);
-    setSlot(slot, {
-      name: r.name,
-      url: URL.createObjectURL(file),
-      width: r.width ?? null,
-      height: r.height ?? null,
-    });
-    message.success(`${slot === 'base' ? '底图' : '图案'}已就位`);
+    if (slot === 'base') {
+      if (base.url) URL.revokeObjectURL(base.url);
+      Object.assign(base, { name: r.name, url: URL.createObjectURL(file), width: r.width ?? null, height: r.height ?? null });
+    } else {
+      patterns.push({ name: r.name, url: URL.createObjectURL(file), width: r.width ?? null, height: r.height ?? null });
+      // 新加的图案先占一个「待生成」位
+      items.push({ patternName: r.name, status: 'pending', url: '', blob: null, file: '', width: null, height: null, bytes: null, error: '' });
+    }
   } catch (e) {
     message.error(`上传失败：${e?.message ?? e}`);
   }
 }
 
-function pick(ev, slot) {
+function pickBase(ev) {
   const file = ev?.target?.files?.[0];
   if (ev?.target) ev.target.value = '';
-  if (file) uploadTo(slot, file);
+  if (file) uploadTo('base', file);
 }
 
-function clearSlot(slot) {
-  setSlot(slot, { name: '', url: '', width: null, height: null });
+async function pickPatterns(ev) {
+  const files = Array.from(ev?.target?.files ?? []);
+  if (ev?.target) ev.target.value = '';
+  for (const f of files) await uploadTo('pattern', f);
 }
 
-/**
- * 粘贴只认「当前选中的那一格」，且剪贴板里确实有图片 —— 否则不拦（别处粘文本照旧）。
- */
+function removePattern(p) {
+  const i = patterns.findIndex((x) => x.name === p.name);
+  if (i >= 0) { URL.revokeObjectURL(patterns[i].url); patterns.splice(i, 1); }
+  const j = items.findIndex((x) => x.patternName === p.name);
+  if (j >= 0) { if (items[j].url) URL.revokeObjectURL(items[j].url); items.splice(j, 1); }
+}
+
+function clearBase() {
+  if (base.url) URL.revokeObjectURL(base.url);
+  Object.assign(base, { name: '', url: '', width: null, height: null });
+}
+
+/** 粘贴只认当前选中格，且剪贴板里有图才拦 */
 function onPaste(e) {
   const blobs = Array.from(e.clipboardData?.items ?? [])
     .filter((it) => it.kind === 'file' && String(it.type).startsWith('image/'))
@@ -167,60 +182,96 @@ function onPaste(e) {
     .filter(Boolean);
   if (!blobs.length) return;
   e.preventDefault();
-  const d = new Date();
-  const type = String(blobs[0].type || 'image/png');
-  const ext = type.includes('jpeg') ? '.jpg' : type.includes('webp') ? '.webp' : type.includes('bmp') ? '.bmp' : '.png';
-  const file = new File([blobs[0]], `paste-${d.getTime()}${ext}`, { type });
-  uploadTo(activeSlot.value, file);
+  const slot = activeSlot.value;
+  const files = blobs.map((b, i) => {
+    const type = String(b.type || 'image/png');
+    const ext = type.includes('jpeg') ? '.jpg' : type.includes('webp') ? '.webp' : type.includes('bmp') ? '.bmp' : '.png';
+    return new File([b], `paste-${Date.now()}-${i + 1}${ext}`, { type });
+  });
+  if (slot === 'base') uploadTo('base', files[0]);
+  else for (const f of files) uploadTo('pattern', f);
 }
 
-async function generate() {
+/** 逐张套：一张一行跑（豆包同一窗口，本来也不能并发） */
+async function generateAll() {
   if (!canGenerate.value) return;
   err.value = '';
   generating.value = true;
-  elapsed.value = 0;
-  timer = setInterval(() => { elapsed.value += 1; }, 1000);
+  const queue = items.filter((i) => i.status !== 'running' && !i.url);
+  progress.total = queue.length;
+  progress.done = 0;
   try {
-    const r = await generateSwap({
-      baseName: base.name,
-      patternName: pattern.name,
-      prompt: prompt.value,
-      ratio: ratio.value,
-    });
-    const blob = await fetchSwapImage(r.file);
-    if (result.url) URL.revokeObjectURL(result.url);
-    Object.assign(result, {
-      blob,
-      url: URL.createObjectURL(blob),
-      width: r.width ?? null,
-      height: r.height ?? null,
-      bytes: r.bytes ?? null,
-      file: r.file,
-    });
-    message.success(`已出图（${Math.round((r.ms ?? 0) / 1000)}s）`);
-  } catch (e) {
-    err.value = `生成失败：${e?.message ?? e}`;
+    for (const it of queue) {
+      it.status = 'running';
+      it.error = '';
+      try {
+        const r = await generateSwap({ baseName: base.name, patternName: it.patternName, prompt: prompt.value, ratio: ratio.value });
+        const blob = await fetchSwapImage(r.file);
+        if (it.url) URL.revokeObjectURL(it.url);
+        Object.assign(it, {
+          status: 'done', blob, url: URL.createObjectURL(blob), file: r.file,
+          width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null,
+        });
+      } catch (e) {
+        it.status = 'failed';
+        it.error = String(e?.message ?? e);
+      }
+      progress.done += 1;
+    }
+    if (items.some((i) => i.status === 'failed')) message.warning('部分失败，可点该行的「重试」');
   } finally {
     generating.value = false;
-    clearInterval(timer);
-    timer = null;
   }
 }
 
-function download() {
-  if (!result.blob) return;
+async function retryOne(it) {
+  if (!base.name) return message.warning('底图没了，请重新放底图');
+  it.status = 'running';
+  it.error = '';
+  try {
+    const r = await generateSwap({ baseName: base.name, patternName: it.patternName, prompt: prompt.value, ratio: ratio.value });
+    const blob = await fetchSwapImage(r.file);
+    if (it.url) URL.revokeObjectURL(it.url);
+    Object.assign(it, { status: 'done', blob, url: URL.createObjectURL(blob), file: r.file, width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null });
+  } catch (e) {
+    it.status = 'failed';
+    it.error = String(e?.message ?? e);
+  }
+}
+
+function download(it) {
+  if (!it.blob) return;
   const a = document.createElement('a');
-  a.href = result.url;
-  a.download = result.file || 'swap.png';
+  a.href = it.url;
+  a.download = it.file || 'swap.png';
   a.click();
+}
+
+async function sendAllToCutout() {
+  const files = doneItems.value.map((i) => i.file).filter(Boolean);
+  await sendFiles(files);
+}
+
+async function sendOneToCutout(it) {
+  if (it.file) await sendFiles([it.file]);
+}
+
+async function sendFiles(files) {
+  if (!files.length) return;
+  try {
+    const r = await sendSwapToCutout(files);
+    message.success(`已送入抠图收件目录 ${r.copied} 张（去「自动抠图」页即可看到）`);
+  } catch (e) {
+    message.error('送入失败：' + (e?.message ?? e));
+  }
 }
 
 onMounted(() => window.addEventListener('paste', onPaste));
 onBeforeUnmount(() => {
   window.removeEventListener('paste', onPaste);
-  if (timer) clearInterval(timer);
-  for (const o of [base, pattern]) if (o.url) URL.revokeObjectURL(o.url);
-  if (result.url) URL.revokeObjectURL(result.url);
+  if (base.url) URL.revokeObjectURL(base.url);
+  for (const p of patterns) URL.revokeObjectURL(p.url);
+  for (const i of items) if (i.url) URL.revokeObjectURL(i.url);
 });
 </script>
 
@@ -229,6 +280,7 @@ onBeforeUnmount(() => {
 .mb { margin-bottom: 12px; }
 .hint { font-size: 12px; color: #8c8c8c; }
 .fail { font-size: 12px; color: #cf1322; }
+.ml-auto { margin-left: auto; }
 .slot { border: 1px dashed #d9d9d9; border-radius: 8px; padding: 10px; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
 .slot:hover { border-color: #91caff; }
 .slot.active { border-color: #1677ff; background: #f0f8ff; border-style: solid; }
@@ -237,16 +289,27 @@ onBeforeUnmount(() => {
 .slot-tag { font-size: 12px; padding: 1px 8px; border-radius: 4px; color: #fff; }
 .tag-base { background: #1677ff; }
 .tag-pattern { background: #722ed1; }
-.slot-body { height: 320px; display: flex; align-items: center; justify-content: center; background: #fafafa; border-radius: 6px; overflow: hidden; }
+.slot-body { height: 300px; display: flex; align-items: center; justify-content: center; background: #fafafa; border-radius: 6px; overflow: hidden; }
 .slot-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .slot-empty { font-size: 13px; color: #8c8c8c; }
-.pick { color: #1677ff; cursor: pointer; }
+.pat-grid { min-height: 300px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; background: #fafafa; border-radius: 6px; padding: 8px; }
+.pat-card { position: relative; width: 96px; height: 96px; border-radius: 6px; overflow: hidden; border: 1px solid #eee; background: #fff; }
+.pat-card img { width: 100%; height: 100%; object-fit: cover; }
+.pat-del { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; line-height: 14px; text-align: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; }
+.pat-empty { width: 100%; text-align: center; align-self: center; }
+.pick { color: #1677ff; cursor: pointer; font-size: 12px; }
 .pick input { display: none; }
 .slot-foot { margin-top: 6px; display: flex; justify-content: space-between; }
 .link { color: #cf1322; }
 .row-line { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 .row-line.col { align-items: flex-start; flex-direction: column; gap: 6px; }
 .lbl { font-size: 13px; color: #595959; }
-.result { display: flex; justify-content: center; background: #fafafa; border-radius: 6px; padding: 8px; }
-.result img { max-width: 100%; max-height: 70vh; object-fit: contain; }
+.res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.res-card { border: 1px solid #f0f0f0; border-radius: 8px; padding: 8px; }
+.res-thumb { height: 180px; display: flex; align-items: center; justify-content: center; background: #fafafa; border-radius: 6px; overflow: hidden; }
+.res-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: pointer; }
+.res-ph { font-size: 12px; }
+.res-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.pat-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-actions { display: flex; gap: 2px; }
 </style>
