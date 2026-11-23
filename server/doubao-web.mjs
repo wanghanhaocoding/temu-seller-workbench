@@ -254,6 +254,27 @@ const SEL = {
  * 出图比例就 silently 保持原样，正是「以为设了其实没设」那类假阳性。
  */
 export const DOUBAO_RATIOS = Object.freeze(['自动', '1:1', '9:16', '2:3', '3:4', '4:3', '3:2', '16:9']);
+/**
+ * 比例**选择器**里没有、但豆包照样能出的档位。
+ *
+ * 机制（使用方观察）：豆包发消息时会在提示词末尾追加比例段；图像模式停在「自动比例」时，
+ * 它按提示词末尾那个比例出图。所以这类档位不点选择器，改成「选择器=自动 + 提示词末尾补『，1:2』」。
+ * 别把它塞进 DOUBAO_RATIOS —— 那会去弹层里找一个根本不存在的选项，然后超时抛错。
+ */
+export const EXTRA_RATIOS = Object.freeze(['1:2']);
+/** 页面/任务配置可选的全部比例 = 选择器原生档 + 提示词补丁档 */
+export const SUPPORTED_RATIOS = Object.freeze([...DOUBAO_RATIOS, ...EXTRA_RATIOS]);
+
+/** 把比例段缀到提示词末尾：已是比例段就替换，否则去掉尾部标点再补「，比例」 */
+export function withRatioTail(prompt, ratio) {
+  const text = String(prompt ?? '').trim();
+  if (!ratio) return text;
+  const at = text.lastIndexOf('，');
+  if (at >= 0 && /^[\d.]+:[\d.]+[,，。.\s]*$/.test(text.slice(at + 1))) {
+    return text.slice(0, at + 1) + ratio;
+  }
+  return text.replace(/[。.!！?？\s]+$/, '') + '，' + ratio;
+}
 /** 默认 3:2：POD 印刷稿的主用比例；调用方不传就用它 */
 export const DEFAULT_DOUBAO_RATIO = '3:2';
 
@@ -656,6 +677,10 @@ export async function generateOne({
   const missing = imgs.filter((p) => !fs.existsSync(p));
   if (missing.length) throw new Error(`参考图不存在：${missing.join(', ')}`);
   if (!String(prompt ?? '').trim()) throw new Error('提示词为空');
+  // 选择器里没有的档位（如 1:2）：选择器切「自动」，比例写进提示词末尾 —— 豆包按提示词末尾的比例出图
+  const ratioInPicker = DOUBAO_RATIOS.includes(ratio);
+  const pickerRatio = ratioInPicker ? ratio : '自动';
+  const promptText = ratioInPicker ? String(prompt) : withRatioTail(prompt, ratio);
 
   const step = (s) => { try { onStep?.(s); } catch { /* 进度回调不该影响主流程 */ } };
   const startedAt = Date.now();
@@ -701,7 +726,7 @@ export async function generateOne({
     // 传 '自动' 或空串表示不干预（豆包自己决定）。
     if (ratio && ratio !== '自动') {
       step(`设出图比例：${ratio}`);
-      await selectRatio(send, evaluate, ratio);
+      await selectRatio(send, evaluate, pickerRatio);
     }
 
     // 上传参考图：直接给隐藏的 file input 设文件（比拦文件选择框少一层不确定）。
@@ -727,9 +752,31 @@ export async function generateOne({
     await waitFor(evaluate, `document.querySelectorAll('${SEL.composer} img').length >= ${composerImgs + imgs.length}`, { timeoutMs: 60000, intervalMs: 1000, label: '参考图附件就绪（' + imgs.length + ' 张）' });
 
     step('填入提示词');
-    await evaluate(`(() => { const ed = document.querySelector('${SEL.input}'); if (!ed) return false; ed.focus(); return true; })()`);
-    await send('Input.insertText', { text: String(prompt) });
-    await sleep(1000);
+    // 传完附件后焦点落在附件区，纯 JS focus() 不总生效（ProseMirror 的内容区要真点击才接焦点），
+    // 于是 insertText 打空、后面误报「提示词没填进输入框」。改成：先 CDP 真点一下，再 focus，再插入，
+    // 插入后仍为空就重试（最多 3 次）。
+    const focusInput = async () => {
+      const box = await evaluate(`(() => { const ed = document.querySelector('${SEL.input}'); if (!ed) return null; const r = ed.getBoundingClientRect(); return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null; })()`);
+      if (box) {
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+        await sleep(120);
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+        await sleep(60);
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+        await sleep(300);
+      }
+      return evaluate(`(() => { const ed = document.querySelector('${SEL.input}'); if (!ed) return false; ed.focus(); return true; })()`);
+    };
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await focusInput();
+      await send('Input.insertText', { text: promptText });
+      await sleep(800);
+      const got = String(await evaluate(`(document.querySelector('${SEL.input}')?.textContent || '').trim()`));
+      if (got) break;
+      if (attempt === 3) break;
+      await sleep(1200);
+    }
+    await sleep(600);
 
     // 发送判据是「输入框被清空」，所以填词必须先真的填进去（填不进去就分不清
     // 「没发出去」和「根本没内容可发」，那会静默把空消息当成已发送）。

@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DOUBAO_RATIOS } from './doubao-web.mjs';
+import { SUPPORTED_RATIOS } from './doubao-web.mjs';
 
 /** 覆盖表文件。CUTOUT_RATIO_CONFIG 可覆盖路径（验证脚本隔离用，同 CUTOUT_PULL_CONFIG） */
 export const RATIO_CONFIG_FILE = process.env.CUTOUT_RATIO_CONFIG
@@ -57,8 +57,8 @@ export function saveRatio(name, ratio) {
     persist(reg);
     return { name: key, ratio: null };
   }
-  if (!DOUBAO_RATIOS.includes(ratio)) {
-    throw new Error(`不支持的比例 ${JSON.stringify(ratio)}（豆包只有：${DOUBAO_RATIOS.join(' / ')}）`);
+  if (!SUPPORTED_RATIOS.includes(ratio)) {
+    throw new Error(`不支持的比例 ${JSON.stringify(ratio)}（可选：${SUPPORTED_RATIOS.join(' / ')}）`);
   }
   reg.ratios[key] = ratio;
   persist(reg);

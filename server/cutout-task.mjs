@@ -38,7 +38,7 @@ import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
-import { generateOne, DEFAULT_DOUBAO_RATIO, DOUBAO_RATIOS } from './doubao-web.mjs';
+import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
 
@@ -197,8 +197,8 @@ export function resolveOptions(options = {}) {
     inputDir: o.inputDir || DEFAULT_IN_DIR,
     outDir: o.outDir || DEFAULT_OUT_DIR,
     promptDir: o.promptDir || DEFAULT_PROMPT_DIR,
-    // 出图比例：豆包网页版只认固定档位（自动/1:1/9:16/2:3/3:4/4:3/3:2/16:9），
-    // 提示词里写「按面板比例」它并不理会 —— 只能在这个选择器里设。默认 3:2。
+    // 出图比例：选择器原生档是 自动/1:1/9:16/2:3/3:4/4:3/3:2/16:9；选择器里没有的档（如 1:2）
+    // 走「选择器=自动 + 提示词末尾补『，1:2』」—— 豆包按提示词末尾的比例出图（实测 1088×2176）。默认 3:2。
     ratio: o.ratio || DEFAULT_DOUBAO_RATIO,
     skipExisting: o.skipExisting === 'redo' ? 'redo' : 'skip',
     // 给 Codex 的反推指令：留空 = 用 server/cutout/ask-template.txt 的默认（见 buildAsk）
@@ -272,7 +272,7 @@ registerTask({
       label: '出图比例（豆包网页版档位）',
       type: 'select',
       default: DEFAULT_DOUBAO_RATIO,
-      options: DOUBAO_RATIOS.map((r) => ({ value: r, label: r })),
+      options: SUPPORTED_RATIOS.map((r) => ({ value: r, label: r })),
     },
     {
       name: 'askPrompt',
