@@ -188,10 +188,15 @@
                 <span v-else class="ref-ph">图</span>
                 <a class="ref-del" title="移除这张参考图" @click.prevent="dropRef(record, r)">×</a>
               </span>
-              <label v-if="(record.refs?.length || 0) < (record.maxRefs ?? 4)" class="ref-add">
-                + 添加
-                <input type="file" accept="image/*" multiple @change="(e) => addRefs(record, e)" />
-              </label>
+              <template v-if="(record.refs?.length || 0) < (record.maxRefs ?? 4)">
+                <a class="ref-add" :class="{ 'ref-add-active': pasteTarget?.name === record.name }" @click.prevent="beginPaste(record)">
+                  粘贴<span v-if="pasteTarget?.name === record.name" class="ref-add-on">（Ctrl+V）</span>
+                </a>
+                <label class="ref-add">
+                  文件
+                  <input type="file" accept="image/*" multiple @change="(e) => addRefs(record, e)" />
+                </label>
+              </template>
               <span v-else class="hint">已达 {{ record.maxRefs ?? 4 }} 张上限</span>
             </div>
           </template>
@@ -807,20 +812,55 @@ function syncRefThumbs() {
   for (const it of items.value) for (const r of it.refs ?? []) loadRefThumb(it.stem, r);
 }
 
+/** 当前要接收粘贴的行。点「粘贴」后置上，粘贴成功即清空 —— 不设全局热键，
+ *  免得用户别处 Ctrl+V 文本时被截走。 */
+const pasteTarget = ref(null);
+
+function beginPaste(record) {
+  pasteTarget.value = record;
+  message.info(`已选中「${record.name}」：直接 Ctrl+V 粘贴图片（可连续粘贴多张），或点「文件」选本地图`);
+}
+
+/** 剪贴板里的图没有有意义的名字（image.png / blob），按类型补扩展名，避免服务端按扩展名判格式时被拒 */
+function clipboardFile(blob, index) {
+  const type = String(blob.type || 'image/png');
+  const ext = type.includes('jpeg') ? '.jpg' : type.includes('webp') ? '.webp' : type.includes('bmp') ? '.bmp' : '.png';
+  return new File([blob], `paste-${Date.now()}-${index + 1}${ext}`, { type });
+}
+
+/** 全局 paste：只有「已选中某行」且剪贴板里真有图片时才处理；否则不拦（用户可能只是在输入框粘文本） */
+function onWindowPaste(e) {
+  const rec = pasteTarget.value;
+  if (!rec) return;
+  const items = Array.from(e.clipboardData?.items ?? []);
+  const blobs = items.filter((it) => it.kind === 'file' && String(it.type).startsWith('image/'))
+    .map((it) => it.getAsFile()).filter(Boolean);
+  if (!blobs.length) return;
+  e.preventDefault();
+  uploadRefFiles(rec, blobs.map((b, i) => clipboardFile(b, i)));
+}
+
 /** 给某张首图补参考图（可多选，超上限的部分直接不传并说明） */
 async function addRefs(record, ev) {
   const files = Array.from(ev?.target?.files ?? []);
   if (ev?.target) ev.target.value = '';            // 允许重复选同一张
+  if (files.length) await uploadRefFiles(record, files);
+}
+
+/** 真正的上传收口（文件选择与粘贴共用）：可多张，超上限的部分不传并说明 */
+async function uploadRefFiles(record, files) {
   if (!files.length) return;
-  const max = record.maxRefs ?? 4;
-  const room = max - (record.refs?.length ?? 0);
+  // 用列表里的最新记录：轮询会整体替换 items，粘贴目标可能还指着上一版（refs 数会算少）
+  const fresh = items.value.find((i) => i.name === record.name) ?? record;
+  const max = fresh.maxRefs ?? 4;
+  const room = max - (fresh.refs?.length ?? 0);
   if (room <= 0) return message.warning(`这张首图已经有 ${max} 张参考图了（上限）`);
   const take = files.slice(0, room);
   if (files.length > room) message.warning(`每张首图最多再补 ${max} 张，本次只传前 ${room} 张`);
   let ok = 0;
   for (const file of take) {
     try {
-      await uploadCutoutRef(record.stem, file);
+      await uploadCutoutRef(fresh.stem, file);
       ok += 1;
     } catch (e) {
       message.error(`${file.name} 上传失败：${e?.message ?? e}`);
@@ -828,6 +868,7 @@ async function addRefs(record, ev) {
   }
   if (ok) {
     message.success(`已添加 ${ok} 张参考图（重抠时 Codex 与豆包都会一起看）`);
+    if (pasteTarget.value?.name === record.name) pasteTarget.value = null;
     await poll();
   }
 }
@@ -1345,11 +1386,13 @@ function openPrompt(record) {
 }
 
 onMounted(async () => {
+  window.addEventListener('paste', onWindowPaste);
   await Promise.all([loadDoubaoStatus(), loadPullStatus(), loadCategories()]);
   await poll();
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('paste', onWindowPaste);
   for (const id of laterTimers) clearTimeout(id);
   laterTimers.clear();
   if (tickTimer) clearInterval(tickTimer);
@@ -1370,6 +1413,8 @@ onBeforeUnmount(() => {
 .ref-del { position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; line-height: 11px; text-align: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 11px; }
 .ref-add { cursor: pointer; font-size: 12px; color: #1677ff; border: 1px dashed #91caff; border-radius: 4px; padding: 2px 6px; }
 .ref-add input { display: none; }
+.ref-add-active { border-color: #1677ff; background: #e6f4ff; }
+.ref-add-on { font-size: 11px; color: #1677ff; }
 /* 行内比例下拉：窄、紧凑；改过的（非默认 3:2）用橙色边框标出来 */
 .ratio-select { width: 76px; }
 .ratio-select :deep(.ant-select-selector) { font-family: monospace; font-size: 12px; }
