@@ -197,8 +197,8 @@ export function resolveOptions(options = {}) {
     inputDir: o.inputDir || DEFAULT_IN_DIR,
     outDir: o.outDir || DEFAULT_OUT_DIR,
     promptDir: o.promptDir || DEFAULT_PROMPT_DIR,
-    // 出图比例：选择器原生档是 自动/1:1/9:16/2:3/3:4/4:3/3:2/16:9；选择器里没有的档（如 1:2）
-    // 走「选择器=自动 + 提示词末尾补『，1:2』」—— 豆包按提示词末尾的比例出图（实测 1088×2176）。默认 3:2。
+    // 出图比例：一律「选择器=自动 + 提示词末尾补『，比例』」—— 实测选择器点 2:3/9:16 都不生效（仍是 3:2），
+    // 而提示词末尾的比例五档全对（2:3/9:16/3:2/1:1/1:2）。默认 3:2。
     ratio: o.ratio || DEFAULT_DOUBAO_RATIO,
     skipExisting: o.skipExisting === 'redo' ? 'redo' : 'skip',
     // 给 Codex 的反推指令：留空 = 用 server/cutout/ask-template.txt 的默认（见 buildAsk）

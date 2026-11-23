@@ -677,10 +677,16 @@ export async function generateOne({
   const missing = imgs.filter((p) => !fs.existsSync(p));
   if (missing.length) throw new Error(`参考图不存在：${missing.join(', ')}`);
   if (!String(prompt ?? '').trim()) throw new Error('提示词为空');
-  // 选择器里没有的档位（如 1:2）：选择器切「自动」，比例写进提示词末尾 —— 豆包按提示词末尾的比例出图
-  const ratioInPicker = DOUBAO_RATIOS.includes(ratio);
-  const pickerRatio = ratioInPicker ? ratio : '自动';
-  const promptText = ratioInPicker ? String(prompt) : withRatioTail(prompt, ratio);
+  // 比例以**提示词末尾**为准，选择器一律停在「自动」。
+  //
+  // 实测（2026-11-23，同一张图/同一段提示词，只改比例来源）：
+  //   · 选择器点 2:3 / 9:16 → 产物都是 1920x1280（3:2），选择器没生效；
+  //   · 选择器点 1:1 且提示词也写 1:1 → 仍是 1920x1280（选择器反而把提示词盖掉）；
+  //   · 选择器=自动 + 提示词末尾「，比例」→ 2:3=1280x1920 / 9:16=1152x2048 / 3:2=1920x1280 /
+  //     1:1=1536x1536 / 1:2=1088x2176，五种全对。
+  // 所以只走一条路：选择器自动 + 提示词补比例。别再点选择器 —— 它既不可靠，还会和提示词打架。
+  const pickerRatio = '自动';
+  const promptText = ratio && ratio !== '自动' ? withRatioTail(prompt, ratio) : String(prompt);
 
   const step = (s) => { try { onStep?.(s); } catch { /* 进度回调不该影响主流程 */ } };
   const startedAt = Date.now();
@@ -725,7 +731,7 @@ export async function generateOne({
     // 出图比例：放在上传之前设 —— 失败了立刻收手，不用白传一张图、白等一次生成。
     // 传 '自动' 或空串表示不干预（豆包自己决定）。
     if (ratio && ratio !== '自动') {
-      step(`设出图比例：${ratio}`);
+      step(`设出图比例：${ratio}（选择器=自动，比例写在提示词末尾）`);
       await selectRatio(send, evaluate, pickerRatio);
     }
 
