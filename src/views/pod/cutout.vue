@@ -137,18 +137,6 @@
               :disabled="!redoScope.length"
               @click="runBatchRedo"
             >批量重抠<span v-if="redoScope.length" class="hint">（{{ redoScope.length }}）</span></a-button>
-          <a-tooltip title="把 out 目录里每张产物按设定比例重新体检一遍（纯本地，不出网不花钱）">
-            <a-button size="small" :loading="auditing" @click="runAudit">复查产物</a-button>
-          </a-tooltip>
-          <a-tooltip :title="auditBad.length ? '只重抠自检不合格的那几张（省额度）' : '还没有自检不合格的图'">
-            <a-button
-              size="small"
-              danger
-              :disabled="!auditBad.length"
-              :loading="starting"
-              @click="redoSelfCheckFails"
-            >重抠不合格<span v-if="auditBad.length" class="hint">（{{ auditBad.length }}）</span></a-button>
-          </a-tooltip>
           </a-tooltip>
           <a-button size="small" :loading="loading" @click="poll">刷新</a-button>
         </a-space>
@@ -486,7 +474,7 @@ import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
-  saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef, auditCutout,
+  saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
@@ -1137,60 +1125,10 @@ const batchRedoTip = computed(() => selectedNames.value.length
  * 为什么要确认：它会**覆盖已有产物**，且每张都要再跑一次 Codex 反推 + 豆包出图
  * （约 1-2 分钟/张）。N 张就是 N 分钟起步，不是点了就完的。
  */
-/** 自检不合格的行（有产物但体检没过） */
-const auditBad = computed(() => items.value.filter((i) => i.result && i.audit && !i.audit.ok));
-/** 把自检问题拼成 tooltip 文案 */
+/** 把自检问题拼成 tooltip 文案（状态列的「自检不合格」红标签用它） */
 function auditText(record) {
   const list = record.audit?.issues ?? [];
   return list.length ? list.map((x) => '· ' + x.message).join('；') : '';
-}
-
-const auditing = ref(false);
-/** 全量复查：历史产物也要能捞出来（比例 bug 存在期间出的图全靠它才看得见） */
-async function runAudit() {
-  auditing.value = true;
-  try {
-    const r = await auditCutout();
-    await poll();
-    if (r?.failed) message.warning(`复查完成：${r.checked} 张里 ${r.failed} 张不合格，已标红（可点「重抠不合格」）`);
-    else message.success(`复查完成：${r?.checked ?? 0} 张全部合格`);
-  } catch (e) {
-    message.error('复查失败：' + (e?.message ?? e));
-  } finally {
-    auditing.value = false;
-  }
-}
-
-/** 只重抠自检不合格的：比「批量重抠」省得多 —— 合格的不用再花一次 Codex 额度 */
-async function redoSelfCheckFails() {
-  const targets = auditBad.value;
-  if (!targets.length) { message.info('没有自检不合格的图'); return; }
-  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
-  Modal.confirm({
-    title: `重抠自检不合格的 ${targets.length} 张？`,
-    content: `只重跑这 ${targets.length} 张（合格的不会动，省额度）。每张约 1-2 分钟，顺序执行。`,
-    okText: '开始重抠',
-    cancelText: '取消',
-    onOk: async () => {
-      starting.value = true;
-      try {
-        const payload = targets.map((i) => ({ key: i.name, label: i.name, payload: { file: i.name, ratio: i.ratio } }));
-        const res = await startTask('cutout', {
-          items: payload,
-          options: { ...taskOptions(), skipExisting: 'redo' },
-          dryRun: false,
-        }, { timeout: START_TIMEOUT_MS });
-        if (res?.started === false) { message.warning('没启动：' + (res?.reason ?? '已有任务在跑，等它跑完')); return; }
-        for (const i of targets) { processedNames.add(i.name); dropThumb(i.name); }
-        message.success(`已开始重抠 ${payload.length} 张`);
-        laterPoll();
-      } catch (e) {
-        message.error('启动失败：' + e.message);
-      } finally {
-        starting.value = false;
-      }
-    },
-  });
 }
 
 async function runBatchRedo() {
