@@ -401,6 +401,7 @@
 | GET | `/api/cutout/pull/status` | 图源拉取状态 + 淘金出海登录态（含 CDP 探测；单独查，不跟常规巡检走） |
 | POST | `/api/cutout/pull` | 手动拉一次淘金出海「待整理」（orderStatus 0）订单图进收件目录（需专用窗口已登录，未登录回可操作错误） |
 | POST | `/api/cutout/pull/settings` | 图源设置：自动拉取开关 + 间隔（5/15/30/60 分钟，落盘 data/cutout/pull.json；**默认关闭 = 手动拉取**） |
+| POST | `/api/cutout/audit` | 产物自检全量复查：把 `data/cutout/out` 里每张 png 按「该图设定的比例」重算一遍（纯本地解码，不出网不花钱）。判据只留能判准的三条：能解码 / 宽高比符合设定 / 不是空白图（≥99.5% 像素接近纯白）。边框透明比例与白底比例只作参考信息记录 —— 实测豆包出的是 RGB 白底图且产物多为满版印刷图，用「边框必须纯白」判会全员误报。结果落 `data/cutout/audit.json`，页面据此标红并提供「重抠不合格」 |
 | POST | `/api/cutout/ratio` | 逐张出图比例：body `{name, ratio}`。`ratio` 传 `null`/空串 = 清除覆盖、回到跟随全局默认（3:2）；可选档位 = 选择器原生 8 档 + `1:2`（后者走提示词补丁，见 §8），别的 400 并列出合法值。落盘 `data/cutout/ratios.json`（**不写 index.json** —— 那个每次拉取都重写，覆盖会被抹掉） |
 | POST | `/api/pattern-swap/upload` | 套图输入图上传：raw 二进制 body + 查询串 `?role=base|pattern&name=<原文件名>`。base = 实拍场景底图（要保留的那张），pattern = 只要图案的那张。落盘 `data/pattern-swap/in/`，文件名由服务端生成（时间戳 + 安全化原名）。单张 30MB |
 | POST | `/api/pattern-swap/generate` | 跑一次套图：body `{baseName, patternName, prompt?, ratio?}`。**同步等结果**（豆包网页版 1~4 分钟），前端要给 15 分钟超时。两张图按「第一张=底图、第二张=图案」顺序喂给模型，提示词默认用模块里的 `DEFAULT_SWAP_PROMPT`（保留场景/褶皱，只换表面图案） |

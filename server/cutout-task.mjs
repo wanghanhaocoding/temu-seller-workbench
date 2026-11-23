@@ -37,6 +37,7 @@ import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
+import { auditOutput, recordAudit } from './cutout-audit.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
@@ -391,6 +392,16 @@ registerTask({
     const bytes = r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null);
     const size = bytes ? `${(bytes / 1048576).toFixed(1)}MB，` : '';
     const channel = cfg.provider === 'ark' ? `火山方舟 API（付费${r?.cost ? ` ${r.cost} 元` : ''}）` : '豆包网页版（免费通道）';
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}` };
+
+    // 产物自检：比例 / 透明通道 / 贴边 / 底色。不合格**不判失败**（图已出，重跑要花额度），
+    // 只在消息里点名，并落 audit.json 供页面标红 +「只重抠不合格的」筛。
+    let auditNote = '';
+    try {
+      const au = recordAudit(basename, auditOutput(outFile, { ratio }));
+      if (!au.ok) auditNote = ' ⚠ 自检不合格：' + au.issues.map((x) => x.message).join('；');
+    } catch (e) {
+      auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
+    }
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${auditNote}` };
   },
 });

@@ -184,6 +184,51 @@ export function encodePng({ width, height, rgba, filter = 0 }) {
   return Buffer.concat([PNG_SIG, chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+/**
+ * 解码 PNG 为 RGBA（8bit、非隔行、colorType=6）。
+ * 产物自检要用**像素**判「边缘是否透明 / 底色是否纯白」，只统计 alpha 数量不够。
+ * 不支持的类型显式抛错，调用方据此降级（不猜）。
+ */
+export function decodePngRgba(buf) {
+  if (!buf || buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) throw new Error('不是 PNG 文件');
+  let off = 8; let width = 0; let height = 0; let bitDepth = 8; let colorType = -1; let interlace = 0;
+  const idat = [];
+  while (off + 12 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const start = off + 8;
+    if (start + len + 4 > buf.length) throw new Error('PNG 块长度越界（文件被截断）');
+    if (type === 'IHDR') {
+      width = buf.readUInt32BE(start); height = buf.readUInt32BE(start + 4);
+      bitDepth = buf[start + 8]; colorType = buf[start + 9]; interlace = buf[start + 12];
+    } else if (type === 'IDAT') {
+      idat.push(buf.subarray(start, start + len));
+    } else if (type === 'IEND') break;
+    off = start + len + 4;
+  }
+  // 豆包产出常是 colorType=2（RGB，没有 alpha）—— 那正是「没抠透」的形态，必须能解出来才判得了
+  const CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 };
+  const ch = CHANNELS[colorType];
+  if (!ch || bitDepth !== 8 || interlace !== 0) {
+    throw new Error('解码只支持 8bit 非隔行的灰度/RGB/RGBA（colorType=' + colorType + ', bitDepth=' + bitDepth + ', interlace=' + interlace + '）');
+  }
+  if (!idat.length) throw new Error('PNG 没有 IDAT');
+  const src = unfilter(zlib.inflateSync(Buffer.concat(idat)), width, height, ch, 8);
+  const hasAlpha = ch === 4 || ch === 6;
+  let rgba = src;
+  if (ch !== 4) {
+    // 统一转成 RGBA：灰度补三通道、RGB 补不透明 alpha
+    rgba = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < width * height; i += 1) {
+      const si = i * ch; const di = i * 4;
+      if (ch === 3) { rgba[di] = src[si]; rgba[di + 1] = src[si + 1]; rgba[di + 2] = src[si + 2]; rgba[di + 3] = 255; }
+      else if (ch === 2) { const g = src[si]; rgba[di] = g; rgba[di + 1] = g; rgba[di + 2] = g; rgba[di + 3] = src[si + 1]; }
+      else { const g = src[si]; rgba[di] = g; rgba[di + 1] = g; rgba[di + 2] = g; rgba[di + 3] = 255; }
+    }
+  }
+  return { width, height, rgba, hasAlpha };
+}
+
 /** 自检：5 种行滤波 × 「全不透明/半透明」往返。全不透明必须报 0 个透明像素 */
 export function selfCheckParser() {
   const w = 4; const h = 2;

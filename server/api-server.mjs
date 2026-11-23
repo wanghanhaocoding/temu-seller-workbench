@@ -49,6 +49,7 @@ import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
 import { saveSwapInput, generateSwap, swapOutputPath } from './pattern-swap.mjs';
+import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
@@ -1241,6 +1242,27 @@ const routes = {
    * body { name, ratio }；ratio 传 null / 空串 = 清除覆盖，回到跟随任务配置的全局档。
    * 只认豆包那 8 档 —— 传别的进去既选不中也不会报错，出图比例就 silently 保持原样。
    */
+  /**
+   * 产物自检全量复查：把 out 目录里所有 png 按「该图设定的比例」重算一遍。
+   * 纯本地解码，不出网不花钱；产物多的时候会有一两秒卡顿，可接受（一次性动作）。
+   */
+  async 'POST /api/cutout/audit'() {
+    // 产物主干 → 收件目录里的原文件名（ratios.json 按**完整文件名**存）
+    const inAbs = path.resolve(CUTOUT_IN_DIR);
+    const byStem = new Map();
+    if (fs.existsSync(inAbs)) {
+      for (const f of fs.readdirSync(inAbs)) {
+        if (!CUTOUT_IMAGE_EXTS.has(path.extname(f).toLowerCase())) continue;
+        byStem.set(path.basename(f, path.extname(f)), f);
+      }
+    }
+    const r = auditDir(CUTOUT_OUT_DIR, (stem) => {
+      const name = byStem.get(stem);
+      return name ? ratioFor(name, CUTOUT_DEFAULT_RATIO) : CUTOUT_DEFAULT_RATIO;
+    });
+    return { ok: true, checked: r.checked, failed: r.failed };
+  },
+
   async 'POST /api/cutout/ratio'(url, params, body) {
     try {
       return { ok: true, ...saveRatio(body?.name, body?.ratio ?? null) };
@@ -2884,6 +2906,8 @@ function cutoutState() {
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   // 逐张比例覆盖表（一次读完整轮，别在 map 里逐张读文件）
   const ratioOverrides = loadRatios().ratios;
+  // 产物自检结果（生成时写入；历史产物靠「一键复查」重扫）
+  const audits = loadAudit().items;
   const st = getTaskStatus();
   const isCutout = st.taskType === 'cutout';
   const runningThis = !!st.running && isCutout;
@@ -2955,6 +2979,8 @@ function cutoutState() {
       // 自定义参考图（额外角度）：反推与出图都会一起喂给模型
       refs: listRefs(stem).map((r) => ({ file: r.file, url: r.url })),
       maxRefs: MAX_REF_PER_IMAGE,
+      // 产物自检：null = 还没体检过（历史产物或刚生成未跑），见 /api/cutout/audit
+      audit: audits[stem] ?? null,
     };
   });
 

@@ -605,6 +605,11 @@ export function fetchSwapImage(file) {
   return http.get('/api/pattern-swap/image', { params: { file }, responseType: 'blob' });
 }
 
+/** 产物自检全量复查（纯本地解码，不出网）：把 out 目录里每张 png 按设定比例重算一遍 */
+export function auditCutout() {
+  return http.post('/api/cutout/audit', {}, { timeout: 180000 });
+}
+
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令 */
 export function fetchCutoutCategories() {
   return http.get('/api/cutout/categories');
