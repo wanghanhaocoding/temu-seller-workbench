@@ -390,11 +390,25 @@
       <div class="compare-grid">
         <figure class="compare-cell">
           <figcaption>
-            <span class="compare-tag tag-src">原图</span>
-            <span class="hint">商品实拍</span>
+            <span class="compare-tag tag-src">参考图</span>
+            <span class="hint">{{ compareLeftHint }}</span>
           </figcaption>
+          <!-- 左侧可切换：首图 + 这张图补的自定义参考图。被遮的结构往往只在补的那几张里看得见，
+               抠完想核对「这里该长什么样」，不用退出去翻小缩略图。 -->
+          <div v-if="compareLeftOptions.length > 1" class="compare-switch">
+            <a-radio-group
+              :value="compareLeftIndex"
+              size="small"
+              button-style="solid"
+              @change="(e) => (compareLeftIndex = Number(e.target.value))"
+            >
+              <a-radio-button v-for="(o, i) in compareLeftOptions" :key="o.key" :value="i">
+                {{ o.label }}
+              </a-radio-button>
+            </a-radio-group>
+          </div>
           <div class="compare-stage">
-            <a-image v-if="compareSrcUrl" :src="compareSrcUrl" alt="原图" />
+            <a-image v-if="compareLeftUrl" :src="compareLeftUrl" :alt="compareLeftHint" />
             <a-spin v-else size="large" />
           </div>
         </figure>
@@ -410,7 +424,8 @@
         </figure>
       </div>
       <div class="hint compare-foot">
-        两张都按同一高度对齐、各自居中不变形，所以宽高比差异（原图 1:1 / 产物 3:2）不会影响判断。
+        两张都按同一高度对齐、各自居中不变形，所以宽高比差异（首图常是 1:1、产物按设定比例）不会影响判断。
+        左侧可以切换「首图 / 参考 1 / 参考 2…」——补的参考图常能看清首图被遮挡的部分，用它核对产物更准。
         要单张看大图或下载，点缩略图或「看原图」。
       </div>
     </a-modal>
@@ -476,6 +491,19 @@ const compareMissing = ref('');
 // 两边会跟着换成新数据，不会出现「弹窗里还挂着旧图」这种 silently stale 的情况。
 const compareSrcUrl = computed(() => srcThumbs[compareName.value] ?? '');
 const compareOutUrl = computed(() => thumbs[compareName.value] ?? '');
+// 左侧当前看的是哪一张：0 = 首图，1..n = 这张图补的第 n 张参考图
+const compareLeftIndex = ref(0);
+const compareRecord = computed(() => items.value.find((i) => i.name === compareName.value) ?? null);
+/** 左侧可选项：首图打头，后面跟自定义参考图（缩略图还没拉到的先占位，拉回来会自己刷新） */
+const compareLeftOptions = computed(() => {
+  const opts = [{ key: '__src__', label: '首图', hint: '商品实拍', url: compareSrcUrl.value }];
+  (compareRecord.value?.refs ?? []).forEach((r, i) => {
+    opts.push({ key: r.file, label: '参考 ' + (i + 1), hint: r.file, url: refThumbs[r.url] ?? '' });
+  });
+  return opts;
+});
+const compareLeftUrl = computed(() => compareLeftOptions.value[compareLeftIndex.value]?.url ?? '');
+const compareLeftHint = computed(() => compareLeftOptions.value[compareLeftIndex.value]?.hint ?? '');
 
 /**
  * 打开对比弹窗。先把两张都确保加载完再开 —— 否则会弹出一个半边转圈的框，
@@ -485,7 +513,14 @@ const compareOutUrl = computed(() => thumbs[compareName.value] ?? '');
 async function openCompare(name) {
   compareName.value = name;
   compareMissing.value = '';
-  await Promise.all([loadSrcThumb(name), loadThumb(name)]);
+  compareLeftIndex.value = 0;   // 每次打开都从首图看起，别沿用上一张的档位
+  const rec = items.value.find((i) => i.name === name) ?? null;
+  await Promise.all([
+    loadSrcThumb(name),
+    loadThumb(name),
+    // 参考图一起拉：否则切过去是一片空白，还要等一次网络
+    ...(rec?.refs ?? []).map((r) => loadRefThumb(rec.stem, r)),
+  ]);
   const miss = [];
   if (!compareSrcUrl.value) miss.push('原图');
   if (!compareOutUrl.value) miss.push('产物');
@@ -1328,6 +1363,7 @@ onBeforeUnmount(() => {
 .ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 /* 自定义参考图：行内小方片 + 「+ 添加」（label 包隐藏 input，点一下就能选文件） */
 .ref-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.compare-switch { margin: 0 0 8px; }
 .ref-chip { position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; border: 1px solid #e5e5e5; background: #fafafa; }
 .ref-chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ref-ph { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: #bbb; font-size: 11px; }
