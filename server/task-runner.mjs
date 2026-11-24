@@ -10,8 +10,9 @@
  *     + 每批暂停（演练也暂停）；任务声明的固定 sleep 语义见 registerTask 注释与 runQueue 上方说明
  *   · 限流自适应退避：识别 Temu 40002/Network Timeout 类错误，自动 3s→6s… 最多 30s，
  *     连续 5 次就暂停 60 秒（实测不限速会被打到 40002）
- *   · 失败重试（含超时/连接类），失败不中断、记入失败清单
- *   · 停止 / **续跑**（只重试失败项，或继续未完成项）/ 进度 / 逐条日志
+ *   · 失败重试（含超时/连接类 + 上游渠道瞬断 5xx），失败不中断、记入失败清单
+ *   · 停止 / **暂停**（当前项跑完即停，项间等待立即惊醒）/ **续跑** / **运行中插队**（不必等整批）
+ *     / 进度 / 逐条日志
  *
  * 任务定义契约：
  *   registerTask({
@@ -104,6 +105,9 @@ const state = {
   // 双开（连点/两个标签页）会都穿过守卫 → 撞同一个 batch_id 主键或互相踩状态。
   starting: false,
   stopRequested: false,
+  // 暂停：不打断正在跑的那一项（豆包/Codex 中途强杀会留脏状态），只是项间不再起新项，
+  // 并且把项间等待、批间暂停、限流退避全部立即唤醒 —— 所以「按了就有反应」。
+  pauseRequested: false,
   batchId: null,
   taskType: null,
   taskLabel: null,
@@ -126,7 +130,54 @@ const state = {
   reportDataAt: null, // 最后一次统计更新的时间
 };
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * 可被暂停/停止/插队立即打断的等待。
+ *
+ * ms > 0 = 等这么久（或提前被唤醒）；ms <= 0 = 只等唤醒（暂停中的循环挂起用它）。
+ * 为什么不用 AbortSignal：等待散落在项间间隔、批间暂停、限流退避三处，
+ * 一个 wakeAll 就能让它们全部提前返回，不必给每条路径都穿信号。
+ */
+const wakeSet = new Set();
+function wakeAll() {
+  for (const fn of [...wakeSet]) {
+    try { fn(); } catch { /* 单个唤醒失败不影响其他 */ }
+  }
+}
+const sleep = (ms) => new Promise((resolve) => {
+  let timer = null;
+  const done = () => { if (timer) clearTimeout(timer); wakeSet.delete(done); resolve(); };
+  if (ms > 0) timer = setTimeout(done, ms);
+  wakeSet.add(done);
+});
+
+/**
+ * 运行中批次的可变队列接口（requeueTask 用）。
+ * 生命周期就在一次 runQueue 之内，批次结束后清空。
+ */
+const runtime = {
+  queue: null,       // 活队列（和驱驶循环里的 cursor 配套）
+  outcomes: null,    // key -> 'ok'|'skipped'|'fail'，插队重跑时要据此回退计数
+  knownKeys: null,   // 批次已登记的 key（批次外新增项要相应加 total）
+  insert: null,      // (list, front) => 插入到队首/队尾
+  removePending: null, // (keys) => 移掉尚未开始的重复项
+  pending: null,     // () => 还剩多少项没开始
+};
+
+function clearRuntime() {
+  runtime.queue = null;
+  runtime.outcomes = null;
+  runtime.knownKeys = null;
+  runtime.insert = null;
+  runtime.removePending = null;
+  runtime.pending = null;
+}
+
+/** 暂停中挂起：只在「继续 / 停止 / 插队」时被唤醒重新判断 */
+async function waitWhilePaused() {
+  while (state.pauseRequested && !state.stopRequested && state.status === 'running') {
+    await sleep(0);
+  }
+}
 
 export function registerTask(def) {
   if (!def?.id || typeof def.runItem !== 'function') {
@@ -266,7 +317,83 @@ export function stopTask() {
   if (!state.running && !state.starting) return { stopped: false, reason: '当前没有正在跑的任务' };
   diag.warn(`收到停止请求 ${state.taskType} batch=${state.batchId} 已完成 ${state.done}/${state.total}`);
   state.stopRequested = true;
+  state.pauseRequested = false;
+  wakeAll();
   return { stopped: true, note: '已请求停止，当前项处理完后退出（可用 resume 续跑）' };
+}
+
+/**
+ * 暂停（软暂停）：正在跑的那一项不被打断，只是不再开新项；
+ * 项间等待/批间暂停/限流退避立即惊醒，所以不用干等几分钟。
+ */
+export function pauseTask() {
+  if (!state.running) return { paused: false, reason: '当前没有正在跑的任务' };
+  if (state.pauseRequested) return { paused: true, note: '已经在暂停中' };
+  state.pauseRequested = true;
+  state.note = '已暂停：当前这一项跑完就停（点「继续」恢复；点「插队重跑」可直接排到下一张）';
+  diag.info(`暂停 ${state.taskType} batch=${state.batchId} 已完成 ${state.done}/${state.total}`);
+  wakeAll();
+  return { paused: true, note: '当前项跑完即停，点「继续」恢复' };
+}
+
+/** 继续（从暂停恢复） */
+export function continueTask() {
+  if (!state.running) return { paused: false, reason: '当前没有正在跑的任务' };
+  if (!state.pauseRequested) return { paused: false, reason: '任务没在暂停中' };
+  state.pauseRequested = false;
+  state.note = null;
+  diag.info(`继续 ${state.taskType} batch=${state.batchId}`);
+  wakeAll();
+  return { paused: false, note: '已继续' };
+}
+
+/**
+ * 运行中插队（下面这个需求的正解）：批次还在跑的时候，把指定项排到「下一张」。
+ *
+ * 为什么不能简单地再调 startTask：引擎是单任务互斥（running 时一律拒绝），
+ * 而失败项往往就差这几十秒等整批跑完 —— 插队就是把这几十秒省掉。
+ * · 还没开始跑的同名项会被移掉（同一个 key 只跑一次）；
+ * · 已经跑过的（失败项）会把完成的计数/失败清单回退，否则 done 会超过 total；
+ * · 批次不在跑时返回 queued:false，调用方自行降级为 startTask / resume。
+ */
+export function requeueTask({ items, options = null, front = true } = {}) {
+  if (!state.running || typeof runtime.insert !== 'function') {
+    return { queued: false, reason: '当前没有运行中的任务（直接重抠或继续跑即可）' };
+  }
+  const list = (items ?? [])
+    .filter((it) => it && it.key != null)
+    .map((it) => (options && typeof options === 'object'
+      ? { ...it, __options: { ...options } }   // 只作用于这次插队（例如 skipExisting:'redo'）
+      : { ...it }));
+  if (!list.length) return { queued: false, reason: '没有要重跑的项' };
+
+  runtime.removePending(list.map((it) => String(it.key)));
+
+  for (const it of list) {
+    const k = String(it.key);
+    const prev = runtime.outcomes.get(k);
+    if (prev) {
+      state.done = Math.max(0, state.done - 1);
+      if (prev === 'ok') state.ok = Math.max(0, state.ok - 1);
+      else if (prev === 'skipped') state.skipped = Math.max(0, state.skipped - 1);
+      else {
+        state.failed = Math.max(0, state.failed - 1);
+        const at = state.failures.findIndex((f) => String(f.key) === k);
+        if (at >= 0) state.failures.splice(at, 1);
+      }
+      runtime.outcomes.delete(k);
+    }
+    if (!runtime.knownKeys.has(k)) {
+      runtime.knownKeys.add(k);
+      state.total += 1;   // 批次外新增的项（运行中临时补一张）→ 分母跟着长
+    }
+  }
+
+  runtime.insert(list, front !== false);
+  state.note = `已插队 ${list.length} 项：当前这一项跑完就轮到它们`;
+  diag.info(`运行中插队 ${state.taskType} batch=${state.batchId} 共${list.length}项 ${front !== false ? '队首' : '队尾'}`);
+  wakeAll();
+  return { queued: true, count: list.length, total: state.total, pending: runtime.pending() };
 }
 
 function parseItems(json) {
@@ -363,8 +490,11 @@ function handledItems(batchId) {
 /** Temu 限流类错误（40002 Network Timeout / 请求频繁） */
 const isThrottle = (msg) => /40002|Network Timeout|Try Again Later|频繁|频率|frequent/i.test(String(msg));
 
-/** 可重试类错误（含超时/连接类） */
-const isRetryable = (msg) => /Invalid Login State|40002|Network Timeout|频率|frequent|Try Again Later|timeout|timed out|aborted|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed/i
+/** 可重试类错误（含超时/连接类 + 上游渠道瞬时不可用）
+ *  末段 5xx/429/No available channel 是从 codex 链路实测补上的：上游抖一下
+ *  （HTTP 503 / no available channel）原来会被当成终局失败，其实几秒后就恢复。
+ */
+const isRetryable = (msg) => /Invalid Login State|40002|Network Timeout|频率|frequent|Try Again Later|timeout|timed out|aborted|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed|no available channel|upstream_status|overloaded|bad gateway|service unavailable|gateway timeout|\bHTTP\s*(?:429|5\d\d)\b/i
   .test(String(msg));
 
 function pushFailure(key, label, message) {
@@ -402,10 +532,12 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
   const perItemSleep = Number(options?.sleepTime) > 0
     ? Number(options.sleepTime) * 1000
     : (explicitDelayMs ?? (dryRun ? delayMs : (declaredSleepMs ?? delayMs)));
-  // 重试口径（契约 §0.2）：def.retry = { maxRetry, intervalMs }；attempt 上限 = 1 + maxRetry。
+  // 重试口径（契约 §0.2）：def.retry = { maxRetry, intervalMs, retryIf }；attempt 上限 = 1 + maxRetry。
   // 未声明时沿用既有加固「3 次尝试 / 3s·6s」→ maxRetry=2（见 task notes① 与 plan.deviations G34-D3）；
   // intervalMs 为 null 时用既有的 3s·6s 递增退避。
-  const { maxRetry, intervalMs } = def.retry ?? { maxRetry: 2, intervalMs: null };
+  // retryIf(error) 是「只重试某类错误」的开关：返回 true = 只按它判，返回 false = 不重试，
+  // 不声明则走既有 isRetryable(可重试) 口径。
+  const { maxRetry, intervalMs, retryIf } = def.retry ?? { maxRetry: 2, intervalMs: null };
   const maxAttempts = 1 + Math.max(0, Number(maxRetry) || 0);
 
   Object.assign(state, {
@@ -413,6 +545,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     starting: false,
     status: 'running',
     stopRequested: false,
+    pauseRequested: false,
     batchId,
     taskType: def.id,
     taskLabel: def.label,
@@ -448,6 +581,26 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     },
     isRunning: () => !state.stopRequested && state.status === 'running',
   };
+
+  // 活队列：items 是启动快照，运行时不能改；插队/顺序调整都落到 queue 上。
+  const queue = [...items];
+  const outcomes = new Map();   // key -> 'ok'|'skipped'|'fail'（插队重跑时回退计数用）
+  const knownKeys = new Set(queue.map((it) => String(it.key)));
+  let cursor = 0;
+  runtime.queue = queue;
+  runtime.outcomes = outcomes;
+  runtime.knownKeys = knownKeys;
+  runtime.insert = (list, front) => {
+    // 插到 cursor（= 下一项）而不是 0：< cursor 的都已经开始了，插进去会重跑一遍
+    if (front) queue.splice(cursor, 0, ...list); else queue.push(...list);
+  };
+  runtime.removePending = (keys) => {
+    const set = new Set(keys);
+    for (let i = queue.length - 1; i >= cursor; i--) {
+      if (set.has(String(queue[i].key))) queue.splice(i, 1);
+    }
+  };
+  runtime.pending = () => queue.length - cursor;
 
   (async () => {
     let client = null;
@@ -509,7 +662,12 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     async function runOne(item) {
       state.current = item.label ?? item.key;
       let fatal = false;
+      let outcome = 'fail';
       const itemTag = `${item.key}${item.label ? `(${item.label})` : ''}`;
+      // 插队项可携带本次专用选项（例如重抠需要 skipExisting:'redo'），不污染整批 options
+      const itemOptions = item.__options && typeof item.__options === 'object'
+        ? { ...options, ...item.__options }
+        : options;
 
       try {
         // runItem 内部对可重试错误自己重试；引擎负责计数与退避
@@ -518,13 +676,19 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           try {
             diag.debug(`执行项 ${itemTag} 第 ${attempt}/${maxAttempts} 次 ${dryRun ? '[演练]' : '[真执行]'}`);
-            res = await def.runItem({ client, item, options, dryRun, preloaded, engine });
+            res = await def.runItem({ client, item, options: itemOptions, dryRun, preloaded, engine });
             break;
           } catch (e) {
             lastErr = e;
-            // 契约 §0.2：任何带 errorCode 的错误、以及 UnRetryError，都不重试直接抛
-            if (e?.errorCode != null || e?.name === 'UnRetryError') break;
-            if (!isRetryable(e.message)) break;
+            // 契约 §0.2：任何带 errorCode 的错误、以及 UnRetryError，都不重试直接抛；
+            // 任务声明了 retryIf 就以它为准（例如「只重试上游瞬断」），不声明则走默认白名单
+            if (e?.name === 'UnRetryError') break;
+            const verdict = typeof retryIf === 'function' ? retryIf(e) : null;
+            if (verdict === false) break;
+            if (verdict !== true) {
+              if (e?.errorCode != null) break;
+              if (!isRetryable(e.message)) break;
+            }
             diag.warn(`项 ${itemTag} 第 ${attempt} 次失败，将重试：${e.message}`);
             state.note = `第 ${attempt} 次重试中…`;
             await sleep(intervalMs != null ? Number(intervalMs) : 3000 * attempt);
@@ -533,9 +697,11 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
         if (!res) throw lastErr;
         diag.debug(`项 ${itemTag} 结果 ${res.skipped ? 'skipped' : res.ok ? 'ok' : 'fail'}：${res.message ?? ''}`);
         if (res.skipped) {
+          outcome = 'skipped';
           state.skipped++;
           log({ batch_id: batchId, task_type: def.id, item_key: String(item.key), item_label: item.label ?? '', ok: 0, skipped: 1, message: res.message ?? '跳过', dry_run: dryRun ? 1 : 0, at: new Date().toISOString() });
         } else if (res.ok) {
+          outcome = 'ok';
           throttleStrikes = 0;
           state.note = null;
           state.ok++;
@@ -560,6 +726,7 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
       } finally {
         // 无论成功/失败/break 都算处理过，保证 ok+skipped+failed === done
         state.done++;
+        outcomes.set(String(item.key), outcome);
       }
 
       // 登录态失效那一项不再等项间间隔（对齐既有「catch 里 break」的语义）
@@ -572,26 +739,38 @@ async function runQueue({ def, getClient, items, batchId, dryRun, options, batch
     }
 
     // 并发闸门：在飞集合 + 游标。concurrency === 1 时退化为严格串行（项序与限速时序不变）。
+    // queue 是活队列（不是 items 快照）：插队把项插到 cursor 位置，下一轮立即取到。
     const inflight = new Set();
-    let cursor = 0;
-    while (cursor < items.length || inflight.size) {
-      while (inflight.size < concurrency && cursor < items.length && !state.stopRequested && !fatalStop) {
-        const next = items[cursor++];
+    while (cursor < queue.length || inflight.size) {
+      while (inflight.size < concurrency && cursor < queue.length
+        && !state.stopRequested && !state.pauseRequested && !fatalStop) {
+        const next = queue[cursor++];
         const p = runOne(next).finally(() => inflight.delete(p));
         inflight.add(p);
       }
-      if (!inflight.size) break;   // 不能再启动新项且没有在飞 → 收尾
+      if (!inflight.size) {
+        if (state.stopRequested || fatalStop) break;   // 不能再启动新项且没有在飞 → 收尾
+        if (state.pauseRequested) {
+          // 暂停：在飞的那几项跑完后挂在这里，等「继续 / 停止 / 插队」
+          state.note = '已暂停：点「继续」恢复';
+          state.current = null;
+          await waitWhilePaused();
+          continue;
+        }
+        break;
+      }
       await Promise.race(inflight);
     }
 
     state.running = false;
     state.current = null;
+    state.pauseRequested = false;
     state.finishedAt = new Date().toISOString();
     state.status = state.error ? 'error' : state.stopRequested ? 'stopped' : 'done';
     updateJob(batchId, { status: state.status });
     const done = Math.round((Date.now() - Date.parse(state.startedAt)) / 1000);
     diag.info(`批次结束 ${def.id} batch=${batchId} status=${state.status} 共${state.total}项 ok=${state.ok} skipped=${state.skipped} failed=${state.failed} 耗时${done}s${state.error ? ` 错误=${state.error}` : ''}`);
-  })();
+  })().finally(clearRuntime);
 }
 
 /**

@@ -82,23 +82,75 @@ function quoteArg(v) {
 }
 
 /**
+ * 上游渠道瞬时不可用（HTTP 503 / No available channel / overloaded …）。
+ *
+ * 这类失败与「图/提示词/额度」无关：请求根本没到模型，几秒后通常就恢复，
+ * 所以重试既安全又不消耗额度；401/403/model 不存在/额度不足 则重试也没用。
+ * 抛出时用 `error.code` 打标记（不用 errorCode：引擎契约里带 errorCode 的错误一律不重试）。
+ */
+export const UPSTREAM_TRANSIENT = 'UPSTREAM_TRANSIENT';
+const UPSTREAM_TRANSIENT_RE = /upstream_status:\s*(?:HTTP\s*)?(?:429|5\d\d)|\bHTTP\s*(?:429|5\d\d)\b|no available channel|overloaded|service unavailable|bad gateway|gateway timeout|too many requests|rate limit(?:ed)?|ECONNRESET|ETIMEDOUT|socket hang up|fetch failed|connection (?:reset|refused)/i;
+
+export function isUpstreamTransient(message) {
+  return UPSTREAM_TRANSIENT_RE.test(String(message ?? ''));
+}
+
+/** 可被 shouldAbort 提前打断的等待（停止任务时不必干等下一次重试） */
+async function waitOrAbort(ms, shouldAbort) {
+  let left = Math.max(0, Number(ms) || 0);
+  while (left > 0) {
+    if (shouldAbort?.()) return false;
+    await new Promise((r) => setTimeout(r, Math.min(500, left)));
+    left -= 500;
+  }
+  return !shouldAbort?.();
+}
+
+/**
  * 调 codex CLI 看图产出描述。
  *
  * 多张参考图：`imagePaths` 里的每一张都会用 `-i` 挂上去（codex 支持多次 -i）。
  * 单张调用仍用 `imagePath`（既有调用方不用改）。多图时会在指令末尾补一句
  * 「这些是同一商品的不同角度」，否则模型会把它们当成不同商品分别描述。
  *
+ * 上游瞬时不可用（503 / No available channel）自动重试 `retry.maxRetry` 次（默认 3），
+ * 退避 `retry.delays`（默认 5s / 15s / 30s）；其余错误原样抛出，不重试。
+ * `shouldAbort()` 返回 true 时不再继续重试（任务被停止时用）。
+ *
  * @returns {Promise<string>} 纯描述文本（已去掉可能的换行）
  */
-export function askCodex({ imagePath, imagePaths, ask = ASK_FOR_DETAIL, cwd, model, timeoutMs = 300000 } = {}) {
+export async function askCodex({
+  imagePath, imagePaths, ask = ASK_FOR_DETAIL, cwd, model, timeoutMs = 300000,
+  retry = null, shouldAbort = null,
+} = {}) {
   const rawImgs = Array.isArray(imagePaths) && imagePaths.length ? imagePaths : [imagePath];
   const imgs = rawImgs.filter(Boolean).map((p) => path.resolve(p));
-  if (!imgs.length) return Promise.reject(new Error('askCodex：至少需要一张参考图'));
+  if (!imgs.length) throw new Error('askCodex：至少需要一张参考图');
   const askText = imgs.length > 1
     ? `${ask}
 
 （本次提供 ${imgs.length} 张参考图，它们是**同一个商品**的不同角度或局部细节：请综合全部图片判断商品的完整形态、结构与被遮挡的部分，不要把它们当作多个商品分别描述。）`
     : ask;
+
+  const { maxRetry = 3, delays = [5000, 15000, 30000] } = retry ?? {};
+  const attempts = 1 + Math.max(0, Number(maxRetry) || 0);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await runCodexOnce({ imgs, askText, cwd, model, timeoutMs });
+    } catch (e) {
+      lastErr = e;
+      if (e?.code !== UPSTREAM_TRANSIENT || attempt >= attempts) break;
+      const wait = delays[Math.min(attempt - 1, delays.length - 1)];
+      console.warn(`[codex] 上游瞬时不可用，${Math.round(wait / 1000)}s 后重试（第 ${attempt}/${attempts - 1} 次）：${String(e.message).slice(-140)}`);
+      if (!(await waitOrAbort(wait, shouldAbort))) break;
+    }
+  }
+  throw lastErr;
+}
+
+/** 单次 codex 调用（不含重试） */
+function runCodexOnce({ imgs, askText, cwd, model, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const workDir = cwd ?? path.join(os.tmpdir(), 'pod-codex-cwd');
     fs.mkdirSync(workDir, { recursive: true });
@@ -141,7 +193,10 @@ export function askCodex({ imagePath, imagePaths, ask = ASK_FOR_DETAIL, cwd, mod
     child.on('close', (code) => {
       if (code !== 0) {
         const why = (stderr.trim() || stdoutTail.trim() || '无输出').replace(/\s+/g, ' ').slice(-300);
-        return finish(new Error(`codex 退出码 ${code}：${why}`));
+        const err = new Error(`codex 退出码 ${code}：${why}`);
+        // 只有「上游渠道瞬时不可用」才打上可重试标记；鉴权/额度/参数类错误保持原样
+        if (isUpstreamTransient(why)) err.code = UPSTREAM_TRANSIENT;
+        return finish(err);
       }
       let text = '';
       try {

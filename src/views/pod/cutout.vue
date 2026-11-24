@@ -92,12 +92,18 @@
     </a-card>
 
     <!-- 任务进度（有抠图任务在跑/刚跑完时显示） -->
-    <a-alert v-if="task" class="mb task-alert" :type="task.running ? 'info' : 'success'" show-icon>
+    <a-alert v-if="task" class="mb task-alert" :type="task.running ? (task.pauseRequested ? 'warning' : 'info') : 'success'" show-icon>
       <template #message>
-        <span>
-          抠图任务：{{ task.running ? '运行中' : task.status }}｜{{ task.dryRun ? '演练' : '出图' }}｜
-          <b class="pct">{{ taskPercent }}%</b>（{{ task.done }}/{{ task.total }}）
-        </span>
+        <a-space size="small" wrap>
+          <span>
+            抠图任务：{{ task.running ? (task.pauseRequested ? '已暂停' : '运行中') : task.status }}｜{{ task.dryRun ? '演练' : '出图' }}｜
+            <b class="pct">{{ taskPercent }}%</b>（{{ task.done }}/{{ task.total }}）
+          </span>
+          <!-- 暂停是「当前这一张跑完就停」，不打断豆包/Codex 中途；失败项可直接插队，不必等整批 -->
+          <a-button v-if="task.running" size="small" :loading="pausing" @click="togglePause">
+            {{ task.pauseRequested ? '继续' : '暂停' }}
+          </a-button>
+        </a-space>
       </template>
       <template #description>
         <a-progress :percent="taskPercent" :status="taskProgressStatus" :stroke-width="8" />
@@ -475,6 +481,7 @@ import {
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
   saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
+  pauseTask, continueTask, requeueTask,
 } from '@/api/temu';
 
 /** 表格一页 20 行（模板分页与「原图列按页预拉」共用同一个口径） */
@@ -1077,18 +1084,46 @@ async function runAll() {
   }
 }
 
+/** 暂停中（按钮 loading）：暂停不是立刻断，当前这一张跑完才真正停 */
+const pausing = ref(false);
+
+/** 暂停 / 继续：只对运行中的批次有效；暂停不会打断正在跑的那一张 */
+async function togglePause() {
+  const paused = task.value?.pauseRequested === true;
+  pausing.value = true;
+  try {
+    const r = paused ? await continueTask() : await pauseTask();
+    if (r?.paused === false) message.success(r.note ?? '已继续');
+    else if (r?.paused === true) message.info(r.note ?? '已暂停');
+    else message.warning(r?.reason ?? '操作未生效');
+    await poll();
+  } catch (e) {
+    message.error(`${paused ? '继续' : '暂停'}失败：` + e.message);
+  } finally {
+    pausing.value = false;
+  }
+}
+
 /** 单张重抠：必须用 redo，否则会被 skipExisting 直接跳过（按钮语义落空） */
-async function runOne(record) {  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
+async function runOne(record) {
+  if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
   starting.value = true;
   try {
-    await startTask('cutout', {
-      items: [{
-        key: record.name, label: record.name,
-        payload: { file: record.name, ratio: record.ratio },   // 逐张比例：这一行改过的那个
-      }],
-      options: { ...taskOptions(), skipExisting: 'redo' },
-      dryRun: false,
-    }, { timeout: START_TIMEOUT_MS });
+    const one = {
+      key: record.name,
+      label: record.name,
+      payload: { file: record.name, ratio: record.ratio },   // 逐张比例：这一行改过的那个
+    };
+    const options = { ...taskOptions(), skipExisting: 'redo' };
+    // 批次还在跑 → 插队到下一张（引擎返回 queued:true），不必等整批跑完也不报「已有任务在跑」
+    const q = await requeueTask({ items: [one], options }).catch(() => null);
+    if (q?.queued) {
+      dropThumb(record.name);
+      message.success(`已插队：${record.name}（当前这一张跑完就轮到它）`);
+      laterPoll();
+      return;
+    }
+    await startTask('cutout', { items: [one], options, dryRun: false }, { timeout: START_TIMEOUT_MS });
     dropThumb(record.name);                  // 旧产物预览作废：重抠后要重新加载
     message.success(`已开始重抠：${record.name}`);
     laterPoll();
@@ -1153,9 +1188,21 @@ async function runBatchRedo() {
           // 逐张比例：单独改过的按它的来，没改的走全局默认（大部分 3:2）
           payload: { file: i.name, ratio: i.ratio },
         }));
+        const options = { ...taskOptions(), skipExisting: 'redo' };
+        // 批次还在跑 → 整批插队到下一张，不等整批结束；引擎会把已完成计数回退，进度不会爆表
+        const q = await requeueTask({ items: payload, options }).catch(() => null);
+        if (q?.queued) {
+          for (const i of targets) {
+            processedNames.add(i.name);
+            dropThumb(i.name);
+          }
+          message.success(`已插队重抠 ${payload.length} 张（当前这一张跑完就轮到它们）`);
+          laterPoll();
+          return;
+        }
         const res = await startTask('cutout', {
           items: payload,
-          options: { ...taskOptions(), skipExisting: 'redo' },
+          options,
           dryRun: false,
         }, { timeout: START_TIMEOUT_MS });
         if (res?.started === false) { message.warning('没启动：' + (res.reason ?? '已有任务在跑，等它跑完')); return; }

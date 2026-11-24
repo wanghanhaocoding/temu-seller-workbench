@@ -378,6 +378,9 @@
 | GET | `/api/tasks` | 任务类型清单（含 interfaceStatus） |
 | GET | `/api/tasks/status` | 当前任务状态 |
 | POST | `/api/tasks/stop` | 停止当前任务 |
+| POST | `/api/tasks/pause` | 暂停当前任务：当前项跑完即停（不打断豆包/Codex 中途），项间等待/批间暂停/限流退避立即惊醒 |
+| POST | `/api/tasks/continue` | 从暂停恢复 |
+| POST | `/api/tasks/requeue` | 运行中插队（body `{items, options?, front?}`）：把指定项排到「下一张」，不必等整批跑完；已处理过的项会回退已完成计数。没有运行中的任务时回 `queued:false`，调用方降级为 start/resume |
 | GET | `/api/tasks/jobs` | 任务列表（可按 taskType 过滤） |
 | GET | `/api/tasks/log` | 任务日志 / 失败清单 |
 | POST | `/api/tasks/:type/start` | 启动任意任务 |

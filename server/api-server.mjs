@@ -35,7 +35,8 @@ import {
   listOfflineLog, listOfflineJobs, OFFLINE_REASONS, REAL_DELIST_MAX, CONFIRM_TOKEN,
 } from './offline-task.mjs';
 import {
-  listTaskTypes, startTask, resumeTask, getTaskStatus, stopTask, listTaskJobs, listTaskLog, getTaskDef,
+  listTaskTypes, startTask, resumeTask, getTaskStatus, stopTask, pauseTask, continueTask, requeueTask,
+  listTaskJobs, listTaskLog, getTaskDef,
   saveTaskConfig, getTaskConfig, listTaskConfigs,
 } from './task-runner.mjs';
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
@@ -1452,6 +1453,26 @@ const routes = {
   /** 停止当前任务（当前项处理完后退出，可用 resume 续跑） */
   async 'POST /api/tasks/stop'() {
     return stopTask();
+  },
+
+  /** 暂停当前任务：当前这一项跑完就停，不打断豆包/Codex 中途；再点「继续」恢复 */
+  async 'POST /api/tasks/pause'() {
+    return pauseTask();
+  },
+
+  /** 从暂停恢复 */
+  async 'POST /api/tasks/continue'() {
+    return continueTask();
+  },
+
+  /**
+   * 运行中插队：批次还没跑完时，把指定项排到「下一张」（不必等整批结束）。
+   * 没有运行中的任务时返回 queued:false，调用方降级为正常 startTask / resume。
+   */
+  async 'POST /api/tasks/requeue'(url, params, body) {
+    const items = Array.isArray(body.items) ? body.items : [];
+    const r = requeueTask({ items, options: body.options ?? null, front: body.front !== false });
+    return r;
   },
 
   /** 最近任务（含 failed/remaining，供前端判断能否续跑） */

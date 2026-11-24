@@ -249,7 +249,9 @@ registerTask({
   maxReal: REAL_MAX,
   interfaceStatus: 'ready',
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
-  // 所以本任务关掉引擎重试（原样报错，让人看到并决定）。
+  // 所以本任务关掉**引擎层**重试（原样报错，让人看到并决定）。
+  // 但 Codex 上游的 HTTP 503 / No available channel 属于上游抖一下（请求根本没到模型、
+  // 不花额度），由 askCodex 自己在内部重试 3 次（5s/15s/30s）—— 不再让一张图因抖动白丢。
   retry: { maxRetry: 0 },
   note: `商品原图 → Codex 反推提示词 → 豆包网页版出图（免费，需先在页面里登录一次）→ PNG 落盘；不依赖 Temu 登录态。Codex 的产出**原样**发给豆包、不套模板（复刻手工流程）；想自己写要求就填「给 GPT 的反推指令」。也可以用「演练」：只生成提示词并写进留档目录（不出图、不调豆包），把提示词复制到豆包网页版手工出图后保存。服务端自动抠图默认关闭（需要时在页面显式打开）。`,
   // 逐项要等 Codex 看图 + 豆包网页版出图，比调接口慢，所以批次小、批间隔短
@@ -362,6 +364,8 @@ registerTask({
       imagePath: src,
       imagePaths,
       ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
+      // 停止任务时不再继续上游重试（暂停不打断：当前这张按用户要求跑完）
+      shouldAbort: () => engine?.isRunning?.() === false,
     });
     engine?.note?.(null);
     if (!prompt) return { ok: false, message: '提示词为空（Codex 没返回内容，重试一次）' };

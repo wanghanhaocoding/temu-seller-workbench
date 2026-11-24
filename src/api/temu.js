@@ -98,6 +98,24 @@ export function stopTask() {
   return http.post('/api/tasks/stop');
 }
 
+/** 暂停当前任务：当前这一项跑完就停（不打断中途），点「继续」恢复 */
+export function pauseTask() {
+  return http.post('/api/tasks/pause');
+}
+
+/** 从暂停恢复 */
+export function continueTask() {
+  return http.post('/api/tasks/continue');
+}
+
+/**
+ * 运行中插队：批次未结束时把指定项排到下一张，不用等整批跑完。
+ * 返回 { queued:true } 表示已插队；queued:false 时调用方自行降级为 startTask / resume。
+ */
+export function requeueTask(body = {}) {
+  return http.post('/api/tasks/requeue', body);
+}
+
 /** 续跑任意任务 */
 export function resumeTask(body) {
   return http.post('/api/tasks/resume', body);
