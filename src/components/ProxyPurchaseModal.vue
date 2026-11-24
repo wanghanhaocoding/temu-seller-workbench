@@ -64,6 +64,40 @@
       </a-form-item>
     </a-form>
 
+    <!-- 积分流水（最近 50 条）：后端一直有接口，之前前端没接 —— 只能看到余额、看不到明细 -->
+    <div class="ledger-section">
+      <div class="ledger-title">积分流水</div>
+      <a-table
+        :columns="ledgerColumns"
+        :data-source="ledger"
+        :loading="loadingLedger"
+        :pagination="false"
+        :scroll="{ y: 200 }"
+        :locale="{ emptyText: '暂无流水记录' }"
+        row-key="id"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'createdAt'">
+            {{ formatLedgerTime(record.createdAt) }}
+          </template>
+          <template v-else-if="column.key === 'reason'">
+            {{ LEDGER_REASON_MAP[record.reason] || record.reason || '-' }}
+          </template>
+          <template v-else-if="column.key === 'delta'">
+            <span :class="record.delta > 0 ? 'ledger-in' : 'ledger-out'">
+              {{ record.delta > 0 ? `+${record.delta}` : record.delta }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'note'">
+            <span :title="record.note || record.ref || '-'">
+              {{ record.note || record.ref || '-' }}
+            </span>
+          </template>
+        </template>
+      </a-table>
+    </div>
+
     <a-alert
       type="info"
       show-icon
@@ -102,6 +136,7 @@
 <script setup>
 import { ref, reactive, computed, watch } from 'vue';
 import { message } from 'ant-design-vue';
+import dayjs from 'dayjs';
 import * as api from '@/api/proxy';
 
 const props = defineProps({
@@ -145,6 +180,7 @@ async function loadMeta() {
     if (!cycles.value.some((c) => c.key === cycle.value)) {
       cycle.value = cycles.value[0]?.key ?? 'month';
     }
+    await loadLedger();
   } catch (e) {
     message.error(e?.message || '读取定价失败');
   }
@@ -172,12 +208,52 @@ async function doPurchase() {
     });
     message.success(`已购买 ${r.qty} 条，扣 ${r.charged} 积分，剩余 ${r.balance}`);
     balance.value = r.balance;
+    loadLedger();
     emit('purchased', r);
     close();
   } catch (e) {
     message.error(e?.message || '购买失败');
   } finally {
     buying.value = false;
+  }
+}
+
+// 积分流水列表与加载状态
+const ledger = ref([]);
+const loadingLedger = ref(false);
+
+/** 流水类型中文映射（未知类型原样显示） */
+const LEDGER_REASON_MAP = {
+  topup: '充值',
+  purchase: '购买扣费',
+  refund: '退款',
+};
+
+/** 积分流水表格列定义 */
+const ledgerColumns = [
+  { title: '时间', dataIndex: 'createdAt', key: 'createdAt', width: 135 },
+  { title: '类型', dataIndex: 'reason', key: 'reason', width: 84 },
+  { title: '变动', dataIndex: 'delta', key: 'delta', width: 76, align: 'right' },
+  { title: '余额', dataIndex: 'balanceAfter', key: 'balanceAfter', width: 76, align: 'right' },
+  { title: '备注', dataIndex: 'note', key: 'note', ellipsis: true },
+];
+
+/** 格式化流水时间 */
+function formatLedgerTime(val) {
+  return val ? dayjs(val).format('YYYY-MM-DD HH:mm') : '-';
+}
+
+/** 读取最近 50 条积分流水 */
+async function loadLedger() {
+  loadingLedger.value = true;
+  try {
+    const r = await api.fetchLedger(50);
+    ledger.value = Array.isArray(r?.records) ? r.records : [];
+  } catch (e) {
+    ledger.value = [];
+    message.error(e?.message || '读取积分流水失败');
+  } finally {
+    loadingLedger.value = false;
   }
 }
 
@@ -189,6 +265,7 @@ async function doTopUp() {
     message.success(`已充值 ${topUpYuan.value} 元，余额 ${r.balance} 积分`);
     topUpOpen.value = false;
     await refreshQuote();
+    await loadLedger();
   } catch (e) {
     message.error(e?.message || '充值失败');
   } finally {
@@ -229,4 +306,21 @@ watch(
 .buy-quote-yuan { margin-left: 10px; font-weight: 400; font-size: 12px; color: #8c8c8c; }
 .buy-muted { color: #bfbfbf; }
 .buy-alert { margin-top: 8px; }
+
+/* 积分流水区块 */
+.ledger-section {
+  margin: 12px 0;
+}
+.ledger-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.85);
+}
+.ledger-in {
+  color: #16a34a;
+}
+.ledger-out {
+  color: #dc2626;
+}
 </style>
