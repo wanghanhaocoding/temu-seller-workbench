@@ -206,6 +206,9 @@ export function resolveOptions(options = {}) {
     askPrompt: String(o.askPrompt ?? '').trim(),
     subject: String(o.subject ?? '').trim() || '商品',
     maxCandidates: Math.max(1, Math.min(500, Number(o.maxCandidates) || 100)),
+    // 回填淘金：默认关闭。打开后每出一张图就往「图库 + 对应订单生产图」写一次，
+    // 所以必须是使用者显式选择（不能因为配置残留就偷偷开）
+    pushToTaojin: o.pushToTaojin === 'on',
   };
 }
 
@@ -292,6 +295,13 @@ registerTask({
       ],
     },
     { name: 'maxCandidates', label: '候选上限', type: 'number', default: 100, min: 1, max: 500 },
+    {
+      name: 'pushToTaojin', label: '出图后回填淘金出海（生产图）', type: 'select', default: 'off',
+      options: [
+        { value: 'off', label: '不回填（默认）' },
+        { value: 'on', label: '自动回填：上传图库并绑到同一 SKC 的订单' },
+      ],
+    },
   ],
 
   /** 只读候选：扫收件目录里的图片（不发任何外部请求） */
@@ -406,6 +416,17 @@ registerTask({
     } catch (e) {
       auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${auditNote}` };
+    // 回填淘金：默认关闭。失败**不判任务失败** —— 图已经出了，重跑要花额度，
+    // 所以只把原因拼进消息让人看见（同自检的口径）。
+    let pushNote = '';
+    if (cfg.pushToTaojin) {
+      try {
+        const { pushCutoutToTaojin, summarize } = await import('./cutout-upload-bridge.mjs');
+        pushNote = ' ｜ 淘金回填：' + summarize(await pushCutoutToTaojin({ outFile }));
+      } catch (e) {
+        pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
+      }
+    }
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${auditNote}${pushNote}` };
   },
 });
