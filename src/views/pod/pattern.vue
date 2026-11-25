@@ -30,8 +30,8 @@
           </div>
 
           <!-- 默认底图：点一下直接当底图用，不用每次上传 -->
-          <div class="preset-bar">
-            <span class="hint">默认底图</span>
+          <div class="preset-bar" :class="{ active: activeSlot === 'preset' }" @click="activeSlot = 'preset'">
+            <span class="hint">默认底图<span class="muted">（点这里后 Ctrl+V 也能加）</span></span>
             <span v-if="!presets.length" class="hint muted">（还没有：传一张底图后点「存为默认」）</span>
             <div
               v-for="p in presets"
@@ -297,10 +297,8 @@ async function commitRename(p) {
   }
 }
 
-/** 直接在预设条上传一张新底图（顺手存为预设，并立刻选中） */
-async function pickPresetFile(ev) {
-  const file = ev?.target?.files?.[0];
-  if (ev?.target) ev.target.value = '';
+/** 把一张 File 收为预设并选中（选择文件与 Ctrl+V 粘贴共用同一条路） */
+async function uploadPreset(file) {
   if (!file) return;
   try {
     const up = await uploadSwapImage('base', file);
@@ -312,6 +310,12 @@ async function pickPresetFile(ev) {
   } catch (e) {
     message.error('上传失败：' + (e?.message ?? e));
   }
+}
+
+function pickPresetFile(ev) {
+  const file = ev?.target?.files?.[0];
+  if (ev?.target) ev.target.value = '';
+  uploadPreset(file);
 }
 
 async function toggleStar(p) {
@@ -371,7 +375,10 @@ function onPaste(e) {
     return new File([b], `paste-${Date.now()}-${i + 1}${ext}`, { type });
   });
   if (slot === 'base') uploadTo('base', files[0]);
-  else for (const f of files) uploadTo('pattern', f);
+  else if (slot === 'preset') {
+    // 粘到「默认底图」条上：直接收为预设并选中（省掉"先传底图再点存为默认"两步）
+    files.forEach((f) => uploadPreset(f));
+  } else for (const f of files) uploadTo('pattern', f);
 }
 
 /** 逐张套：一张一行跑（豆包同一窗口，本来也不能并发） */
@@ -565,4 +572,6 @@ onBeforeUnmount(() => {
 
 .preset-rename { width: 64px; font-size: 11px; }
 .preset-name { cursor: text; }
+
+.preset-bar.active { outline: 2px dashed #91caff; outline-offset: 4px; border-radius: 6px; }
 </style>
