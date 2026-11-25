@@ -48,8 +48,23 @@
               :title="p.name"
               @click="onPresetClick(p, $event)"
             >
-              <img :src="presetUrl(p.file)" :alt="p.name" />
-              <a class="preset-star" :class="{ on: p.starred }" @click.stop="toggleStar(p)">{{ p.starred ? '★' : '☆' }}</a>
+              <div class="preset-thumb">
+                <img :src="presetUrl(p.file)" :alt="p.name" />
+                <a-dropdown :trigger="['click']" @click.stop>
+                  <a v-if="p.tag" class="preset-tag" :class="{ hide: p.name.includes(p.tag) }" @click.stop>{{ p.tag }}</a>
+                  <a v-else class="preset-tag empty" @click.stop>+标签</a>
+                  <template #overlay>
+                    <a-menu @click="({ key }) => setTag(p, key)">
+                      <a-menu-item v-for="t in PRESET_TAGS" :key="t">{{ t }}</a-menu-item>
+                      <a-menu-item key="">清除标签</a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+                <a class="preset-star" :class="{ on: p.starred }" @click.stop="toggleStar(p)">{{ p.starred ? '★' : '☆' }}</a>
+                <a class="preset-del" @click.stop="removePreset(p)">×</a>
+                <a class="preset-move left" title="前移" @click.stop="movePreset(p, -1)">‹</a>
+                <a class="preset-move right" title="后移" @click.stop="movePreset(p, 1)">›</a>
+              </div>
               <a-input
                 v-if="editingFile === p.file"
                 v-model:value="editingName"
@@ -59,19 +74,12 @@
                 @press-enter="commitRename(p)"
                 @blur="commitRename(p)"
               />
-              <span v-else class="preset-name" title="点击重命名" @click.stop="startRename(p)">{{ p.name }}</span>
-              <a-dropdown :trigger="['click']" @click.stop>
-                <a class="preset-tag" :class="{ empty: !p.tag }" @click.stop>{{ p.tag || '未分类' }}</a>
-                <template #overlay>
-                  <a-menu @click="({ key }) => setTag(p, key)">
-                    <a-menu-item v-for="t in PRESET_TAGS" :key="t">{{ t }}</a-menu-item>
-                    <a-menu-item key="">清除标签</a-menu-item>
-                  </a-menu>
-                </template>
-              </a-dropdown>
-              <a class="preset-move left" title="前移" @click.stop="movePreset(p, -1)">‹</a>
-              <a class="preset-move right" title="后移" @click.stop="movePreset(p, 1)">›</a>
-              <a class="preset-del" @click.stop="removePreset(p)">×</a>
+              <span
+                v-else
+                class="preset-name"
+                :title="`${p.name}${p.width ? ' · ' + p.width + '×' + p.height : ''}（点击重命名）`"
+                @click.stop="startRename(p)"
+              >{{ p.name }}</span>
             </div>
             <a
               v-if="base.name && !base.name.startsWith('preset-')"
@@ -612,116 +620,81 @@ onBeforeUnmount(() => {
 .pat-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .res-actions { display: flex; gap: 2px; }
 
-/* 默认底图条 */
+/* 默认底图条（规格来自 Gemini 的紧凑方案：80×76、缩略图 52、单行名 11px） */
 .preset-bar {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 6px;
   flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px dashed #eee;
 }
-.preset-bar .muted { color: #bfbfbf; }
+.preset-bar.active { outline: 2px dashed #91caff; outline-offset: 4px; border-radius: 6px; }
+.preset-bar .muted { color: #bfbfbf; font-size: 11px; }
+.multi-tip { color: #389e0d; margin-left: 6px; font-weight: 600; }
+.preset-add { flex: 0 0 auto; font-size: 12px; }
+
 .preset-card {
   position: relative;
-  width: 72px;
-  cursor: pointer;
+  width: 80px;
+  box-sizing: border-box;
+  padding: 2px;
   border: 2px solid transparent;
   border-radius: 6px;
-  overflow: hidden;
+  cursor: pointer;
   background: #fafafa;
 }
-.preset-card img { width: 100%; height: 56px; object-fit: cover; display: block; }
 .preset-card.on { border-color: #1677ff; }
-.preset-name {
-  display: block;
-  font-size: 11px;
-  color: #595959;
-  padding: 2px 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.preset-del {
-  position: absolute;
-  top: 0;
-  right: 2px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.45);
-  width: 14px;
-  height: 14px;
-  line-height: 12px;
-  text-align: center;
-  border-radius: 50%;
-  font-size: 11px;
-}
-
-.preset-star { position: absolute; top: 0; left: 2px; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,.6); font-size: 13px; line-height: 14px; }
-.preset-star.on { color: #faad14; }
-.preset-tag { display: block; font-size: 10px; color: #8c8c8c; padding: 0 4px 2px; }
-.preset-tag.empty { color: #d9d9d9; }
-
-.preset-rename { width: 64px; font-size: 11px; }
-.preset-name { cursor: text; }
-
-.preset-bar.active { outline: 2px dashed #91caff; outline-offset: 4px; border-radius: 6px; }
-
-/* 预设卡片：名字可能很长（原文件名），一律单行省略，否则会把卡片撑变形 */
-.preset-card { width: 84px; }
-.preset-card img { height: 62px; }
-.preset-name {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 11px;
-  line-height: 15px;
-  padding: 1px 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.preset-tag {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 10px;
-  line-height: 14px;
-  padding: 0 4px 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .preset-card.multi { box-shadow: 0 0 0 2px #52c41a inset; }
-.multi-tip { color: #389e0d; margin-left: 6px; font-weight: 600; }
 
-/* 名字给两行，长文件名也能看出是哪张；超出仍省略 */
-.preset-name {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  white-space: normal;
-  word-break: break-all;
-  line-height: 14px;
-  max-height: 30px;
+.preset-thumb { position: relative; width: 100%; height: 52px; border-radius: 4px; overflow: hidden; }
+.preset-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.preset-tag {
+  position: absolute; left: 3px; bottom: 3px;
+  padding: 0 4px; border-radius: 3px;
+  font-size: 10px; line-height: 14px;
+  background: rgba(0, 0, 0, .55); color: #fff;
 }
-.preset-card { width: 92px; }
-.preset-add { flex: 0 0 auto; }
-.preset-bar { align-items: flex-start; }
+.preset-tag.empty { background: rgba(0, 0, 0, .25); }
+/* 名字里已含场景词（如「门口A」）时不再重复压胶囊 */
+.preset-tag.hide { display: none; }
 
-/* 移动按钮只在悬停时出现，不干扰选图 */
-.preset-move {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-40%);
-  color: #fff;
+.preset-star {
+  position: absolute; top: 1px; left: 2px;
+  font-size: 12px; line-height: 13px;
+  color: rgba(255, 255, 255, .9); text-shadow: 0 0 2px rgba(0, 0, 0, .7);
+  opacity: 0;
+}
+.preset-star.on { color: #faad14; opacity: 1; }
+.preset-card:hover .preset-star { opacity: 1; }
+
+.preset-del {
+  position: absolute; top: 0; right: 2px;
+  width: 13px; height: 13px; line-height: 12px; text-align: center;
+  font-size: 11px; border-radius: 50%; color: #fff;
   background: rgba(0, 0, 0, .45);
-  width: 14px; height: 18px; line-height: 16px;
-  text-align: center; border-radius: 3px; font-size: 12px;
+  opacity: 0;
+}
+.preset-card:hover .preset-del { opacity: 1; }
+
+.preset-move {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 22px; line-height: 20px; text-align: center;
+  font-size: 12px; border-radius: 3px; color: #fff;
+  background: rgba(0, 0, 0, .45);
   display: none;
 }
-.preset-move.left { left: 2px; }
-.preset-move.right { right: 2px; }
+.preset-move.left { left: 1px; }
+.preset-move.right { right: 1px; }
 .preset-card:hover .preset-move { display: block; }
+
+.preset-name {
+  display: block; margin-top: 2px; padding: 0 2px;
+  font-size: 11px; line-height: 16px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: text; color: #262626;
+}
+.preset-rename { width: 74px; font-size: 11px; }
 </style>
