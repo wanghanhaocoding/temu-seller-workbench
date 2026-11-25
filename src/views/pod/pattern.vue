@@ -43,7 +43,16 @@
             >
               <img :src="presetUrl(p.file)" :alt="p.name" />
               <a class="preset-star" :class="{ on: p.starred }" @click.stop="toggleStar(p)">{{ p.starred ? '★' : '☆' }}</a>
-              <span class="preset-name">{{ p.name }}</span>
+              <a-input
+                v-if="editingFile === p.file"
+                v-model:value="editingName"
+                size="small"
+                class="preset-rename"
+                @click.stop
+                @press-enter="commitRename(p)"
+                @blur="commitRename(p)"
+              />
+              <span v-else class="preset-name" title="点击重命名" @click.stop="startRename(p)">{{ p.name }}</span>
               <a-dropdown :trigger="['click']" @click.stop>
                 <a class="preset-tag" :class="{ empty: !p.tag }" @click.stop>{{ p.tag || '未分类' }}</a>
                 <template #overlay>
@@ -61,6 +70,10 @@
               style="margin-left: 8px"
               @click.stop="saveCurrentAsPreset"
             >存为默认</a>
+            <label class="link" style="margin-left: 8px" @click.stop>
+              + 上传底图
+              <input type="file" accept="image/*" style="display: none" @change="pickPresetFile" />
+            </label>
           </div>
         </a-col>
 
@@ -149,6 +162,7 @@ import { message } from 'ant-design-vue';
 import {
   uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
   fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, swapPresetImageUrl, updateSwapPresetMeta,
+  renameSwapPreset,
 } from '@/api/temu';
 
 /** 与服务端 server/pattern-swap.mjs 的 DEFAULT_SWAP_PROMPT 同文（改一处记得同步另一处） */
@@ -253,6 +267,51 @@ function usePreset(p) {
   try { localStorage.setItem(LAST_BASE_KEY, p.file); } catch { /* 隐私模式下写不了，忽略 */ }
   // 使用计数只用于排序，失败不影响主流程
   updateSwapPresetMeta(p.file, { touch: true }).then(loadPresets).catch(() => {});
+}
+
+/* 重命名：行内编辑，回车或失焦提交（比弹窗少一步） */
+const editingFile = ref('');
+const editingName = ref('');
+
+function startRename(p) {
+  editingFile.value = p.file;
+  editingName.value = p.name;
+}
+
+async function commitRename(p) {
+  if (editingFile.value !== p.file) return;
+  const name = String(editingName.value || '').trim();
+  editingFile.value = '';
+  if (!name || name === p.name) return;
+  try {
+    const r = await renameSwapPreset(p.file, name);
+    // 当前底图正指向它时，跟着改名，否则会指向不存在的文件
+    if (base.name === p.file) {
+      Object.assign(base, { name: r.file, url: presetUrl(r.file) });
+      try { localStorage.setItem(LAST_BASE_KEY, r.file); } catch { /* 忽略 */ }
+    }
+    await loadPresets();
+    message.success('已重命名：' + r.name);
+  } catch (e) {
+    message.error('重命名失败：' + (e?.message ?? e));
+  }
+}
+
+/** 直接在预设条上传一张新底图（顺手存为预设，并立刻选中） */
+async function pickPresetFile(ev) {
+  const file = ev?.target?.files?.[0];
+  if (ev?.target) ev.target.value = '';
+  if (!file) return;
+  try {
+    const up = await uploadSwapImage('base', file);
+    const r = await saveSwapPresetFromBase(up.name, '');
+    await loadPresets();
+    const hit = presets.value.find((x) => x.file === r.file);
+    if (hit) usePreset(hit);
+    message.success('已加入默认底图：' + r.name);
+  } catch (e) {
+    message.error('上传失败：' + (e?.message ?? e));
+  }
 }
 
 async function toggleStar(p) {
@@ -503,4 +562,7 @@ onBeforeUnmount(() => {
 .preset-star.on { color: #faad14; }
 .preset-tag { display: block; font-size: 10px; color: #8c8c8c; padding: 0 4px 2px; }
 .preset-tag.empty { color: #d9d9d9; }
+
+.preset-rename { width: 64px; font-size: 11px; }
+.preset-name { cursor: text; }
 </style>

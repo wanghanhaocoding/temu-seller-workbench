@@ -625,6 +625,11 @@ export function saveSwapPresetFromBase(baseName, name) {
   return http.post('/api/pattern-swap/presets/from-base', { baseName, name });
 }
 
+/** 重命名默认底图 */
+export function renameSwapPreset(file, name) {
+  return http.post('/api/pattern-swap/presets/rename', { file, name });
+}
+
 /** 更新默认底图元数据（星标 / 场景标签；touch=true 表示记一次使用） */
 export function updateSwapPresetMeta(file, patch = {}) {
   return http.post('/api/pattern-swap/presets/meta', { file, ...patch });

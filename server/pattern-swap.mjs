@@ -248,6 +248,32 @@ export function saveBasePresetFromInput(baseName, displayName) {
   };
 }
 
+/**
+ * 重命名预设。
+ * 为什么保留扩展名与前缀：出图链路按文件名找图，扩展名丢了就读不出格式；
+ * 前缀丢了就不再被当成预设（会被当成临时底图）。元数据按文件名为键，必须一起迁移，
+ * 否则星标/标签/使用次数会挂到旧名字上变成孤儿。
+ */
+export function renameBasePreset(file, newName) {
+  const src = presetPath(file);
+  const ext = path.extname(src).toLowerCase();
+  const label = safeName(newName);
+  if (!label) throw new Error('新名字不能为空');
+  const targetFile = PRESET_PREFIX + label + ext;
+  if (targetFile === path.basename(src)) return { ok: true, file: targetFile, name: label, unchanged: true };
+  const target = path.join(SWAP_IN_DIR, targetFile);
+  if (fs.existsSync(target)) throw new Error('已存在同名预设：' + label);
+
+  fs.renameSync(src, target);
+  const meta = readPresetMeta();
+  if (meta[file]) {
+    meta[targetFile] = meta[file];
+    delete meta[file];
+    writePresetMeta(meta);
+  }
+  return { ok: true, file: targetFile, name: label };
+}
+
 /** 删除预设（只删 preset- 前缀的文件，临时底图动不了） */
 export function deleteBasePreset(file) {
   const p = presetPath(file);

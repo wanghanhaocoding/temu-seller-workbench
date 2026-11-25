@@ -52,6 +52,7 @@ import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYT
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
   listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
+  renameBasePreset,
 } from './pattern-swap.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
@@ -1309,6 +1310,11 @@ const routes = {
   /** 把当前这张底图收为默认底图（复制，不动这次要用的那张） */
   async 'POST /api/pattern-swap/presets/from-base'(_url, _params, body = {}) {
     return saveBasePresetFromInput(body.baseName, body.name);
+  },
+
+  /** 重命名默认底图 */
+  async 'POST /api/pattern-swap/presets/rename'(_url, _params, body = {}) {
+    return renameBasePreset(body.file, body.name);
   },
 
   /** 更新默认底图的星标 / 场景标签 / 使用计数 */
