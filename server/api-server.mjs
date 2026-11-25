@@ -51,7 +51,7 @@ import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
-  listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath,
+  listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
 } from './pattern-swap.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
@@ -1309,6 +1309,11 @@ const routes = {
   /** 把当前这张底图收为默认底图（复制，不动这次要用的那张） */
   async 'POST /api/pattern-swap/presets/from-base'(_url, _params, body = {}) {
     return saveBasePresetFromInput(body.baseName, body.name);
+  },
+
+  /** 更新默认底图的星标 / 场景标签 / 使用计数 */
+  async 'POST /api/pattern-swap/presets/meta'(_url, _params, body = {}) {
+    return updatePresetMeta(body.file, { tag: body.tag, starred: body.starred, touch: body.touch });
   },
 
   /** 删除默认底图（只认 preset- 前缀） */

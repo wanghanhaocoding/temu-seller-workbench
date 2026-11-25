@@ -139,9 +139,45 @@ const presetPath = (file) => {
   return p;
 };
 
+/**
+ * 预设的元数据（星标 / 场景标签 / 使用次数）。
+ * 为什么单独一个 json 而不是塞进文件名：标签和星标是**可变的展示属性**，
+ * 编进文件名就得改名，改名会打断「记住上次底图」的引用。文件仍按 preset- 前缀识别，
+ * 出图链路一行不用改。
+ */
+const PRESET_META_FILE = path.join(SWAP_IN_DIR, 'presets.json');
+
+function readPresetMeta() {
+  try { return JSON.parse(fs.readFileSync(PRESET_META_FILE, 'utf8')); } catch { return {}; }
+}
+function writePresetMeta(meta) {
+  fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
+  fs.writeFileSync(PRESET_META_FILE, JSON.stringify(meta, null, 1));
+}
+
+/** 更新一个预设的元数据（tag / starred / 使用计数） */
+export function updatePresetMeta(file, patch = {}) {
+  const base = path.basename(String(file ?? ''));
+  if (!base.startsWith(PRESET_PREFIX)) throw new Error('不是预设文件：' + base);
+  if (!fs.existsSync(path.join(SWAP_IN_DIR, base))) throw new Error('预设不存在：' + base);
+  const meta = readPresetMeta();
+  const cur = meta[base] ?? {};
+  const next = { ...cur };
+  if (patch.tag !== undefined) next.tag = String(patch.tag || '').slice(0, 12);
+  if (patch.starred !== undefined) next.starred = !!patch.starred;
+  if (patch.touch) {
+    next.usedCount = Number(cur.usedCount || 0) + 1;
+    next.lastUsedAt = new Date().toISOString();
+  }
+  meta[base] = next;
+  writePresetMeta(meta);
+  return { ok: true, file: base, meta: next };
+}
+
 /** 列出所有预设底图（按文件名排序，稳定） */
 export function listBasePresets() {
   fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
+  const meta = readPresetMeta();
   return fs.readdirSync(SWAP_IN_DIR)
     .filter((f) => f.startsWith(PRESET_PREFIX) && IMAGE_EXTS.has(path.extname(f).toLowerCase()))
     .sort()
@@ -149,13 +185,25 @@ export function listBasePresets() {
       const abs = path.join(SWAP_IN_DIR, file);
       let info = { width: null, height: null };
       try { info = readImageInfo(abs) ?? info; } catch { /* 读不出尺寸不影响列表 */ }
+      const m = meta[file] ?? {};
       return {
         file,
         name: file.slice(PRESET_PREFIX.length, file.length - path.extname(file).length),
+        tag: m.tag ?? '',
+        starred: !!m.starred,
+        usedCount: Number(m.usedCount || 0),
+        lastUsedAt: m.lastUsedAt ?? null,
         width: info.width ?? null,
         height: info.height ?? null,
         bytes: fs.statSync(abs).size,
       };
+    })
+    .sort((a, b) => {
+      if (a.starred !== b.starred) return a.starred ? -1 : 1;
+      const at = a.lastUsedAt ? Date.parse(a.lastUsedAt) : 0;
+      const bt = b.lastUsedAt ? Date.parse(b.lastUsedAt) : 0;
+      if (at !== bt) return bt - at;
+      return a.file.localeCompare(b.file);
     });
 }
 

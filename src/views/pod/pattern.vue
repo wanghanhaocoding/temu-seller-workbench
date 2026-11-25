@@ -42,7 +42,17 @@
               @click="usePreset(p)"
             >
               <img :src="presetUrl(p.file)" :alt="p.name" />
+              <a class="preset-star" :class="{ on: p.starred }" @click.stop="toggleStar(p)">{{ p.starred ? '★' : '☆' }}</a>
               <span class="preset-name">{{ p.name }}</span>
+              <a-dropdown :trigger="['click']" @click.stop>
+                <a class="preset-tag" :class="{ empty: !p.tag }" @click.stop>{{ p.tag || '未分类' }}</a>
+                <template #overlay>
+                  <a-menu @click="({ key }) => setTag(p, key)">
+                    <a-menu-item v-for="t in PRESET_TAGS" :key="t">{{ t }}</a-menu-item>
+                    <a-menu-item key="">清除标签</a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
               <a class="preset-del" @click.stop="removePreset(p)">×</a>
             </div>
             <a
@@ -94,6 +104,13 @@
         <a-button type="primary" :loading="generating" :disabled="!canGenerate" @click="generateAll">
           {{ generating ? `套图中… ${progress.done}/${progress.total}（每张 1~4 分钟）` : `开始套图（${todoCount} 张）` }}
         </a-button>
+        <a-button
+          v-if="failedCount"
+          class="ml8"
+          :disabled="generating"
+          @click="retryFailed"
+        >重试失败（{{ failedCount }}）
+        </a-button>
         <a-button v-if="doneItems.length" @click="sendAllToCutout">全部送入抠图（{{ doneItems.length }}）</a-button>
         <span v-if="err" class="fail">{{ err }}</span>
       </div>
@@ -131,7 +148,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import {
   uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
-  fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, swapPresetImageUrl,
+  fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, swapPresetImageUrl, updateSwapPresetMeta,
 } from '@/api/temu';
 
 /** 与服务端 server/pattern-swap.mjs 的 DEFAULT_SWAP_PROMPT 同文（改一处记得同步另一处） */
@@ -159,6 +176,8 @@ const items = reactive([]);
 const humanBytes = (b) => (!b ? '—' : b > 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.round(b / 1024) + 'KB');
 const todoCount = computed(() => (base.name ? patterns.filter((p) => !items.find((i) => i.patternName === p.name && i.url)).length : 0));
 const canGenerate = computed(() => !!base.name && todoCount.value > 0 && !generating.value);
+/** 失败张数：单张失败不卡整批，但要能一键补跑 */
+const failedCount = computed(() => items.filter((i) => i.status === 'failed').length);
 const doneItems = computed(() => items.filter((i) => i.url));
 
 async function uploadTo(slot, file) {
@@ -204,6 +223,8 @@ function clearBase() {
 
 /* ── 默认底图 ─────────────────────────────────────── */
 const LAST_BASE_KEY = 'pattern:lastBase';
+/** 场景标签固定这几个：地垫实际投放位置就这几种，不让人自由输一堆同义词 */
+const PRESET_TAGS = ['门口', '玄关', '客厅', '浴室', '其他'];
 const presets = ref([]);
 
 const presetUrl = (file) => swapPresetImageUrl(file);
@@ -230,6 +251,26 @@ function usePreset(p) {
   Object.assign(base, { name: p.file, url: presetUrl(p.file), width: p.width ?? null, height: p.height ?? null });
   // 记住这次选的底图：下次打开直接选中（复用场景下底图选择 = 0 次点击）
   try { localStorage.setItem(LAST_BASE_KEY, p.file); } catch { /* 隐私模式下写不了，忽略 */ }
+  // 使用计数只用于排序，失败不影响主流程
+  updateSwapPresetMeta(p.file, { touch: true }).then(loadPresets).catch(() => {});
+}
+
+async function toggleStar(p) {
+  try {
+    await updateSwapPresetMeta(p.file, { starred: !p.starred });
+    await loadPresets();
+  } catch (e) {
+    message.error('星标失败：' + (e?.message ?? e));
+  }
+}
+
+async function setTag(p, tag) {
+  try {
+    await updateSwapPresetMeta(p.file, { tag });
+    await loadPresets();
+  } catch (e) {
+    message.error('设置标签失败：' + (e?.message ?? e));
+  }
 }
 
 async function saveCurrentAsPreset() {
@@ -318,6 +359,21 @@ async function retryOne(it) {
   } catch (e) {
     it.status = 'failed';
     it.error = String(e?.message ?? e);
+  }
+}
+
+/** 一键重试所有失败项（逐张串行，豆包窗口本来也只能一张一张跑） */
+async function retryFailed() {
+  if (!base.name) return message.warning('底图没了，请重新放底图');
+  if (generating.value) return;
+  generating.value = true;
+  try {
+    for (const it of items.filter((i) => i.status === 'failed')) {
+      await retryOne(it);
+    }
+    if (!items.some((i) => i.status === 'failed')) message.success('失败项已全部补齐');
+  } finally {
+    generating.value = false;
   }
 }
 
@@ -442,4 +498,9 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   font-size: 11px;
 }
+
+.preset-star { position: absolute; top: 0; left: 2px; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,.6); font-size: 13px; line-height: 14px; }
+.preset-star.on { color: #faad14; }
+.preset-tag { display: block; font-size: 10px; color: #8c8c8c; padding: 0 4px 2px; }
+.preset-tag.empty { color: #d9d9d9; }
 </style>
