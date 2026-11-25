@@ -199,9 +199,11 @@ function removePattern(p) {
 function clearBase() {
   if (base.url) URL.revokeObjectURL(base.url);
   Object.assign(base, { name: '', url: '', width: null, height: null });
+  try { localStorage.removeItem(LAST_BASE_KEY); } catch { /* 同上 */ }
 }
 
 /* ── 默认底图 ─────────────────────────────────────── */
+const LAST_BASE_KEY = 'pattern:lastBase';
 const presets = ref([]);
 
 const presetUrl = (file) => swapPresetImageUrl(file);
@@ -210,6 +212,12 @@ async function loadPresets() {
   try {
     const r = await fetchSwapPresets();
     presets.value = r?.items ?? [];
+    // 自动恢复上次选的底图（找不到就保持空，不报错 —— 预设可能已被删）
+    try {
+      const last = localStorage.getItem(LAST_BASE_KEY);
+      const hit = last && presets.value.find((p) => p.file === last);
+      if (hit) usePreset(hit);
+    } catch { /* 同上 */ }
   } catch (e) {
     // 列表拿不到不该挡住主流程：套图仍然可以手动传底图
     console.warn('读取默认底图失败：' + (e?.message ?? e));
@@ -220,13 +228,16 @@ async function loadPresets() {
 function usePreset(p) {
   if (base.url) URL.revokeObjectURL(base.url);
   Object.assign(base, { name: p.file, url: presetUrl(p.file), width: p.width ?? null, height: p.height ?? null });
+  // 记住这次选的底图：下次打开直接选中（复用场景下底图选择 = 0 次点击）
+  try { localStorage.setItem(LAST_BASE_KEY, p.file); } catch { /* 隐私模式下写不了，忽略 */ }
 }
 
 async function saveCurrentAsPreset() {
   if (!base.name) return;
   try {
     const r = await saveSwapPresetFromBase(base.name, '');
-    message.success(`已存为默认底图：${r.name}`);
+    if (r?.deduped) message.info(`这张已经在默认里了：${r.name}`);
+    else message.success(`已存为默认底图：${r.name}`);
     await loadPresets();
   } catch (e) {
     message.error('存为默认失败：' + (e?.message ?? e));

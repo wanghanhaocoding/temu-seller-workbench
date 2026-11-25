@@ -33,6 +33,35 @@ export const DOUBAO_CHAT_URL = process.env.DOUBAO_URL ?? 'https://www.doubao.com
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* ── 豆包窗口互斥锁 ───────────────────────────────────────────────────
+ * 为什么必须有：套图和抠图都会连同一个豆包窗口（9225）。两个都跑时，
+ * 后启动的那个会 Page.navigate 把前一个的对话刷掉，结果图取不到、还会互相
+ * 抢 Emulation.setFocusEmulationEnabled 的可见性，表现为「莫名超时」。
+ * 所以进程内做单通道排队：同一时刻只允许一个 generateOne 操作窗口。
+ * 只在本进程有效（api-server 是单进程，够用）；跨进程（如 CLI 与页面同时跑）不覆盖。
+ */
+let doubaoTail = Promise.resolve();
+
+/** 排队执行一段需要独占豆包窗口的任务；返回该任务自身的结果/异常 */
+export function withDoubaoLock(task, { label = '任务' } = {}) {
+  const run = doubaoTail.then(async () => {
+    const startedAt = Date.now();
+    if (startedAt - lastReleaseAt > 50) {
+      console.log(`[doubao-lock] 取得窗口（${label}）`);
+    }
+    try {
+      return await task();
+    } finally {
+      lastReleaseAt = Date.now();
+    }
+  });
+  // 链尾吞掉异常：否则一次失败会让后续所有任务都拿不到锁
+  doubaoTail = run.then(() => {}, () => {});
+  return run;
+}
+
+let lastReleaseAt = 0;
+
 export async function cdpAlive() {
   try {
     await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/version`, { signal: AbortSignal.timeout(1500) });
@@ -667,7 +696,17 @@ async function fetchResultBytes({ send, url, timeoutMs = 60000 }) {
  * ⚠ 刻意**不开 Network 域**（原因见 fetchResultBytes 顶部：开了会被它的 CDP 事件洪流
  *   挤爆 Node 内置 WebSocket，连接以 1006 关闭后所有 CDP 调用永久挂起）。
  */
-export async function generateOne({
+/**
+ * 生成一张图（**独占豆包窗口**，与抠图/套图其它调用排队）。
+ * 包装层只做互斥，逻辑仍在 generateOneInner 里，签名与返回值不变。
+ */
+export async function generateOne(opts = {}) {
+  return withDoubaoLock(() => generateOneInner(opts), {
+    label: '生成 ' + (opts.basename ?? path.basename(String(opts.imagePath ?? opts.imagePaths?.[0] ?? '图'))) ,
+  });
+}
+
+async function generateOneInner({
   imagePath, imagePaths, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
 } = {}) {
   // 多张参考图：imagePaths 优先（第一张仍作为产物命名的主图）；单张调用照旧用 imagePath

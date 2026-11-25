@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 import { generateOne } from './doubao-web.mjs';
 import { readImageInfo } from './pod-image/imageinfo.mjs';
@@ -158,15 +159,45 @@ export function listBasePresets() {
     });
 }
 
-/** 把一张已上传的底图收为预设（复制而不是移动 —— 当前这次套图还要继续用它） */
+/** 文件内容哈希（去重用：同图不同名也算同一张） */
+function sha256Of(abs) {
+  return crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+}
+
+/**
+ * 把一张已上传的底图收为预设（复制而不是移动 —— 当前这次套图还要继续用它）。
+ *
+ * 为什么按内容哈希去重：预设会被反复添加，靠文件名去重挡不住「同一张图换个名字再存」，
+ * 几天就堆一排一模一样的缩略图。命中已有内容时**不写盘**，把原预设回给前端高亮。
+ */
 export function saveBasePresetFromInput(baseName, displayName) {
   const src = swapInputPath(baseName);
   const ext = path.extname(src).toLowerCase();
   const label = safeName(displayName || path.basename(baseName, ext)) || 'preset';
   fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
+
+  const digest = sha256Of(src);
+  for (const it of listBasePresets()) {
+    try {
+      if (sha256Of(path.join(SWAP_IN_DIR, it.file)) === digest) {
+        return { ok: true, deduped: true, file: it.file, name: it.name };
+      }
+    } catch { /* 单张读不了不影响继续查 */ }
+  }
+
   const file = PRESET_PREFIX + label + ext;
-  fs.copyFileSync(src, path.join(SWAP_IN_DIR, file));
-  return { ok: true, file, name: label };
+  // 同名不同图：加序号，避免覆盖
+  let finalFile = file;
+  for (let i = 2; fs.existsSync(path.join(SWAP_IN_DIR, finalFile)); i += 1) {
+    finalFile = `${PRESET_PREFIX}${label}-${i}${ext}`;
+  }
+  fs.copyFileSync(src, path.join(SWAP_IN_DIR, finalFile));
+  return {
+    ok: true,
+    deduped: false,
+    file: finalFile,
+    name: finalFile.slice(PRESET_PREFIX.length, finalFile.length - ext.length),
+  };
 }
 
 /** 删除预设（只删 preset- 前缀的文件，临时底图动不了） */
