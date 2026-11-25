@@ -69,6 +69,8 @@
                   </a-menu>
                 </template>
               </a-dropdown>
+              <a class="preset-move left" title="前移" @click.stop="movePreset(p, -1)">‹</a>
+              <a class="preset-move right" title="后移" @click.stop="movePreset(p, 1)">›</a>
               <a class="preset-del" @click.stop="removePreset(p)">×</a>
             </div>
             <a
@@ -167,7 +169,7 @@ import { message } from 'ant-design-vue';
 import {
   uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
   fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, fetchSwapPresetImage, updateSwapPresetMeta,
-  renameSwapPreset,
+  renameSwapPreset, moveSwapPreset,
 } from '@/api/temu';
 
 /** 与服务端 server/pattern-swap.mjs 的 DEFAULT_SWAP_PROMPT 同文（改一处记得同步另一处） */
@@ -370,6 +372,17 @@ function pickPresetFile(ev) {
   const file = ev?.target?.files?.[0];
   if (ev?.target) ev.target.value = '';
   uploadPreset(file);
+}
+
+/** 左右移动（同组内），顺序落库，位置稳定不再跳 */
+async function movePreset(p, dir) {
+  try {
+    const r = await moveSwapPreset(p.file, dir);
+    if (r?.moved === false) return;
+    await loadPresets();
+  } catch (e) {
+    message.error('移动失败：' + (e?.message ?? e));
+  }
 }
 
 async function toggleStar(p) {
@@ -696,4 +709,19 @@ onBeforeUnmount(() => {
 .preset-card { width: 92px; }
 .preset-add { flex: 0 0 auto; }
 .preset-bar { align-items: flex-start; }
+
+/* 移动按钮只在悬停时出现，不干扰选图 */
+.preset-move {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-40%);
+  color: #fff;
+  background: rgba(0, 0, 0, .45);
+  width: 14px; height: 18px; line-height: 16px;
+  text-align: center; border-radius: 3px; font-size: 12px;
+  display: none;
+}
+.preset-move.left { left: 2px; }
+.preset-move.right { right: 2px; }
+.preset-card:hover .preset-move { display: block; }
 </style>

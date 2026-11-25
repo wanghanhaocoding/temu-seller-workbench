@@ -625,6 +625,11 @@ export function saveSwapPresetFromBase(baseName, name) {
   return http.post('/api/pattern-swap/presets/from-base', { baseName, name });
 }
 
+/** 左右移动默认底图（dir: -1 前移 / 1 后移） */
+export function moveSwapPreset(file, dir) {
+  return http.post('/api/pattern-swap/presets/move', { file, dir });
+}
+
 /** 重命名默认底图 */
 export function renameSwapPreset(file, name) {
   return http.post('/api/pattern-swap/presets/rename', { file, name });

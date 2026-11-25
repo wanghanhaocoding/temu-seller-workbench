@@ -198,6 +198,7 @@ export function listBasePresets() {
         height: info.height ?? null,
         bytes: st.size,
         createdAt: st.birthtimeMs || st.ctimeMs || 0,
+        order: Number.isFinite(m.order) ? m.order : null,
       };
     })
     // 位置必须**稳定**：按创建时间排，只有星标能把它顶到前面。
@@ -205,6 +206,10 @@ export function listBasePresets() {
     // 想反复套同一个底图时根本找不到它。
     .sort((a, b) => {
       if (a.starred !== b.starred) return a.starred ? -1 : 1;
+      // 显式 sortOrder 优先（用户手动排过的），没排过的按创建时间兜底
+      const ao = Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+      const bo = Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+      if (ao !== bo) return ao - bo;
       if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
       return a.file.localeCompare(b.file);
     });
@@ -240,6 +245,7 @@ export function saveBasePresetFromInput(baseName, displayName) {
     } catch { /* 单张读不了不影响继续查 */ }
   }
 
+  const maxOrder = listBasePresets().reduce((mx, it) => (Number.isFinite(it.order) ? Math.max(mx, it.order) : mx), 0);
   const file = PRESET_PREFIX + label + ext;
   // 同名不同图：加序号，避免覆盖
   let finalFile = file;
@@ -247,6 +253,10 @@ export function saveBasePresetFromInput(baseName, displayName) {
     finalFile = `${PRESET_PREFIX}${label}-${i}${ext}`;
   }
   fs.copyFileSync(src, path.join(SWAP_IN_DIR, finalFile));
+  // 新图排到队尾：不写 order 会被当成"未排序"插到中间，用户会以为它消失了
+  const meta0 = readPresetMeta();
+  meta0[finalFile] = { ...(meta0[finalFile] ?? {}), order: maxOrder + 1 };
+  writePresetMeta(meta0);
   return {
     ok: true,
     deduped: false,
@@ -279,6 +289,38 @@ export function renameBasePreset(file, newName) {
     writePresetMeta(meta);
   }
   return { ok: true, file: targetFile, name: label };
+}
+
+/**
+ * 左右移动预设（只在同一组内换位：星标与普通图各排各的，
+ * 否则普通图一挪就会跨进星标区，把「星标置顶」的规则搞乱）。
+ *
+ * 为什么写显式 order 而不是改创建时间：创建时间是文件系统事实，
+ * 改它等于伪造数据；而且 fs 时间在不同分区/网盘上不可靠。
+ *
+ * @param {string} file 预设文件名
+ * @param {-1|1} dir -1 前移，1 后移
+ */
+export function moveBasePreset(file, dir) {
+  const list = listBasePresets();
+  const idx = list.findIndex((x) => x.file === path.basename(String(file ?? '')));
+  if (idx < 0) throw new Error('预设不存在：' + file);
+  const cur = list[idx];
+  const group = list.filter((x) => x.starred === cur.starred);
+  const gi = group.findIndex((x) => x.file === cur.file);
+  const gj = gi + (dir < 0 ? -1 : 1);
+  if (gj < 0 || gj >= group.length) return { ok: true, moved: false, reason: '已到边界' };
+
+  const meta = readPresetMeta();
+  // 先按当前顺序把整组压实成 0..n-1，再交换两项：避免多处 order 相同时交换无效
+  group.forEach((it, i) => { meta[it.file] = { ...(meta[it.file] ?? {}), order: i }; });
+  const a = group[gi].file;
+  const b = group[gj].file;
+  const ao = meta[a].order;
+  meta[a].order = meta[b].order;
+  meta[b].order = ao;
+  writePresetMeta(meta);
+  return { ok: true, moved: true, file: a, swappedWith: b };
 }
 
 /** 删除预设（只删 preset- 前缀的文件，临时底图动不了） */
