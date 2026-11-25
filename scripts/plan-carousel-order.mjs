@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import {
-  sizeCm, matchByFilename, buildClassifyPrompt, parseClassifyReply, decideOrder, crossCheck, fileKeyOf,
+  sizeCm, matchByFilename, buildClassifyPrompt, parseClassifyReply, decideOrder, crossCheck, fileKeyOf, sizeHintToCm,
 } from '../server/carousel-order.mjs';
 import { resolveVlmConfig, vlmBlockerText, callVlm } from '../server/ai-judge.mjs';
 
@@ -39,7 +39,7 @@ const NO_VLM = has('no-vlm');
 const FORCE_VLM = has('vlm');
 
 const CACHE_FILE = path.resolve('data/carousel-vlm-cache.json');
-const PROMPT_VERSION = 'carousel-classify/v1';
+const PROMPT_VERSION = 'carousel-classify/v2-door-guide';
 
 function readCache() {
   try { return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { return {}; }
@@ -115,10 +115,17 @@ for (const r of rows) {
   const vlmMatches = new Map(filenameMatches);
   for (const [idx, c] of classifications) {
     if (vlmMatches.has(idx)) continue;
+    // 优先用「门宽对照」给的尺码候选（size_hint），它不依赖图上印字，
+    // 这才是没有尺寸标注的场景图能判大小的依据；没有 hint 才退回读图上标注
+    const hintCm = sizeHintToCm(c?.sizeHint);
+    if (hintCm != null) {
+      vlmMatches.set(idx, { sizeText: `门宽对照 ${c.sizeHint}`, cm: hintCm });
+      continue;
+    }
     const dims = String(c?.dimText ?? '').match(/\d+(?:\.\d+)?/g);
     if (!dims || dims.length < 2) continue;
     const nums = dims.map(Number).sort((a, b) => b - a);
-    const cm = Math.max(...nums) <= 20 ? nums[0] * 2.54 : nums[0]; // 纯英寸（如 47.2）自动折算
+    const cm = Math.max(...nums) <= 20 ? nums[0] * 2.54 : nums[0];
     vlmMatches.set(idx, { sizeText: `图上标注 ${c.dimText}`, cm: Math.round(cm * 10) / 10 });
   }
 
@@ -135,6 +142,59 @@ for (const r of rows) {
   console.log('═'.repeat(66));
   console.log(`商品 ${r.goods_id} | ${String(r.title).slice(0, 26)}`);
   console.log(`轮播图 ${banners.length} 张，SKU ${skus.length} 个，文件名命中 ${filenameMatches.size} 张${classifications.size ? `，视觉判定 ${classifications.size} 张` : ''}`);
+
+  // 尺码凑不齐时不再只报「人工复核」就完事：改用门宽对照给的**展示顺序**
+  // （满铺/双开门 → 和门一样宽 → 比门窄 → 尺寸对照图 → 细节图），
+  // 这样单尺码商品（如只有 40*60）也有可执行的排法，而不是给个空结果。
+  const sceneOnly = result.plan.length === 0 && classifications.size > 0;
+  if (sceneOnly) {
+    // 排序优先级：图上印的尺寸/门宽对照给的档位 > 门宽关系 > 图类型。
+    // 有印尺寸的图最好判（那是硬事实），没印的才退回门宽关系。
+    const cmOf = (c) => {
+      if (!c) return null;
+      const hint = sizeHintToCm(c.size_hint);
+      if (hint != null) return hint;
+      const nums = [];
+      for (const seg of String(c.dim_text ?? '').toLowerCase().split(/[/、,，×x+＋]/)) {
+        const inch = /英寸|inch|in/.test(seg);
+        for (const m of seg.matchAll(/\d+(?:\.\d+)?/g)) nums.push(inch ? Number(m[0]) * 2.54 : Number(m[0]));
+      }
+      return nums.length ? Math.max(...nums) : null;
+    };
+    const rankOf = (c) => {
+      if (!c) return 5;
+      if (c.type === 'detail') return 4;
+      // 尺寸对照图排在大/中尺寸场景之后、小尺寸之前 —— 对上「①最大 ②次大 ③尺寸图 ④最小」的槽位语义
+      if (c.type === 'size_chart') return 2;
+      const cm = cmOf(c);
+      if (cm != null) return cm >= 120 ? 0 : cm >= 80 ? 1 : 3;
+      return ({ full_cover: 0, double_door: 0, same_as_door: 1, narrower: 3, no_door: 3 })[c.door_relation] ?? 1;
+    };
+    const ordered = banners.map((_, i) => i).sort((a, b) => {
+      const ra = rankOf(classifications.get(a));
+      const rb = rankOf(classifications.get(b));
+      if (ra !== rb) return ra - rb;
+      // 同档内按读到的大小从大到小，再按原序号兜底
+      const ca = cmOf(classifications.get(a));
+      const cb = cmOf(classifications.get(b));
+      if (ca != null && cb != null && ca !== cb) return cb - ca;
+      return a - b;
+    });
+    planned += 1;
+    console.log('  （尺码不足 4 个 → 按门宽对照出「展示顺序」，不是按尺码）');
+    ordered.forEach((oldIdx, i) => {
+      const c = classifications.get(oldIdx) ?? {};
+      const cmShown = cmOf(c);
+      // 有印尺寸就以尺寸为准（硬事实），门宽关系只在没尺寸时才有意义 ——
+      // 否则会出现「无门/看着不大，约 126cm」这种自相矛盾的标签
+      const why = c.type === 'size_chart' ? '尺寸对照图' : c.type === 'detail' ? '细节图'
+        : (cmShown != null ? '带尺寸图' : ({ full_cover: '满铺/双开门', double_door: '双开门', same_as_door: '和门一样宽', narrower: '比门窄一截', no_door: '无门/看着不大' })[c.door_relation] ?? '未判');
+      const sizeNote = cmShown != null ? `，约 ${Math.round(cmShown)}cm` : '';
+      console.log(`  第 ${String(i + 1).padStart(2)} 张 ← 原第 ${String(oldIdx + 1).padStart(2)} 张（${why}${sizeNote}）`);
+    });
+    console.log('');
+    continue;
+  }
 
   if (needsHuman.length) {
     warned += 1;

@@ -127,15 +127,38 @@ export function matchByFilename(skus, banners) {
   return result;
 }
 
+/**
+ * 门宽对照表（使用者提供的类目规则）：看地垫相对「门」的宽度判断尺码档。
+ * 为什么要它：同一个商品常常没有尺码文字标注，买家实际是靠「铺在门口多宽」判断大小的，
+ * 所以视觉判定要按这个行业口径走，而不是凭画面里地垫占屏比例瞎猜。
+ */
+export const DOOR_RELATION_SIZES = Object.freeze({
+  full_cover: { label: '玄关满铺 / 双开门铺满', hints: ['80*120', '90*150'] },
+  double_door: { label: '双开门（门宽 120cm 及以上）', hints: ['80*120', '90*150'] },
+  same_as_door: { label: '和门一样宽', hints: ['50*80', '60*90'] },
+  narrower: { label: '比门窄一截', hints: ['40*60', '45*75'] },
+  no_door: { label: '画面里没有门、看着不大', hints: ['40*60', '45*75'] },
+  unknown: { label: '看不到门也无法判断', hints: [] },
+});
+
+/** 尺码档文字 → 厘米刻度（取长边），用于和 SKU 归一化后比较 */
+export function sizeHintToCm(hint) {
+  const m = String(hint ?? '').match(/(\d+(?:\.\d+)?)\s*[*x×]\s*(\d+(?:\.\d+)?)/i);
+  if (!m) return null;
+  return Math.max(Number(m[1]), Number(m[2]));
+}
+
 export function buildClassifyPrompt() {
   return [
     '请分析这张电商地垫商品图，并仅输出一个严格合法的 JSON 对象，不要包含任何 Markdown 代码块或额外解释文字。',
     '字段要求如下：',
     '1. type：图片类型，必须是 "scene"（纯场景图）、"detail"（材质/防滑底/厚度细节图）、"size_chart"（尺寸对照表/多规格对比图）、"with_dim"（带尺寸线或尺寸数字标注的单品图）之一。',
     '2. dim_text：若图上印有尺寸文字或红线标注，请原样提取（例如 "126cm/47.2in × 80cm/31.5in"）；若无标注，必须为 null。',
-    '3. size_class：根据画面视觉占比或标注判断尺码档位，必须是 "large"、"medium"、"small"、"unknown" 之一。',
-    '4. confidence：你对本次判断的置信度，0 到 1 之间的小数（例如 0.92）。',
-    '输出格式示例：{"type":"with_dim","dim_text":"126cm/47.2in × 80cm/31.5in","size_class":"large","confidence":0.95}'
+    '3. door_relation：若是场景图，请横向比较「地垫宽度」与「画面中门/门洞的宽度」，取 "full_cover"（玄关满铺或双开门被铺满）、"double_door"（双开门、门宽约 120cm 及以上）、"same_as_door"（和门一样宽）、"narrower"（比门窄一截）、"no_door"（画面里没有门、看着不大）、"unknown" 之一。',
+    '4. size_hint：按门宽对照口径给出尺码候选，规则是：full_cover 或 double_door → "80*120" 及以上；same_as_door → "50*80" 或 "60*90"；narrower 或 no_door → "40*60" 或 "45*75"；判断不了给 null。单选一个最贴近的，写成 "长*宽" 的厘米形式（如 "60*90"）。',
+    '5. size_class：large / medium / small / unknown 之一。',
+    '6. confidence：0 到 1 之间的小数。',
+    '输出格式示例：{"type":"scene","dim_text":null,"door_relation":"same_as_door","size_hint":"60*90","size_class":"medium","confidence":0.8}'
   ].join('\n');
 }
 
@@ -211,11 +234,22 @@ export function parseClassifyReply(text) {
     return null;
   }
 
+  // 门宽对照是后加的可选字段：老回复没有时就是 null，不影响既有校验，
+  // 但**不能因为模型给了就丢掉** —— 没有尺寸标注的场景图只能靠它判大小
+  const doorRelation = typeof parsed.door_relation === 'string' && parsed.door_relation in DOOR_RELATION_SIZES
+    ? parsed.door_relation
+    : null;
+  const sizeHint = typeof parsed.size_hint === 'string' && sizeHintToCm(parsed.size_hint) != null
+    ? parsed.size_hint
+    : null;
+
   return {
     type,
     dim_text: dimText,
     size_class: sizeClass,
-    confidence
+    confidence,
+    door_relation: doorRelation,
+    size_hint: sizeHint
   };
 }
 
