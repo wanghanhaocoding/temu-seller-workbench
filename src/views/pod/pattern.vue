@@ -31,15 +31,18 @@
 
           <!-- 默认底图：点一下直接当底图用，不用每次上传 -->
           <div class="preset-bar" :class="{ active: activeSlot === 'preset' }" @click="activeSlot = 'preset'">
-            <span class="hint">默认底图<span class="muted">（点这里后 Ctrl+V 也能加）</span></span>
+            <span class="hint">
+              默认底图<span class="muted">（点这里后 Ctrl+V 也能加；Ctrl+点击可多选底图）</span>
+              <b v-if="selectedFiles.length" class="multi-tip">已选 {{ selectedFiles.length }} 张底图 × {{ patterns.length }} 图案</b>
+            </span>
             <span v-if="!presets.length" class="hint muted">（还没有：传一张底图后点「存为默认」）</span>
             <div
               v-for="p in presets"
               :key="p.file"
               class="preset-card"
-              :class="{ on: base.name === p.file }"
+              :class="{ on: base.name === p.file, multi: selectedFiles.includes(p.file) }"
               :title="p.name"
-              @click="usePreset(p)"
+              @click="onPresetClick(p, $event)"
             >
               <img :src="presetUrl(p.file)" :alt="p.name" />
               <a class="preset-star" :class="{ on: p.starred }" @click.stop="toggleStar(p)">{{ p.starred ? '★' : '☆' }}</a>
@@ -131,7 +134,7 @@
 
     <a-card v-if="items.length" size="small" title="进度">
       <div class="res-grid">
-        <div v-for="it in items" :key="it.patternName" class="res-card">
+        <div v-for="it in items" :key="it.key" class="res-card">
           <div class="res-thumb">
             <img v-if="it.url" :src="it.url" :alt="it.patternName" @click="download(it)" />
             <div v-else class="res-ph">
@@ -142,6 +145,7 @@
           </div>
           <div class="res-meta">
             <span class="pat-name" :title="it.patternName">{{ it.patternName }}</span>
+            <span class="hint" v-if="it.baseLabel">{{ it.baseLabel }}</span>
             <span class="hint" v-if="it.width">{{ it.width }}×{{ it.height }} · {{ humanBytes(it.bytes) }}</span>
             <span v-else-if="it.error" class="fail" :title="it.error">{{ it.error.slice(0, 40) }}</span>
           </div>
@@ -188,8 +192,20 @@ const patterns = reactive([]);
 const items = reactive([]);
 
 const humanBytes = (b) => (!b ? '—' : b > 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.round(b / 1024) + 'KB');
-const todoCount = computed(() => (base.name ? patterns.filter((p) => !items.find((i) => i.patternName === p.name && i.url)).length : 0));
-const canGenerate = computed(() => !!base.name && todoCount.value > 0 && !generating.value);
+/** 本次要跑的底图：有勾选就用勾选的，否则用当前这张 */
+function basesForRun() {
+  if (selectedFiles.length) {
+    return selectedFiles.map((f) => ({ name: f, url: presetUrl(f), label: (presets.value.find((x) => x.file === f)?.name) ?? f }));
+  }
+  return base.name ? [{ name: base.name, url: base.url, label: base.name }] : [];
+}
+
+const todoCount = computed(() => {
+  const bases = basesForRun();
+  const done = items.filter((i) => i.url).length;
+  return Math.max(0, bases.length * patterns.length - done);
+});
+const canGenerate = computed(() => basesForRun().length > 0 && todoCount.value > 0 && !generating.value);
 /** 失败张数：单张失败不卡整批，但要能一键补跑 */
 const failedCount = computed(() => items.filter((i) => i.status === 'failed').length);
 const doneItems = computed(() => items.filter((i) => i.url));
@@ -202,8 +218,6 @@ async function uploadTo(slot, file) {
       Object.assign(base, { name: r.name, url: URL.createObjectURL(file), width: r.width ?? null, height: r.height ?? null });
     } else {
       patterns.push({ name: r.name, url: URL.createObjectURL(file), width: r.width ?? null, height: r.height ?? null });
-      // 新加的图案先占一个「待生成」位
-      items.push({ patternName: r.name, status: 'pending', url: '', blob: null, file: '', width: null, height: null, bytes: null, error: '' });
     }
   } catch (e) {
     message.error(`上传失败：${e?.message ?? e}`);
@@ -225,8 +239,11 @@ async function pickPatterns(ev) {
 function removePattern(p) {
   const i = patterns.findIndex((x) => x.name === p.name);
   if (i >= 0) { URL.revokeObjectURL(patterns[i].url); patterns.splice(i, 1); }
-  const j = items.findIndex((x) => x.patternName === p.name);
-  if (j >= 0) { if (items[j].url) URL.revokeObjectURL(items[j].url); items.splice(j, 1); }
+  for (let j = items.length - 1; j >= 0; j -= 1) {
+    if (items[j].patternName !== p.name) continue;
+    if (items[j].url) URL.revokeObjectURL(items[j].url);
+    items.splice(j, 1);
+  }
 }
 
 function clearBase() {
@@ -240,6 +257,11 @@ const LAST_BASE_KEY = 'pattern:lastBase';
 /** 场景标签固定这几个：地垫实际投放位置就这几种，不让人自由输一堆同义词 */
 const PRESET_TAGS = ['门口', '玄关', '客厅', '浴室', '其他'];
 const presets = ref([]);
+/**
+ * 多选底图：Ctrl+点击预设可多选，出图时按「每张底图 × 每张图案」交叉排任务。
+ * 为什么要交叉：一个 SKU 常需要门口/玄关/客厅多张场景图，逐张手点太慢。
+ */
+const selectedFiles = reactive([]);
 /**
  * 预设缩略图必须走带鉴权的请求再转 blob：
  * /api/* 全链路要 X-API-Token，<img src="/api/..."> 拿不到头，会 401 裂图。
@@ -275,6 +297,21 @@ async function loadPresets() {
 }
 
 /** 点预设 = 直接把它当底图（文件已在服务端，不需要再上传） */
+/** 普通点击=只选这一张；Ctrl/Cmd+点击=加入/移出多选 */
+function onPresetClick(p, ev) {
+  const multi = ev?.ctrlKey || ev?.metaKey;
+  if (!multi) {
+    selectedFiles.splice(0, selectedFiles.length);
+    usePreset(p);
+    return;
+  }
+  const i = selectedFiles.indexOf(p.file);
+  if (i >= 0) selectedFiles.splice(i, 1);
+  else selectedFiles.push(p.file);
+  usePreset(p); // 预览仍跟随最后点的那张
+  message.info(selectedFiles.length ? `已选 ${selectedFiles.length} 张底图` : '已取消多选');
+}
+
 function usePreset(p) {
   // 注意：这里**不** revoke 旧 base.url —— 它可能是预设缩略图共用的 blob，
   // revoke 掉会让列表里那张图同时裂开。只管换引用。
@@ -398,50 +435,73 @@ function onPaste(e) {
 }
 
 /** 逐张套：一张一行跑（豆包同一窗口，本来也不能并发） */
+/** 按「底图 × 图案」补齐待跑任务（已出图的组合不重复建） */
+function ensureTasks() {
+  const bases = basesForRun();
+  for (const b of bases) {
+    for (const pat of patterns) {
+      const key = b.name + '||' + pat.name;
+      if (!items.find((i) => i.key === key)) {
+        items.push({
+          key,
+          baseName: b.name,
+          baseLabel: b.label,
+          patternName: pat.name,
+          status: 'pending',
+          url: '',
+          blob: null,
+          file: '',
+          width: null,
+          height: null,
+          bytes: null,
+          error: '',
+        });
+      }
+    }
+  }
+}
+
+/** 单条任务执行：底图与图案都取自 item 自身，天然支持多底图交叉 */
+async function runItem(it) {
+  it.status = 'running';
+  it.error = '';
+  try {
+    const r = await generateSwap({
+      baseName: it.baseName, patternName: it.patternName, prompt: prompt.value, ratio: ratio.value,
+    });
+    const blob = await fetchSwapImage(r.file);
+    if (it.url) URL.revokeObjectURL(it.url);
+    Object.assign(it, {
+      status: 'done', blob, url: URL.createObjectURL(blob), file: r.file,
+      width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null,
+    });
+  } catch (e) {
+    it.status = 'failed';
+    it.error = String(e?.message ?? e);
+  }
+}
+
 async function generateAll() {
   if (!canGenerate.value) return;
   err.value = '';
-  generating.value = true;
+  ensureTasks();
   const queue = items.filter((i) => i.status !== 'running' && !i.url);
   progress.total = queue.length;
   progress.done = 0;
+  generating.value = true;
   try {
     for (const it of queue) {
-      it.status = 'running';
-      it.error = '';
-      try {
-        const r = await generateSwap({ baseName: base.name, patternName: it.patternName, prompt: prompt.value, ratio: ratio.value });
-        const blob = await fetchSwapImage(r.file);
-        if (it.url) URL.revokeObjectURL(it.url);
-        Object.assign(it, {
-          status: 'done', blob, url: URL.createObjectURL(blob), file: r.file,
-          width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null,
-        });
-      } catch (e) {
-        it.status = 'failed';
-        it.error = String(e?.message ?? e);
-      }
+      await runItem(it);
       progress.done += 1;
     }
-    if (items.some((i) => i.status === 'failed')) message.warning('部分失败，可点该行的「重试」');
+    if (items.some((i) => i.status === 'failed')) message.warning('部分失败，可点「重试失败」补齐');
   } finally {
     generating.value = false;
   }
 }
 
 async function retryOne(it) {
-  if (!base.name) return message.warning('底图没了，请重新放底图');
-  it.status = 'running';
-  it.error = '';
-  try {
-    const r = await generateSwap({ baseName: base.name, patternName: it.patternName, prompt: prompt.value, ratio: ratio.value });
-    const blob = await fetchSwapImage(r.file);
-    if (it.url) URL.revokeObjectURL(it.url);
-    Object.assign(it, { status: 'done', blob, url: URL.createObjectURL(blob), file: r.file, width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null });
-  } catch (e) {
-    it.status = 'failed';
-    it.error = String(e?.message ?? e);
-  }
+  await runItem(it);
 }
 
 /** 一键重试所有失败项（逐张串行，豆包窗口本来也只能一张一张跑） */
@@ -463,7 +523,8 @@ function download(it) {
   if (!it.blob) return;
   const a = document.createElement('a');
   a.href = it.url;
-  a.download = it.file || 'swap.png';
+  const stem = `${String(it.patternName).replace(/\.[^.]+$/, '')}_${String(it.baseLabel ?? '').replace(/\.[^.]+$/, '')}`;
+  a.download = it.file || `${stem || 'swap'}.png`;
   a.click();
 }
 
@@ -617,4 +678,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.preset-card.multi { box-shadow: 0 0 0 2px #52c41a inset; }
+.multi-tip { color: #389e0d; margin-left: 6px; font-weight: 600; }
 </style>
