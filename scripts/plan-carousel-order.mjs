@@ -146,11 +146,19 @@ for (const r of rows) {
 
   planned += 1;
   for (const s of result.plan) {
-    const tag = { 1: '① 最大', 2: '② 次大', 3: '③ 尺寸图', 4: '④ 最小' }[s.slot] ?? '';
+    // 标签跟着 role 走，不跟槽位号走：尺码不足 4 个时第 3/4 位就是普通图，
+    // 按槽位号标会把它们误显示成「尺寸图 / 最小」，使用者照这个填序号就填错了
+    const tag = {
+      largest: '① 最大', second_largest: '② 次大', size_chart: '③ 尺寸图', smallest: '④ 最小',
+    }[s.role] ?? '';
     const what = s.sizeText ? `（${s.sizeText}｜${s.cm}cm）` : '';
     console.log(`  ${String(tag).padEnd(8)} 第 ${String(s.slot).padEnd(2)} 张 ← 原第 ${s.originIndex + 1} 张 ${what}`);
   }
-  console.log('  模板「图片序号」填：1、2、3、4');
+  // 只报真正有尺码语义的槽位；尺码不足时不要凭空写 4 个序号
+  const idxSlots = result.plan
+    .filter((s) => ['largest', 'second_largest', 'size_chart', 'smallest'].includes(s.role))
+    .map((s) => s.slot);
+  if (idxSlots.length) console.log('  模板「图片序号」填：' + idxSlots.join('、'));
 
   if (DO_WRITE) {
     const { writeCarousel } = await import('../server/collect-carousel.mjs');

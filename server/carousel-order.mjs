@@ -445,12 +445,21 @@ export function decideOrder(input) {
     });
   };
 
-  pushSlot(1, 'largest', largest);
-  pushSlot(2, 'second_largest', secondLargest);
-  if (chosenSizeChart !== null) {
-    pushSlot(3, 'size_chart', { originIndex: chosenSizeChart, sizeText: null, cm: null });
+  // 槽位按「实际存在的项」顺序编号：最大 → 次大 → 尺寸对照图 → 最小 → 其余
+  // 为什么不写死 1/2/4：尺码只有 2 个时「次大」和「最小」是同一张图，写死会把它塞两次，
+  // 还会把无关图误标成「尺寸图 / 最小」—— 使用者照标签填模板序号就会填错。
+  const slotOrder = [];
+  if (largest) slotOrder.push(['largest', largest]);
+  if (secondLargest && secondLargest.originIndex !== largest?.originIndex) {
+    slotOrder.push(['second_largest', secondLargest]);
   }
-  pushSlot(4, 'smallest', smallest);
+  if (chosenSizeChart !== null) {
+    slotOrder.push(['size_chart', { originIndex: chosenSizeChart, sizeText: null, cm: null }]);
+  }
+  if (smallest && ![largest?.originIndex, secondLargest?.originIndex].includes(smallest.originIndex)) {
+    slotOrder.push(['smallest', smallest]);
+  }
+  slotOrder.forEach(([role, item], i) => pushSlot(i + 1, role, item));
 
   banners.forEach((_, idx) => {
     if (!used.has(idx)) {

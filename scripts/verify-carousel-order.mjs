@@ -75,6 +75,19 @@ ok('plan 覆盖全部轮播图', Array.isArray(r2.plan) && r2.plan.length === ba
 ok('第 1 槽 = 最大尺码 80*120', String(r2.plan?.[0]?.sizeText ?? '').includes('80*120'), JSON.stringify(r2.plan?.[0]));
 ok('plan 内 originIndex 不重复', new Set(r2.plan.map((s) => s.originIndex)).size === r2.plan.length);
 
+console.log('— decideOrder：尺码不足时不得伪造槽位 —');
+const skus2 = [
+  { specs: [{ specValue: '80*120 厘米' }], thumbUrl: 'https://x/p/q1.jpeg' },
+  { specs: [{ specValue: '100*150 厘米' }], thumbUrl: 'https://x/p/q2.jpeg' },
+];
+const banners2 = [{ url: 'https://x/p/z.jpeg' }, { url: 'https://x/p/q1.jpeg' }, { url: 'https://x/p/q2.jpeg' }, { url: 'https://x/p/c.jpeg' }];
+const r3 = decideOrder({ skus: skus2, banners: banners2, filenameMatches: matchByFilename(skus2, banners2), opts: { minSizes: 2 } });
+ok('第 1 槽 = 最大 100*150', String(r3.plan?.[0]?.sizeText ?? '').includes('100*150'), JSON.stringify(r3.plan?.[0]));
+ok('第 2 槽 = 次大 80*120', String(r3.plan?.[1]?.sizeText ?? '').includes('80*120'));
+ok('不伪造 size_chart 槽位', !r3.plan.some((s) => s.role === 'size_chart'));
+ok('不重复占用同一张图', new Set(r3.plan.map((s) => s.originIndex)).size === r3.plan.length);
+ok('槽位号连续', r3.plan.every((s, i) => s.slot === i + 1));
+
 console.log('— crossCheck：容差内不报冲突 —');
 const fmx = new Map([[4, { sizeText: '80*120 厘米', cm: 120 }]]);
 const clx = new Map([[4, { type: 'with_dim', dimText: '126cm × 80cm', confidence: 0.9 }]]);
