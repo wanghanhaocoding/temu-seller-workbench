@@ -26,10 +26,18 @@ const argOf = (name) => {
 
 const ONLY_GOODS = argOf('goods');
 const SIZE_CHART_INDEX = Number(argOf('size-chart') ?? 0) || null;
+const DO_WRITE = process.argv.includes('--write');
+const MIN_SIZES = Number(argOf('min-sizes') ?? 4) || 4;
 
-const hashOf = (u) => {
-  const m = String(u || '').match(/([0-9a-f]{8,})[^/]*\.(?:jpe?g|png|webp)/i);
-  return m ? m[1] : null;
+/**
+ * 图片身份：取 URL 最后一段文件名（去掉查询串、统一小写）。
+ * 为什么不比 hash 片段：同一张图在 SKU 缩略图和轮播图里可能带不同前缀/参数，
+ * 比整个文件名（含扩展名）才稳定；截取片段容易在多图同前缀时撞车。
+ */
+const fileKeyOf = (u) => {
+  const s = String(u || '').split('?')[0];
+  const seg = s.slice(s.lastIndexOf('/') + 1).toLowerCase();
+  return seg || null;
 };
 
 /** 规格文本 → 厘米刻度（英寸 ×2.54；OCR 错字如 1OO 自然跳过） */
@@ -48,7 +56,7 @@ function sizeCm(text) {
   return Math.round(max * 10) / 10;
 }
 
-const db = new Database('data/temu.db', { readonly: true });
+const db = new Database(process.env.TEMU_DB_PATH || 'data/temu.db', { readonly: !DO_WRITE });
 const rows = ONLY_GOODS
   ? db.prepare('SELECT goods_id, title, detail_json FROM collected_goods WHERE goods_id = ? AND detail_json IS NOT NULL').all(ONLY_GOODS)
   : db.prepare('SELECT goods_id, title, detail_json FROM collected_goods WHERE detail_json IS NOT NULL').all();
@@ -64,38 +72,40 @@ for (const r of rows) {
   if (!skus.length || !banners.length) continue;
 
   const idxOf = new Map();
-  banners.forEach((b, i) => { const h = hashOf(b.url); if (h) idxOf.set(h, i); });
+  banners.forEach((b, i) => { const h = fileKeyOf(b.url); if (h) idxOf.set(h, i); });
 
   const cards = skus.map((s) => {
     const sizeText = (s.specs || []).map((x) => x.specValue).join(' / ');
-    const h = hashOf(s.thumbUrl);
+    const h = fileKeyOf(s.thumbUrl);
     return { sizeText, cm: sizeCm(sizeText), oldIndex: idxOf.has(h) ? idxOf.get(h) : null };
   });
 
-  // 判据：4 个互不相同的尺码 + 每个尺码的图都能在轮播图里找到
+  // 判据：至少 MIN_SIZES 个互不相同的尺码 + 每个尺码的图都能在轮播图里找到
   const uniq = new Map();
   for (const c of cards) if (c.cm > 0) uniq.set(c.cm, c);
-  if (uniq.size !== 4 || cards.some((c) => c.oldIndex == null)) {
+  if (uniq.size < MIN_SIZES || cards.some((c) => c.oldIndex == null)) {
     skipped.push({
       goodsId: r.goods_id,
       title: String(r.title || '').slice(0, 24),
-      reason: uniq.size !== 4
-        ? `尺码只有 ${uniq.size} 个（需 4 个）`
+      reason: uniq.size < MIN_SIZES
+        ? `尺码只有 ${uniq.size} 个（需 ${MIN_SIZES} 个）`
         : '有尺码图不在轮播图里',
     });
     continue;
   }
 
   const sorted = [...uniq.values()].sort((a, b) => b.cm - a.cm); // 大 → 小
-  const [biggest, second, third, smallest] = sorted;
-  const used = new Set([biggest, second, third, smallest].map((c) => c.oldIndex));
+  const biggest = sorted[0];
+  const smallest = sorted[sorted.length - 1];
+  const mids = sorted.slice(1, -1);
+  const used = new Set([biggest, ...mids, smallest].map((c) => c.oldIndex));
   const chart = SIZE_CHART_INDEX ? [SIZE_CHART_INDEX - 1] : [];
   chart.forEach((i) => used.add(i));
   const rest = banners.map((_, i) => i).filter((i) => !used.has(i));
 
   const order = [
     biggest.oldIndex,
-    ...[second, third].map((c) => c.oldIndex),
+    ...mids.map((c) => c.oldIndex),
     ...chart,
     smallest.oldIndex,
     ...rest,
@@ -109,7 +119,7 @@ for (const r of rows) {
   let slot = 0;
   order.forEach((oldIdx, i) => {
     let label = '（其它图）';
-    const owner = [biggest, second, third, smallest].find((c) => c.oldIndex === oldIdx);
+    const owner = [biggest, ...mids, smallest].find((c) => c.oldIndex === oldIdx);
     if (owner) label = `（${owner.sizeText.slice(0, 24)}｜${owner.cm}cm）`;
     else if (SIZE_CHART_INDEX && oldIdx === SIZE_CHART_INDEX - 1) label = '（尺寸对照图）';
     const tag = i < 5 ? (slotName[i] ?? '') : '';
@@ -117,6 +127,17 @@ for (const r of rows) {
     console.log(`  ${tag.padEnd(8)} 第 ${String(i + 1).padEnd(2)} 张 ← 原第 ${oldIdx + 1} 张 ${label}`);
   });
   console.log('\n  模板「图片序号」填：' + [1, 2, 3, 4].slice(0, Math.min(4, order.length)).join('、'));
+
+  if (DO_WRITE) {
+    const { writeCarousel } = await import('../server/collect-carousel.mjs');
+    const nextList = order.map((i) => banners[i]);
+    try {
+      writeCarousel(r.goods_id, nextList);
+      console.log('  ✅ 已写回 detail_json.carousel.bannerList（原样已留底 collectedBannerList）');
+    } catch (e) {
+      console.log('  ✗ 写回失败：' + (e?.message ?? e));
+    }
+  }
 }
 
 console.log('\n' + '─'.repeat(66));
