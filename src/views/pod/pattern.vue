@@ -28,6 +28,30 @@
               <a class="link" @click.stop="clearBase">移除</a>
             </div>
           </div>
+
+          <!-- 默认底图：点一下直接当底图用，不用每次上传 -->
+          <div class="preset-bar">
+            <span class="hint">默认底图</span>
+            <span v-if="!presets.length" class="hint muted">（还没有：传一张底图后点「存为默认」）</span>
+            <div
+              v-for="p in presets"
+              :key="p.file"
+              class="preset-card"
+              :class="{ on: base.name === p.file }"
+              :title="p.name"
+              @click="usePreset(p)"
+            >
+              <img :src="presetUrl(p.file)" :alt="p.name" />
+              <span class="preset-name">{{ p.name }}</span>
+              <a class="preset-del" @click.stop="removePreset(p)">×</a>
+            </div>
+            <a
+              v-if="base.name && !base.name.startsWith('preset-')"
+              class="link"
+              style="margin-left: 8px"
+              @click.stop="saveCurrentAsPreset"
+            >存为默认</a>
+          </div>
         </a-col>
 
         <a-col :span="14">
@@ -105,7 +129,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
-import { uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout } from '@/api/temu';
+import {
+  uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
+  fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, swapPresetImageUrl,
+} from '@/api/temu';
 
 /** 与服务端 server/pattern-swap.mjs 的 DEFAULT_SWAP_PROMPT 同文（改一处记得同步另一处） */
 const DEFAULT_PROMPT = '生成图片：把第二张图的图案套到第一张图的商品上。'
@@ -172,6 +199,50 @@ function removePattern(p) {
 function clearBase() {
   if (base.url) URL.revokeObjectURL(base.url);
   Object.assign(base, { name: '', url: '', width: null, height: null });
+}
+
+/* ── 默认底图 ─────────────────────────────────────── */
+const presets = ref([]);
+
+const presetUrl = (file) => swapPresetImageUrl(file);
+
+async function loadPresets() {
+  try {
+    const r = await fetchSwapPresets();
+    presets.value = r?.items ?? [];
+  } catch (e) {
+    // 列表拿不到不该挡住主流程：套图仍然可以手动传底图
+    console.warn('读取默认底图失败：' + (e?.message ?? e));
+  }
+}
+
+/** 点预设 = 直接把它当底图（文件已在服务端，不需要再上传） */
+function usePreset(p) {
+  if (base.url) URL.revokeObjectURL(base.url);
+  Object.assign(base, { name: p.file, url: presetUrl(p.file), width: p.width ?? null, height: p.height ?? null });
+}
+
+async function saveCurrentAsPreset() {
+  if (!base.name) return;
+  try {
+    const r = await saveSwapPresetFromBase(base.name, '');
+    message.success(`已存为默认底图：${r.name}`);
+    await loadPresets();
+  } catch (e) {
+    message.error('存为默认失败：' + (e?.message ?? e));
+  }
+}
+
+async function removePreset(p) {
+  try {
+    await deleteSwapPreset(p.file);
+    // 如果当前底图正是这个预设，清掉，避免指向已删除的文件
+    if (base.name === p.file) clearBase();
+    await loadPresets();
+    message.success('已删除预设：' + p.name);
+  } catch (e) {
+    message.error('删除失败：' + (e?.message ?? e));
+  }
 }
 
 /** 粘贴只认当前选中格，且剪贴板里有图才拦 */
@@ -266,7 +337,10 @@ async function sendFiles(files) {
   }
 }
 
-onMounted(() => window.addEventListener('paste', onPaste));
+onMounted(() => {
+  window.addEventListener('paste', onPaste);
+  loadPresets();
+});
 onBeforeUnmount(() => {
   window.removeEventListener('paste', onPaste);
   if (base.url) URL.revokeObjectURL(base.url);
@@ -312,4 +386,49 @@ onBeforeUnmount(() => {
 .res-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .pat-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .res-actions { display: flex; gap: 2px; }
+
+/* 默认底图条 */
+.preset-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #eee;
+}
+.preset-bar .muted { color: #bfbfbf; }
+.preset-card {
+  position: relative;
+  width: 72px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fafafa;
+}
+.preset-card img { width: 100%; height: 56px; object-fit: cover; display: block; }
+.preset-card.on { border-color: #1677ff; }
+.preset-name {
+  display: block;
+  font-size: 11px;
+  color: #595959;
+  padding: 2px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.preset-del {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  width: 14px;
+  height: 14px;
+  line-height: 12px;
+  text-align: center;
+  border-radius: 50%;
+  font-size: 11px;
+}
 </style>

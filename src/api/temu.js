@@ -613,6 +613,28 @@ export function uploadSwapImage(role, file) {
   });
 }
 
+/* ── 套图默认底图（预设）────────────────────────────── */
+
+/** 默认底图列表 */
+export function fetchSwapPresets() {
+  return http.get('/api/pattern-swap/presets');
+}
+
+/** 把当前底图收为默认底图（复制，不动这次用的那张） */
+export function saveSwapPresetFromBase(baseName, name) {
+  return http.post('/api/pattern-swap/presets/from-base', { baseName, name });
+}
+
+/** 删除默认底图 */
+export function deleteSwapPreset(file) {
+  return http.post('/api/pattern-swap/presets/delete', { file });
+}
+
+/** 默认底图预览地址（直接给 img src 用） */
+export function swapPresetImageUrl(file) {
+  return '/api/pattern-swap/preset-image?file=' + encodeURIComponent(file);
+}
+
 /** 跑一次套图（后端同步等豆包出图，给足 15 分钟） */
 export function generateSwap(body) {
   return http.post('/api/pattern-swap/generate', body, { timeout: 15 * 60 * 1000 });

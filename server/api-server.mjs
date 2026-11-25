@@ -49,7 +49,10 @@ import { pullState, runPull, savePullConfig, openTaojinOrders, startPullSchedule
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
-import { saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout } from './pattern-swap.mjs';
+import {
+  saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
+  listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath,
+} from './pattern-swap.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
@@ -1296,6 +1299,21 @@ const routes = {
       ratio: String(body?.ratio ?? '自动'),
     });
     return { ...r, url: '/api/pattern-swap/image?file=' + encodeURIComponent(r.file) };
+  },
+
+  /** 默认底图列表（套图页的预设条） */
+  async 'GET /api/pattern-swap/presets'() {
+    return { items: listBasePresets() };
+  },
+
+  /** 把当前这张底图收为默认底图（复制，不动这次要用的那张） */
+  async 'POST /api/pattern-swap/presets/from-base'(_url, _params, body = {}) {
+    return saveBasePresetFromInput(body.baseName, body.name);
+  },
+
+  /** 删除默认底图（只认 preset- 前缀） */
+  async 'POST /api/pattern-swap/presets/delete'(_url, _params, body = {}) {
+    return deleteBasePreset(body.file);
   },
 
   /** 套图产物复制进抠图收件目录（「套完直接抠」，不用手动搬文件） */
@@ -3523,6 +3541,18 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/pattern-swap/image') {
       return streamSwapImage(res, url, cors);
+    }
+    if (url.pathname === '/api/pattern-swap/preset-image') {
+      try {
+        const abs = presetImagePath(url.searchParams.get('file'));
+        const buf = fs.readFileSync(abs);
+        const ext = String(abs).slice(String(abs).lastIndexOf('.')).toLowerCase();
+        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.bmp' ? 'image/bmp' : 'image/jpeg';
+        res.writeHead(200, { 'Content-Type': mime, 'Content-Length': buf.length, 'Cache-Control': 'no-store', ...cors });
+        return res.end(buf);
+      } catch (e) {
+        return json(res, 404, { ok: false, error: e?.message ?? '读取失败' }, cors);
+      }
     }
     if (url.pathname === '/api/cutout/ref') {
       return req.method === 'POST' ? uploadCutoutRef(req, res, url, cors) : streamCutoutRef(res, url, cors);

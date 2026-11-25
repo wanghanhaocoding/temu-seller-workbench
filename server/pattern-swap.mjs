@@ -121,3 +121,65 @@ export function sendOutputsToCutout(files = []) {
   }
   return { ok: true, copied: copied.length, files: copied, dir: CUTOUT_IN_DIR };
 }
+
+/* ── 默认底图（预设）────────────────────────────────────────────────
+ * 为什么单独一套命名前缀而不是另开目录：
+ *   出图链路本来就是「按 SWAP_IN_DIR 里的文件名取底图」，把预设也放这里，
+ *   generateSwap 一行都不用改；只用 `preset-` 前缀把它们和每次临时上传区分开，
+ *   列表时能稳定筛出来，也不会误把用户的临时底图当成预设。
+ */
+export const PRESET_PREFIX = 'preset-';
+
+const presetPath = (file) => {
+  const base = path.basename(String(file ?? ''));
+  if (!base.startsWith(PRESET_PREFIX)) throw new Error('不是预设文件：' + base);
+  const p = path.join(SWAP_IN_DIR, base);
+  if (!p.startsWith(SWAP_IN_DIR + path.sep)) throw new Error('非法文件名');
+  return p;
+};
+
+/** 列出所有预设底图（按文件名排序，稳定） */
+export function listBasePresets() {
+  fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
+  return fs.readdirSync(SWAP_IN_DIR)
+    .filter((f) => f.startsWith(PRESET_PREFIX) && IMAGE_EXTS.has(path.extname(f).toLowerCase()))
+    .sort()
+    .map((file) => {
+      const abs = path.join(SWAP_IN_DIR, file);
+      let info = { width: null, height: null };
+      try { info = readImageInfo(abs) ?? info; } catch { /* 读不出尺寸不影响列表 */ }
+      return {
+        file,
+        name: file.slice(PRESET_PREFIX.length, file.length - path.extname(file).length),
+        width: info.width ?? null,
+        height: info.height ?? null,
+        bytes: fs.statSync(abs).size,
+      };
+    });
+}
+
+/** 把一张已上传的底图收为预设（复制而不是移动 —— 当前这次套图还要继续用它） */
+export function saveBasePresetFromInput(baseName, displayName) {
+  const src = swapInputPath(baseName);
+  const ext = path.extname(src).toLowerCase();
+  const label = safeName(displayName || path.basename(baseName, ext)) || 'preset';
+  fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
+  const file = PRESET_PREFIX + label + ext;
+  fs.copyFileSync(src, path.join(SWAP_IN_DIR, file));
+  return { ok: true, file, name: label };
+}
+
+/** 删除预设（只删 preset- 前缀的文件，临时底图动不了） */
+export function deleteBasePreset(file) {
+  const p = presetPath(file);
+  if (!fs.existsSync(p)) throw new Error('预设不存在：' + file);
+  fs.unlinkSync(p);
+  return { ok: true, deleted: path.basename(p) };
+}
+
+/** 预设图预览的绝对路径（供 HTTP 路由流式下发） */
+export function presetImagePath(file) {
+  const p = presetPath(file);
+  if (!fs.existsSync(p)) throw new Error('预设不存在：' + file);
+  return p;
+}
