@@ -186,6 +186,7 @@ export function listBasePresets() {
       let info = { width: null, height: null };
       try { info = readImageInfo(abs) ?? info; } catch { /* 读不出尺寸不影响列表 */ }
       const m = meta[file] ?? {};
+      const st = fs.statSync(abs);
       return {
         file,
         name: file.slice(PRESET_PREFIX.length, file.length - path.extname(file).length),
@@ -195,14 +196,16 @@ export function listBasePresets() {
         lastUsedAt: m.lastUsedAt ?? null,
         width: info.width ?? null,
         height: info.height ?? null,
-        bytes: fs.statSync(abs).size,
+        bytes: st.size,
+        createdAt: st.birthtimeMs || st.ctimeMs || 0,
       };
     })
+    // 位置必须**稳定**：按创建时间排，只有星标能把它顶到前面。
+    // 之前按「最近使用」排，点一下就换位置，一顿操作下来整排顺序全乱，
+    // 想反复套同一个底图时根本找不到它。
     .sort((a, b) => {
       if (a.starred !== b.starred) return a.starred ? -1 : 1;
-      const at = a.lastUsedAt ? Date.parse(a.lastUsedAt) : 0;
-      const bt = b.lastUsedAt ? Date.parse(b.lastUsedAt) : 0;
-      if (at !== bt) return bt - at;
+      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
       return a.file.localeCompare(b.file);
     });
 }

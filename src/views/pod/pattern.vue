@@ -35,6 +35,10 @@
               默认底图<span class="muted">（点这里后 Ctrl+V 也能加；Ctrl+点击可多选底图）</span>
               <b v-if="selectedFiles.length" class="multi-tip">已选 {{ selectedFiles.length }} 张底图 × {{ patterns.length }} 图案</b>
             </span>
+            <label class="link preset-add" style="margin-left: auto" @click.stop>
+              + 上传底图
+              <input type="file" accept="image/*" style="display: none" @change="pickPresetFile" />
+            </label>
             <span v-if="!presets.length" class="hint muted">（还没有：传一张底图后点「存为默认」）</span>
             <div
               v-for="p in presets"
@@ -73,10 +77,7 @@
               style="margin-left: 8px"
               @click.stop="saveCurrentAsPreset"
             >存为默认</a>
-            <label class="link" style="margin-left: 8px" @click.stop>
-              + 上传底图
-              <input type="file" accept="image/*" style="display: none" @change="pickPresetFile" />
-            </label>
+
           </div>
         </a-col>
 
@@ -681,4 +682,18 @@ onBeforeUnmount(() => {
 
 .preset-card.multi { box-shadow: 0 0 0 2px #52c41a inset; }
 .multi-tip { color: #389e0d; margin-left: 6px; font-weight: 600; }
+
+/* 名字给两行，长文件名也能看出是哪张；超出仍省略 */
+.preset-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 14px;
+  max-height: 30px;
+}
+.preset-card { width: 92px; }
+.preset-add { flex: 0 0 auto; }
+.preset-bar { align-items: flex-start; }
 </style>
