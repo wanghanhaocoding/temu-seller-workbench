@@ -155,10 +155,11 @@ export function buildClassifyPrompt() {
     '1. type：图片类型，必须是 "scene"（纯场景图）、"detail"（材质/防滑底/厚度细节图）、"size_chart"（尺寸对照表/多规格对比图）、"with_dim"（带尺寸线或尺寸数字标注的单品图）之一。',
     '2. dim_text：若图上印有尺寸文字或红线标注，请原样提取（例如 "126cm/47.2in × 80cm/31.5in"）；若无标注，必须为 null。',
     '3. door_relation：若是场景图，请横向比较「地垫宽度」与「画面中门/门洞的宽度」，取 "full_cover"（玄关满铺或双开门被铺满）、"double_door"（双开门、门宽约 120cm 及以上）、"same_as_door"（和门一样宽）、"narrower"（比门窄一截）、"no_door"（画面里没有门、看着不大）、"unknown" 之一。',
-    '4. size_hint：按门宽对照口径给出尺码候选，规则是：full_cover 或 double_door → "80*120" 及以上；same_as_door → "50*80" 或 "60*90"；narrower 或 no_door → "40*60" 或 "45*75"；判断不了给 null。单选一个最贴近的，写成 "长*宽" 的厘米形式（如 "60*90"）。',
-    '5. size_class：large / medium / small / unknown 之一。',
-    '6. confidence：0 到 1 之间的小数。',
-    '输出格式示例：{"type":"scene","dim_text":null,"door_relation":"same_as_door","size_hint":"60*90","size_class":"medium","confidence":0.8}'
+    '4. door_type：看画面里的门 —— "double"（双开门）、"single_wide"（单开门但门很宽）、"single"（普通单开门）、"none"（没有门）四选一。',
+    '5. size_hint：按门宽对照口径给出尺码候选，规则是：full_cover 或 double_door → "80*120" 及以上；same_as_door → "50*80" 或 "60*90"；narrower 或 no_door → "40*60" 或 "45*75"；判断不了给 null。单选一个最贴近的，写成 "长*宽" 的厘米形式（如 "60*90"）。',
+    '6. size_class：large / medium / small / unknown 之一。',
+    '7. confidence：0 到 1 之间的小数。',
+    '输出格式示例：{"type":"scene","dim_text":null,"door_relation":"same_as_door","door_type":"single_wide","size_hint":"60*90","size_class":"medium","confidence":0.8}'
   ].join('\n');
 }
 
@@ -243,13 +244,19 @@ export function parseClassifyReply(text) {
     ? parsed.size_hint
     : null;
 
+  // 门型用于决定主图优先级：双开门场景最宽、最适合当第一张
+  const doorType = ['double', 'single_wide', 'single', 'none'].includes(parsed.door_type)
+    ? parsed.door_type
+    : null;
+
   return {
     type,
     dim_text: dimText,
     size_class: sizeClass,
     confidence,
     door_relation: doorRelation,
-    size_hint: sizeHint
+    size_hint: sizeHint,
+    door_type: doorType
   };
 }
 

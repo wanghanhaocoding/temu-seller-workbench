@@ -39,7 +39,7 @@ const NO_VLM = has('no-vlm');
 const FORCE_VLM = has('vlm');
 
 const CACHE_FILE = path.resolve('data/carousel-vlm-cache.json');
-const PROMPT_VERSION = 'carousel-classify/v2-door-guide';
+const PROMPT_VERSION = 'carousel-classify/v3-door-type';
 
 function readCache() {
   try { return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { return {}; }
@@ -163,12 +163,15 @@ for (const r of rows) {
     };
     const rankOf = (c) => {
       if (!c) return 5;
-      if (c.type === 'detail') return 4;
-      // 尺寸对照图排在大/中尺寸场景之后、小尺寸之前 —— 对上「①最大 ②次大 ③尺寸图 ④最小」的槽位语义
-      if (c.type === 'size_chart') return 2;
+      // 主图优先级按「门型」：双开门 > 单开门但门很宽 > 普通单门 > 没门。
+      // 使用者的口径：第一张用双门场景最直观，单门但门宽也可以顶主图。
+      const DOOR_RANK = { double: 0, single_wide: 1, single: 2, none: 3 };
+      if (c.type === 'detail') return 5;
+      if (c.type === 'size_chart') return 4;
+      if (c.door_type && c.door_type in DOOR_RANK) return DOOR_RANK[c.door_type];
       const cm = cmOf(c);
       if (cm != null) return cm >= 120 ? 0 : cm >= 80 ? 1 : 3;
-      return ({ full_cover: 0, double_door: 0, same_as_door: 1, narrower: 3, no_door: 3 })[c.door_relation] ?? 1;
+      return ({ full_cover: 0, double_door: 0, same_as_door: 1, narrower: 3, no_door: 3 })[c.door_relation] ?? 2;
     };
     const ordered = banners.map((_, i) => i).sort((a, b) => {
       const ra = rankOf(classifications.get(a));
@@ -188,7 +191,8 @@ for (const r of rows) {
       // 有印尺寸就以尺寸为准（硬事实），门宽关系只在没尺寸时才有意义 ——
       // 否则会出现「无门/看着不大，约 126cm」这种自相矛盾的标签
       const why = c.type === 'size_chart' ? '尺寸对照图' : c.type === 'detail' ? '细节图'
-        : (cmShown != null ? '带尺寸图' : ({ full_cover: '满铺/双开门', double_door: '双开门', same_as_door: '和门一样宽', narrower: '比门窄一截', no_door: '无门/看着不大' })[c.door_relation] ?? '未判');
+        : (c.door_type ? ({ double: '双开门', single_wide: '单开门·门很宽', single: '单开门', none: '无门' })[c.door_type]
+          : (cmShown != null ? '带尺寸图' : ({ full_cover: '满铺/双开门', double_door: '双开门', same_as_door: '和门一样宽', narrower: '比门窄一截', no_door: '无门/看着不大' })[c.door_relation] ?? '未判'));
       const sizeNote = cmShown != null ? `，约 ${Math.round(cmShown)}cm` : '';
       console.log(`  第 ${String(i + 1).padStart(2)} 张 ← 原第 ${String(oldIdx + 1).padStart(2)} 张（${why}${sizeNote}）`);
     });
