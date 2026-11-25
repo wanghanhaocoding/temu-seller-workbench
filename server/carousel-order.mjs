@@ -470,3 +470,62 @@ export function decideOrder(input) {
     needsHuman: []
   };
 }
+
+/**
+ * 交叉校验：文件名匹配得到的尺码 vs 视觉读出的图上尺寸。
+ *
+ * 为什么要这一层：两条路都可能对，也都可能错 ——
+ *   · 文件名匹配是数据口径（SKU 自称的尺码），但可能这张图被用来展示另一个规格；
+ *   · 图上标注是素材事实，但 126cm 常是印刷留边、并非 SKU 的 120cm。
+ * 冲突**不静默二选一**：发布填的是 SKU 口径，填错序号等于卖错尺寸，
+ * 所以把两边都报出来交人判，而不是替用户赌一把。
+ *
+ * @param {object} input
+ * @param {Map<number, {sizeText:string, cm:number}>} [input.filenameMatches]
+ * @param {Map<number, {type:string, dimText:string|null, confidence:number}>} [input.classifications]
+ * @param {{long:number, short:number}} [input.tolerance] 见下方单边容差
+ * @returns {{ conflicts: object[], vlmCmByIndex: Map<number, {long:number, short:number, area:number}> }}
+ */
+export function crossCheck({ filenameMatches, classifications, tolerance } = {}) {
+  const tol = tolerance ?? { ratio: 0.1, absolute: 8 };
+  const vlmCmByIndex = new Map();
+  const conflicts = [];
+
+  const parseDims = (dimText) => {
+    const nums = [];
+    for (const seg of String(dimText ?? '').toLowerCase().split(/[/、,，×x+＋]/)) {
+      const isInch = /英寸|inch|\.?\d\s*in\b/.test(seg);
+      for (const m of seg.matchAll(/\d+(?:\.\d+)?/g)) {
+        let n = Number(m[0]);
+        if (!Number.isFinite(n) || n <= 0) continue;
+        if (isInch) n *= 2.54;
+        nums.push(n);
+      }
+    }
+    if (nums.length < 2) return null;
+    const long = Math.max(...nums);
+    const short = Math.min(...nums);
+    return { long, short, area: long * short };
+  };
+
+  for (const [idx, c] of classifications ?? []) {
+    const dims = parseDims(c?.dimText);
+    if (!dims) continue;
+    vlmCmByIndex.set(idx, dims);
+    const viaFile = filenameMatches?.get(idx);
+    if (!viaFile || !(viaFile.cm > 0)) continue;
+    const skuCm = viaFile.cm;
+    const diff = Math.abs(dims.long - skuCm);
+    const within = diff <= Math.max(tol.absolute, skuCm * tol.ratio);
+    if (!within) {
+      conflicts.push({
+        originIndex: idx,
+        fromFile: `${viaFile.sizeText}（${skuCm}cm）`,
+        fromVlm: `${c.dimText}（长边 ${Math.round(dims.long)}cm）`,
+        diffCm: Math.round(diff * 10) / 10,
+        reason: '图上标注与 SKU 尺码不一致，需人工确认以哪个为准',
+      });
+    }
+  }
+  return { conflicts, vlmCmByIndex };
+}

@@ -11,7 +11,7 @@
  * 全程零依赖、不联网、不碰数据库 —— 固定数据即可复现。
  */
 import {
-  fileKeyOf, sizeCm, matchByFilename, parseClassifyReply, buildClassifyPrompt, decideOrder,
+  fileKeyOf, sizeCm, matchByFilename, parseClassifyReply, buildClassifyPrompt, decideOrder, crossCheck,
 } from '../server/carousel-order.mjs';
 
 let pass = 0;
@@ -74,6 +74,23 @@ ok('无人工告警', r2.needsHuman.length === 0, JSON.stringify(r2.needsHuman))
 ok('plan 覆盖全部轮播图', Array.isArray(r2.plan) && r2.plan.length === banners4.length, 'len=' + (r2.plan?.length ?? 0));
 ok('第 1 槽 = 最大尺码 80*120', String(r2.plan?.[0]?.sizeText ?? '').includes('80*120'), JSON.stringify(r2.plan?.[0]));
 ok('plan 内 originIndex 不重复', new Set(r2.plan.map((s) => s.originIndex)).size === r2.plan.length);
+
+console.log('— crossCheck：容差内不报冲突 —');
+const fmx = new Map([[4, { sizeText: '80*120 厘米', cm: 120 }]]);
+const clx = new Map([[4, { type: 'with_dim', dimText: '126cm × 80cm', confidence: 0.9 }]]);
+ok('126 vs 120 在 ±8cm 容差内', crossCheck({ filenameMatches: fmx, classifications: clx }).conflicts.length === 0);
+
+console.log('— crossCheck：超容差必须报 —');
+const clY = new Map([[4, { type: 'with_dim', dimText: '150cm × 100cm', confidence: 0.9 }]]);
+const cfY = crossCheck({ filenameMatches: fmx, classifications: clY }).conflicts;
+ok('150 vs 120 → 报 1 条', cfY.length === 1, JSON.stringify(cfY[0] ?? {}).slice(0, 80));
+ok('冲突里带双边取值', !!cfY[0]?.fromFile && !!cfY[0]?.fromVlm);
+
+console.log('— crossCheck：英寸能换算 —');
+const clZ = new Map([[4, { type: 'with_dim', dimText: '31.5in × 47.2in', confidence: 0.9 }]]);
+const vlmCm = crossCheck({ filenameMatches: fmx, classifications: clZ }).vlmCmByIndex.get(4);
+ok('47.2in → 约 120cm', Math.abs(vlmCm.long - 119.9) < 2, String(Math.round(vlmCm.long * 10) / 10));
+
 
 console.log(`\n${fail ? `验证失败：${fail} 项不通过（通过 ${pass}）` : `全部验证通过：${pass}/${pass}`}`);
 process.exit(fail ? 1 : 0);

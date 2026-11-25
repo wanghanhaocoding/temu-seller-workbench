@@ -1,59 +1,66 @@
 #!/usr/bin/env node
 /**
- * 轮播图编排 —— 按尺码把 SKU 图排到固定槽位（**只演练，不写库**）
+ * 轮播图编排 —— 按尺码把图排到固定槽位（默认只演练，`--write` 才写库）
  *
- *   node scripts/plan-carousel-order.mjs                 # 扫全部，报告哪些能排、哪些跳过
+ *   node scripts/plan-carousel-order.mjs                       # 扫全部，报告能排/跳过
  *   node scripts/plan-carousel-order.mjs --goods=<goodsId>
- *   node scripts/plan-carousel-order.mjs --size-chart=<原轮播图序号>   # 指定「尺寸对照图」用原第几张
+ *   node scripts/plan-carousel-order.mjs --size-chart=3        # 尺寸对照图用原第 3 张
+ *   node scripts/plan-carousel-order.mjs --vlm                 # 强制走视觉通道（未配置直接报错）
+ *   node scripts/plan-carousel-order.mjs --no-vlm              # 只用文件名匹配
+ *   node scripts/plan-carousel-order.mjs --write               # 真写回 bannerList（自动留底）
  *
- * 业务规则（使用者口述，地垫类目）：
- *   第 1 张：最大尺码效果图（= 平台主图）
- *   第 2 张：次大 + 第三大
- *   第 3 张：尺寸对照图
- *   第 4 张：最小尺码效果图
- *   第 5 张起：其余图，保持原相对顺序
- *   ⚠ 尺码凑不齐 4 个 → **整条跳过**，标出「人工处理」，绝不猜着排。
+ * 两条通道：
+ *   ① 文件名匹配（数据口径，零成本）：SKU.thumbUrl 的文件名 == 轮播图文件名
+ *   ② 视觉兜底（要 VLM 配置）：判图类型 + 读图上尺寸数字
+ * 两者冲突时**不静默取舍**，记为人工复核项（发布填的是 SKU 口径，填错就是卖错尺寸）。
  *
- * 为什么只演练：轮播图第 1 张就是平台主图（publish-template-merge 的 materialImgUrl），
- * 排错了直接影响点击率，必须先看清单再决定是否写回（写回走 collect-carousel 的整表覆盖）。
+ * 缓存：识图结果按「文件名 + 提示词版本」落 data/carousel-vlm-cache.json，
+ * 同一张图永远只判一次（重跑商品不重复花钱）。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
+import {
+  sizeCm, matchByFilename, buildClassifyPrompt, parseClassifyReply, decideOrder, crossCheck, fileKeyOf,
+} from '../server/carousel-order.mjs';
+import { resolveVlmConfig, vlmBlockerText, callVlm } from '../server/ai-judge.mjs';
 
 const argOf = (name) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : null;
 };
+const has = (flag) => process.argv.includes(`--${flag}`);
 
 const ONLY_GOODS = argOf('goods');
 const SIZE_CHART_INDEX = Number(argOf('size-chart') ?? 0) || null;
-const DO_WRITE = process.argv.includes('--write');
 const MIN_SIZES = Number(argOf('min-sizes') ?? 4) || 4;
+const DO_WRITE = has('write');
+const NO_VLM = has('no-vlm');
+const FORCE_VLM = has('vlm');
 
-/**
- * 图片身份：取 URL 最后一段文件名（去掉查询串、统一小写）。
- * 为什么不比 hash 片段：同一张图在 SKU 缩略图和轮播图里可能带不同前缀/参数，
- * 比整个文件名（含扩展名）才稳定；截取片段容易在多图同前缀时撞车。
- */
-const fileKeyOf = (u) => {
-  const s = String(u || '').split('?')[0];
-  const seg = s.slice(s.lastIndexOf('/') + 1).toLowerCase();
-  return seg || null;
-};
+const CACHE_FILE = path.resolve('data/carousel-vlm-cache.json');
+const PROMPT_VERSION = 'carousel-classify/v1';
 
-/** 规格文本 → 厘米刻度（英寸 ×2.54；OCR 错字如 1OO 自然跳过） */
-function sizeCm(text) {
-  const s = String(text || '').toLowerCase();
-  let max = 0;
-  for (const seg of s.split(/[/、,，+＋]/)) {
-    const isInch = /英寸|inch|in\b/.test(seg);
-    for (const m of seg.matchAll(/\d+(?:\.\d+)?/g)) {
-      let n = Number(m[0]);
-      if (!Number.isFinite(n) || n <= 0) continue;
-      if (isInch) n *= 2.54;
-      if (n > max) max = n;
-    }
-  }
-  return Math.round(max * 10) / 10;
+function readCache() {
+  try { return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { return {}; }
+}
+function writeCache(cache) {
+  fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+  fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 1));
+}
+
+const cache = readCache();
+const prompt = buildClassifyPrompt();
+
+/** 单张图 → 分类结果（先查缓存；未配置 VLM 时返回 null 而不是瞎猜） */
+async function classifyOne(vlmCfg, url) {
+  const key = `${fileKeyOf(url)}@${PROMPT_VERSION}`;
+  if (cache[key]) return { ...cache[key], cached: true };
+  const raw = await callVlm(vlmCfg, prompt, { url });
+  const parsed = parseClassifyReply(raw);
+  if (!parsed) return null; // 解析不出来＝这张当没判，交给人工；绝不编默认值
+  cache[key] = parsed;
+  return { ...parsed, cached: false };
 }
 
 const db = new Database(process.env.TEMU_DB_PATH || 'data/temu.db', { readonly: !DO_WRITE });
@@ -61,7 +68,21 @@ const rows = ONLY_GOODS
   ? db.prepare('SELECT goods_id, title, detail_json FROM collected_goods WHERE goods_id = ? AND detail_json IS NOT NULL').all(ONLY_GOODS)
   : db.prepare('SELECT goods_id, title, detail_json FROM collected_goods WHERE detail_json IS NOT NULL').all();
 
+// —— 视觉通道可用性：只有真配置了才用，否则明确降级为「仅文件名匹配」——
+const vlmCfg = resolveVlmConfig();
+let useVlm = vlmCfg.configured && !NO_VLM;
+if (FORCE_VLM && !vlmCfg.configured) {
+  console.error('视觉通道未配置：' + vlmBlockerText(vlmCfg));
+  process.exit(2);
+}
+if (NO_VLM) useVlm = false;
+console.log(useVlm
+  ? `视觉通道：${vlmCfg.protocol} / ${vlmCfg.model}（缓存 ${Object.keys(cache).length} 条）`
+  : `视觉通道：未启用（${vlmCfg.configured ? '本次指定 --no-vlm' : vlmBlockerText(vlmCfg)}）`);
+console.log('');
+
 let planned = 0;
+let warned = 0;
 const skipped = [];
 
 for (const r of rows) {
@@ -71,78 +92,88 @@ for (const r of rows) {
   const banners = d?.carousel?.bannerList ?? [];
   if (!skus.length || !banners.length) continue;
 
-  const idxOf = new Map();
-  banners.forEach((b, i) => { const h = fileKeyOf(b.url); if (h) idxOf.set(h, i); });
+  const filenameMatches = matchByFilename(skus, banners);
 
-  const cards = skus.map((s) => {
-    const sizeText = (s.specs || []).map((x) => x.specValue).join(' / ');
-    const h = fileKeyOf(s.thumbUrl);
-    return { sizeText, cm: sizeCm(sizeText), oldIndex: idxOf.has(h) ? idxOf.get(h) : null };
+  // 只有「文件名没对上」或「要找尺寸对照图」时才值得花视觉额度
+  const needClassify = useVlm && (SIZE_CHART_INDEX == null || banners.some((_, i) => !filenameMatches.has(i)));
+  const classifications = new Map();
+  if (needClassify) {
+    for (let i = 0; i < banners.length; i += 1) {
+      try {
+        const c = await classifyOne(vlmCfg, banners[i].url);
+        if (c) classifications.set(i, c);
+      } catch (e) {
+        // 单张失败不影响整条：记下来，最后汇总成「人工复核」原因
+        classifications.set(i, { type: 'unknown', dimText: null, confidence: 0, error: String(e?.message ?? e) });
+      }
+    }
+  }
+
+  const { conflicts } = crossCheck({ filenameMatches, classifications });
+
+  // 把视觉读出的尺码并进决定层：没有文件名匹配时，靠它认出「第几张是哪个尺码」
+  const vlmMatches = new Map(filenameMatches);
+  for (const [idx, c] of classifications) {
+    if (vlmMatches.has(idx)) continue;
+    const dims = String(c?.dimText ?? '').match(/\d+(?:\.\d+)?/g);
+    if (!dims || dims.length < 2) continue;
+    const nums = dims.map(Number).sort((a, b) => b - a);
+    const cm = Math.max(...nums) <= 20 ? nums[0] * 2.54 : nums[0]; // 纯英寸（如 47.2）自动折算
+    vlmMatches.set(idx, { sizeText: `图上标注 ${c.dimText}`, cm: Math.round(cm * 10) / 10 });
+  }
+
+  const result = decideOrder({
+    skus, banners, filenameMatches: vlmMatches, classifications, sizeChartIndex: SIZE_CHART_INDEX,
+    opts: { minSizes: MIN_SIZES },
   });
 
-  // 判据：至少 MIN_SIZES 个互不相同的尺码 + 每个尺码的图都能在轮播图里找到
-  const uniq = new Map();
-  for (const c of cards) if (c.cm > 0) uniq.set(c.cm, c);
-  if (uniq.size < MIN_SIZES || cards.some((c) => c.oldIndex == null)) {
-    skipped.push({
-      goodsId: r.goods_id,
-      title: String(r.title || '').slice(0, 24),
-      reason: uniq.size < MIN_SIZES
-        ? `尺码只有 ${uniq.size} 个（需 ${MIN_SIZES} 个）`
-        : '有尺码图不在轮播图里',
-    });
+  const needsHuman = [...(result.needsHuman ?? [])];
+  for (const c of conflicts) {
+    needsHuman.push(`图 ${c.originIndex + 1}：${c.reason}（SKU ${c.fromFile} vs 图上 ${c.fromVlm}，差 ${c.diffCm}cm）`);
+  }
+
+  console.log('═'.repeat(66));
+  console.log(`商品 ${r.goods_id} | ${String(r.title).slice(0, 26)}`);
+  console.log(`轮播图 ${banners.length} 张，SKU ${skus.length} 个，文件名命中 ${filenameMatches.size} 张${classifications.size ? `，视觉判定 ${classifications.size} 张` : ''}`);
+
+  if (needsHuman.length) {
+    warned += 1;
+    console.log('  ⚠ 人工复核（不自动排）：');
+    for (const x of needsHuman) console.log('    · ' + x);
+    console.log('');
     continue;
   }
 
-  const sorted = [...uniq.values()].sort((a, b) => b.cm - a.cm); // 大 → 小
-  const biggest = sorted[0];
-  const smallest = sorted[sorted.length - 1];
-  const mids = sorted.slice(1, -1);
-  const used = new Set([biggest, ...mids, smallest].map((c) => c.oldIndex));
-  const chart = SIZE_CHART_INDEX ? [SIZE_CHART_INDEX - 1] : [];
-  chart.forEach((i) => used.add(i));
-  const rest = banners.map((_, i) => i).filter((i) => !used.has(i));
-
-  const order = [
-    biggest.oldIndex,
-    ...mids.map((c) => c.oldIndex),
-    ...chart,
-    smallest.oldIndex,
-    ...rest,
-  ].filter((i) => i != null);
-
   planned += 1;
-  console.log('═'.repeat(66));
-  console.log(`商品 ${r.goods_id} | ${String(r.title).slice(0, 26)}`);
-  console.log(`轮播图 ${banners.length} 张，尺码 4 个${SIZE_CHART_INDEX ? `，尺寸图取原第 ${SIZE_CHART_INDEX} 张` : '，⚠ 尺寸图槽位待定（加 --size-chart=<原序号>）'}`);
-  const slotName = ['① 最大', '② 次大', '② 第三', '③ 尺寸图', '④ 最小'];
-  let slot = 0;
-  order.forEach((oldIdx, i) => {
-    let label = '（其它图）';
-    const owner = [biggest, ...mids, smallest].find((c) => c.oldIndex === oldIdx);
-    if (owner) label = `（${owner.sizeText.slice(0, 24)}｜${owner.cm}cm）`;
-    else if (SIZE_CHART_INDEX && oldIdx === SIZE_CHART_INDEX - 1) label = '（尺寸对照图）';
-    const tag = i < 5 ? (slotName[i] ?? '') : '';
-    if (tag) slot += 1;
-    console.log(`  ${tag.padEnd(8)} 第 ${String(i + 1).padEnd(2)} 张 ← 原第 ${oldIdx + 1} 张 ${label}`);
-  });
-  console.log('\n  模板「图片序号」填：' + [1, 2, 3, 4].slice(0, Math.min(4, order.length)).join('、'));
+  for (const s of result.plan) {
+    const tag = { 1: '① 最大', 2: '② 次大', 3: '③ 尺寸图', 4: '④ 最小' }[s.slot] ?? '';
+    const what = s.sizeText ? `（${s.sizeText}｜${s.cm}cm）` : '';
+    console.log(`  ${String(tag).padEnd(8)} 第 ${String(s.slot).padEnd(2)} 张 ← 原第 ${s.originIndex + 1} 张 ${what}`);
+  }
+  console.log('  模板「图片序号」填：1、2、3、4');
 
   if (DO_WRITE) {
     const { writeCarousel } = await import('../server/collect-carousel.mjs');
-    const nextList = order.map((i) => banners[i]);
+    const byOriginIndex = new Map(result.plan.map((s) => [s.originIndex, s]));
+    const nextList = result.plan.every((s) => byOriginIndex.has(s.originIndex))
+      ? result.plan.map((s) => banners[s.originIndex])
+      : null;
     try {
+      if (!nextList) throw new Error('plan 与轮播图对不上（内部错误，放弃写回）');
       writeCarousel(r.goods_id, nextList);
-      console.log('  ✅ 已写回 detail_json.carousel.bannerList（原样已留底 collectedBannerList）');
+      console.log('  ✅ 已写回（原样已留底 collectedBannerList）');
     } catch (e) {
       console.log('  ✗ 写回失败：' + (e?.message ?? e));
     }
   }
+  console.log('');
 }
 
-console.log('\n' + '─'.repeat(66));
-console.log(`可编排：${planned} 条｜跳过：${skipped.length} 条`);
-for (const s of skipped.slice(0, 10)) console.log(`  跳过 ${s.goodsId} ${s.title} —— ${s.reason}`);
-if (skipped.length > 10) console.log(`  …另有 ${skipped.length - 10} 条`);
-if (!planned && !skipped.length) console.log('没有同时具备轮播图与 SKU 明细的商品');
+writeCache(cache);
 db.close();
+
+console.log('─'.repeat(66));
+console.log(`可编排：${planned} 条｜人工复核：${warned} 条｜跳过：${skipped.length} 条`);
+for (const s of skipped.slice(0, 10)) console.log(`  跳过 ${s.goodsId} ${s.title} —— ${s.reason}`);
+if (!planned && !warned && !skipped.length) console.log('没有同时具备轮播图与 SKU 明细的商品');
+if (!useVlm) console.log('提示：配置 data/ai-config.json 的 VLM 通道后，文件名对不上的图可用视觉兜底。');
