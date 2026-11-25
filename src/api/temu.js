@@ -640,6 +640,14 @@ export function deleteSwapPreset(file) {
   return http.post('/api/pattern-swap/presets/delete', { file });
 }
 
+/**
+ * 取预设底图（**必须走客户端**：/api 全链路要 X-API-Token，
+ * 直接把它当 <img src> 会 401 —— 图上就裂成一个小图标）。
+ */
+export function fetchSwapPresetImage(file) {
+  return http.get('/api/pattern-swap/preset-image', { params: { file }, responseType: 'blob' });
+}
+
 /** 默认底图预览地址（直接给 img src 用） */
 export function swapPresetImageUrl(file) {
   return '/api/pattern-swap/preset-image?file=' + encodeURIComponent(file);

@@ -161,7 +161,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import {
   uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
-  fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, swapPresetImageUrl, updateSwapPresetMeta,
+  fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, fetchSwapPresetImage, updateSwapPresetMeta,
   renameSwapPreset,
 } from '@/api/temu';
 
@@ -240,13 +240,28 @@ const LAST_BASE_KEY = 'pattern:lastBase';
 /** 场景标签固定这几个：地垫实际投放位置就这几种，不让人自由输一堆同义词 */
 const PRESET_TAGS = ['门口', '玄关', '客厅', '浴室', '其他'];
 const presets = ref([]);
+/**
+ * 预设缩略图必须走带鉴权的请求再转 blob：
+ * /api/* 全链路要 X-API-Token，<img src="/api/..."> 拿不到头，会 401 裂图。
+ */
+const presetBlobs = reactive({});
+const presetUrl = (file) => presetBlobs[file] ?? '';
 
-const presetUrl = (file) => swapPresetImageUrl(file);
+async function ensurePresetBlobs() {
+  for (const p of presets.value) {
+    if (presetBlobs[p.file]) continue;
+    try {
+      const blob = await fetchSwapPresetImage(p.file);
+      presetBlobs[p.file] = URL.createObjectURL(blob);
+    } catch { /* 单张失败不阻塞列表 */ }
+  }
+}
 
 async function loadPresets() {
   try {
     const r = await fetchSwapPresets();
     presets.value = r?.items ?? [];
+    await ensurePresetBlobs();
     // 自动恢复上次选的底图（找不到就保持空，不报错 —— 预设可能已被删）
     try {
       const last = localStorage.getItem(LAST_BASE_KEY);
@@ -261,7 +276,8 @@ async function loadPresets() {
 
 /** 点预设 = 直接把它当底图（文件已在服务端，不需要再上传） */
 function usePreset(p) {
-  if (base.url) URL.revokeObjectURL(base.url);
+  // 注意：这里**不** revoke 旧 base.url —— 它可能是预设缩略图共用的 blob，
+  // revoke 掉会让列表里那张图同时裂开。只管换引用。
   Object.assign(base, { name: p.file, url: presetUrl(p.file), width: p.width ?? null, height: p.height ?? null });
   // 记住这次选的底图：下次打开直接选中（复用场景下底图选择 = 0 次点击）
   try { localStorage.setItem(LAST_BASE_KEY, p.file); } catch { /* 隐私模式下写不了，忽略 */ }
@@ -476,6 +492,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener('paste', onPaste);
+  Object.values(presetBlobs).forEach((u) => URL.revokeObjectURL(u));
   if (base.url) URL.revokeObjectURL(base.url);
   for (const p of patterns) URL.revokeObjectURL(p.url);
   for (const i of items) if (i.url) URL.revokeObjectURL(i.url);
@@ -574,4 +591,30 @@ onBeforeUnmount(() => {
 .preset-name { cursor: text; }
 
 .preset-bar.active { outline: 2px dashed #91caff; outline-offset: 4px; border-radius: 6px; }
+
+/* 预设卡片：名字可能很长（原文件名），一律单行省略，否则会把卡片撑变形 */
+.preset-card { width: 84px; }
+.preset-card img { height: 62px; }
+.preset-name {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 11px;
+  line-height: 15px;
+  padding: 1px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.preset-tag {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 4px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 </style>

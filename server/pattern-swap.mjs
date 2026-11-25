@@ -221,7 +221,11 @@ function sha256Of(abs) {
 export function saveBasePresetFromInput(baseName, displayName) {
   const src = swapInputPath(baseName);
   const ext = path.extname(src).toLowerCase();
-  const label = safeName(displayName || path.basename(baseName, ext)) || 'preset';
+  // 默认名从原始文件名里剥掉 base-<ISO时间>- 前缀：否则预设条上是一串
+  // 「base-2026-11-25T14-35-34-532Z-paste-1795617334513-1」，根本认不出是什么场景
+  const rawLabel = path.basename(baseName, ext);
+  const friendly = rawLabel.replace(/^base-\d{4}-\d{2}-\d{2}T[\d-]+Z-/, '');
+  const label = safeName(displayName || friendly) || 'preset';
   fs.mkdirSync(SWAP_IN_DIR, { recursive: true });
 
   const digest = sha256Of(src);
