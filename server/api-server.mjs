@@ -54,6 +54,9 @@ import {
   listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
   renameBasePreset, moveBasePreset,
 } from './pattern-swap.mjs';
+import {
+  listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus,
+} from './skc-ledger.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
@@ -1300,6 +1303,32 @@ const routes = {
       ratio: String(body?.ratio ?? '自动'),
     });
     return { ...r, url: '/api/pattern-swap/image?file=' + encodeURIComponent(r.file) };
+  },
+
+  /* ── SKC 备图台账 ─────────────────────────────── */
+  /** 台账列表：filter = all|unreplaced|verified|missing，q = SKC 模糊搜索 */
+  async 'GET /api/skc-ledger'(url) {
+    return {
+      items: listSkcLedger({ filter: url.searchParams.get('filter') || 'all', q: url.searchParams.get('q') || '' }),
+      stats: ledgerStats(),
+    };
+  },
+
+  /** 某个 SKC 下的 SKU 明细 */
+  async 'GET /api/skc-ledger/skus'(url) {
+    const skc = url.searchParams.get('skc');
+    if (!skc) throw new ApiError(400, '缺少 skc');
+    return { items: listSkus(skc) };
+  },
+
+  /** 巡检：本地图被删了就软失效（不删记录） */
+  async 'POST /api/skc-ledger/sync'() {
+    return syncMissingAssets();
+  },
+
+  /** 标记是否已替换（会做产物校验，不满足则降级为 unverified） */
+  async 'POST /api/skc-ledger/status'(_url, _params, body = {}) {
+    return setReplacedStatus(body.skcId, body.status || 'unreplaced');
   },
 
   /** 默认底图列表（套图页的预设条） */

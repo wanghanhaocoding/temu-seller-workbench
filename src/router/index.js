@@ -6,7 +6,7 @@ import { createRouter, createWebHistory } from 'vue-router';
  * 第一次打开兜底到自动抠图。白名单限定，避免把采集箱/详情页也记成落地页。
  */
 const LAST_PAGE_KEY = 'ui:lastPage';
-const LANDING_PAGES = ['/pod/cutout', '/pod/pattern', '/pod/workbench'];
+const LANDING_PAGES = ['/pod/cutout', '/pod/pattern', '/pod/skc', '/pod/workbench'];
 const DEFAULT_LANDING = '/pod/cutout';
 
 function landingPath() {
@@ -88,6 +88,12 @@ const routes = [
     name: 'SensenovaImage',
     component: () => import('@/views/pod/sensenova.vue'),
     meta: { title: '日日新生图' },
+  },
+  {
+    path: '/pod/skc',
+    name: 'SkcLedger',
+    component: () => import('@/views/pod/skc.vue'),
+    meta: { title: 'SKC 台账' },
   },
   {
     path: '/pod/pattern',

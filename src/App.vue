@@ -80,6 +80,7 @@ import {
   BarChartOutlined,
   ScissorOutlined,
   SwapOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons-vue';
 
 const userName = 'wanghanhao';
@@ -119,6 +120,7 @@ function onSideClick({ key }) {
   else if (key === 'sensenova') router.push('/pod/sensenova');
   else if (key === 'cutout') router.push('/pod/cutout');
   else if (key === 'pattern') router.push('/pod/pattern');
+  else if (key === 'skc') router.push('/pod/skc');
 }
 
 /** 路由变化时同步顶栏选中态 */
@@ -134,6 +136,7 @@ watch(
     else if (p.startsWith('/pod/sensenova')) sideSelected.value = ['sensenova'];
     else if (p.startsWith('/pod/cutout')) sideSelected.value = ['cutout'];
     else if (p.startsWith('/pod/pattern')) sideSelected.value = ['pattern'];
+    else if (p.startsWith('/pod/skc')) sideSelected.value = ['skc'];
     else if (p.startsWith('/pod')) sideSelected.value = ['pod'];
     else if (p.startsWith('/price')) sideSelected.value = ['price'];
     else if (p.startsWith('/temu/accounts')) sideSelected.value = ['account'];
@@ -161,6 +164,7 @@ const sideMenuItems = computed(() => {
       { key: 'sensenova', icon: () => h(ExperimentOutlined), label: '日日新生图' },
       { key: 'cutout', icon: () => h(ScissorOutlined), label: '自动抠图' },
       { key: 'pattern', icon: () => h(SwapOutlined), label: '套图' },
+      { key: 'skc', icon: () => h(DatabaseOutlined), label: 'SKC 台账' },
     ];
   }
   // disabled + title 的项是「还没开发」的占位：点了不跳转，鼠标悬停会说明去向，

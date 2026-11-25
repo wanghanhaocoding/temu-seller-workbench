@@ -416,6 +416,16 @@ export async function pullOrders({
   };
   fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(index, null, 2));
 
+  // 拉完顺手登记 SKC 台账：只记地垫（非地垫由 matHintOf 过滤掉），
+  // 失败不影响拉取本身 —— 台账是辅助视图，不能让主链路因它断掉。
+  try {
+    const { registerPull } = await import('./skc-ledger.mjs');
+    const reg = registerPull({ orders: ordersJson, images, dir });
+    console.log(`[skc-ledger] 登记完成：SKC ${reg.skcTotal}，图片 ${reg.assets}，SKU 关联 ${reg.bindings}，跳过非地垫 ${reg.skippedNonMat}`);
+  } catch (e) {
+    console.warn('[skc-ledger] 登记失败（不影响拉取）：' + (e?.message ?? e));
+  }
+
   onProgress(`完成：订单 ${index.orderCount} 条，图 ${index.imageCount} 张（成功 ${index.downloaded}）→ ${dir}`);
   return { dir, index, orders: ordersJson };
 }
