@@ -19,3 +19,13 @@ export function syncSkcMissing() {
 export function setSkcStatus(skcId, status) {
   return http.post('/api/skc-ledger/status', { skcId, status });
 }
+
+/** 启动某个 SKC 的批量套图（异步，返回后要用 fetchSkcBatchStatus 轮询） */
+export function startSkcBatch({ skcId, presetFile, patterns, prompt = '', ratio = '自动' }) {
+  return http.post('/api/skc-ledger/batch/start', { skcId, presetFile, patterns, prompt, ratio });
+}
+
+/** 批量套图进度 */
+export function fetchSkcBatchStatus() {
+  return http.get('/api/skc-ledger/batch/status');
+}

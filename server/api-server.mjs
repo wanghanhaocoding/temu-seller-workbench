@@ -57,6 +57,7 @@ import {
 import {
   listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus,
 } from './skc-ledger.mjs';
+import { planBatch as planSkcBatch, runBatch as runSkcBatch } from './skc-batch.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
@@ -232,6 +233,12 @@ function loadApiToken() {
   }
   return t;
 }
+/** 批量套图的进程内状态（单任务；服务重启即清空，不做断点续跑） */
+let skcBatchJob = {
+  running: false, skcId: null, total: 0, done: 0, failed: 0, skipped: 0,
+  current: null, lastError: null, errors: [], startedAt: null, finishedAt: null,
+};
+
 const API_TOKEN = loadApiToken();
 
 /** 只给白名单来源发 CORS 头；其他来源一个都不发（浏览器会拦下读取与预检） */
@@ -1303,6 +1310,52 @@ const routes = {
       ratio: String(body?.ratio ?? '自动'),
     });
     return { ...r, url: '/api/pattern-swap/image?file=' + encodeURIComponent(r.file) };
+  },
+
+  /* ── SKC 批量套图（单任务，异步 + 轮询）────────────── */
+  /** 启动一个 SKC 的批量套图；同一时刻只允许一个（豆包只有一个窗口） */
+  async 'POST /api/skc-ledger/batch/start'(_url, _params, body = {}) {
+    if (skcBatchJob.running) throw new ApiError(409, '已有批量套图在跑，等它跑完再启动');
+    const skcId = String(body.skcId || '').trim();
+    if (!skcId) throw new ApiError(400, '缺少 skcId');
+    if (!body.presetFile) throw new ApiError(400, '缺少底图（presetFile）');
+    const patterns = Array.isArray(body.patterns) ? body.patterns.filter(Boolean) : [];
+    if (!patterns.length) throw new ApiError(400, '缺少图案（patterns 为空）');
+
+    const { tasks = [], skipped = [] } = planSkcBatch({ skcId, presetFile: body.presetFile, patterns });
+    if (!tasks.length) {
+      return { started: false, total: 0, skipped: skipped.length, note: '没有需要出图的 SKU（可能都已替换且产物仍新鲜）' };
+    }
+
+    skcBatchJob = {
+      running: true, skcId, total: tasks.length, done: 0, failed: 0, skipped: skipped.length,
+      current: null, lastError: null, errors: [], startedAt: Date.now(), finishedAt: null,
+    };
+    // 后台跑：单张 1~4 分钟，HTTP 不能同步等
+    runSkcBatch({
+      tasks,
+      prompt: body.prompt || '',
+      ratio: body.ratio || '自动',
+      onProgress: (p) => {
+        skcBatchJob.done = p?.done ?? skcBatchJob.done;
+        skcBatchJob.failed = p?.failed ?? skcBatchJob.failed;
+        skcBatchJob.current = p?.task?.skuId ?? skcBatchJob.current;
+      },
+    })
+      .then((summary) => {
+        skcBatchJob.done = summary.done;
+        skcBatchJob.failed = summary.failed;
+        skcBatchJob.errors = summary.errors ?? [];
+      })
+      .catch((e) => { skcBatchJob.lastError = String(e?.message ?? e); })
+      .finally(() => { skcBatchJob.running = false; skcBatchJob.current = null; skcBatchJob.finishedAt = Date.now(); });
+
+    return { started: true, total: tasks.length, skipped: skipped.length };
+  },
+
+  /** 批量套图进度（前端 5 秒轮一次） */
+  async 'GET /api/skc-ledger/batch/status'() {
+    return skcBatchJob;
   },
 
   /* ── SKC 备图台账 ─────────────────────────────── */

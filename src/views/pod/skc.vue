@@ -42,6 +42,8 @@
           <template v-else-if="column.key === 'ops'">
             <a @click="openSkus(record)">展开 SKU</a>
             <a-divider type="vertical" />
+            <a @click="openBatch(record)">批量套图</a>
+            <a-divider type="vertical" />
             <a @click="mark(record, 'replaced')">标已替换</a>
             <a-divider type="vertical" />
             <a @click="mark(record, 'unreplaced')">标未替换</a>
@@ -58,13 +60,45 @@
         </template>
       </a-table>
     </a-card>
+
+    <a-modal v-model:open="batchOpen" title="批量套图" width="560px" :footer="null">
+      <div class="hint mb">SKC：<b>{{ batchSkc }}</b>　（同一时刻只能跑一个批次）</div>
+      <a-form layout="vertical">
+        <a-form-item label="底图（预设）">
+          <a-select v-model:value="batchPreset" style="width: 100%" placeholder="选一张默认底图">
+            <a-select-option v-for="p in presets" :key="p.file" :value="p.file">{{ p.name }}</a-select-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item label="图案（可多选，每张套一次）">
+          <input type="file" accept="image/*" multiple @change="pickBatchPatterns" />
+          <div v-if="batchPatterns.length" class="hint">已上传 {{ batchPatterns.length }} 张图案</div>
+        </a-form-item>
+        <a-form-item label="提示词（留空用默认）">
+          <a-textarea v-model:value="batchPrompt" :rows="3" placeholder="留空则用服务端默认套图提示词" />
+        </a-form-item>
+      </a-form>
+      <a-space>
+        <a-button type="primary" :loading="starting" :disabled="job.running || !batchPreset || !batchPatterns.length" @click="startBatch">开始套图</a-button>
+        <a-button :disabled="job.running" @click="batchOpen = false">关闭</a-button>
+      </a-space>
+      <div v-if="job.running || job.total" class="mt">
+        <a-progress :percent="job.total ? Math.round(((job.done + job.failed) / job.total) * 100) : 0" />
+        <div class="hint">
+          进度 {{ job.done }}/{{ job.total }}，失败 {{ job.failed }}，跳过 {{ job.skipped }}
+          <span v-if="job.current">　当前 SKU：{{ job.current }}</span>
+        </div>
+        <div v-if="job.lastError" class="fail">最近错误：{{ job.lastError }}</div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
-import { fetchSkcLedger, fetchSkcSkus, syncSkcMissing, setSkcStatus } from '@/api/skc';
+import { fetchSkcLedger, fetchSkcSkus, syncSkcMissing, setSkcStatus, startSkcBatch, fetchSkcBatchStatus } from '@/api/skc';
+import { fetchSwapPresets } from '@/api/temu';
+import { uploadSwapImage } from '@/api/temu';
 
 const rows = ref([]);
 const stats = reactive({ skc: 0, unreplaced: 0, verified: 0, missingAssets: 0 });
@@ -146,11 +180,81 @@ async function mark(record, status) {
   }
 }
 
-onMounted(load);
+/* ── 批量套图 ─────────────────────────────────────── */
+const batchOpen = ref(false);
+const batchSkc = ref('');
+const batchPreset = ref(undefined);
+const batchPatterns = ref([]);
+const batchPrompt = ref('');
+const presets = ref([]);
+const starting = ref(false);
+const job = reactive({ running: false, total: 0, done: 0, failed: 0, skipped: 0, current: null, lastError: null });
+let timer = null;
+
+async function openBatch(record) {
+  batchSkc.value = record.skc_id;
+  batchPatterns.value = [];
+  batchOpen.value = true;
+  if (!presets.value.length) {
+    try { presets.value = (await fetchSwapPresets())?.items ?? []; } catch { /* 列表失败不阻塞 */ }
+  }
+  await pollOnce();
+  if (job.running) startPolling();
+}
+
+async function pickBatchPatterns(ev) {
+  const files = Array.from(ev?.target?.files ?? []);
+  if (ev?.target) ev.target.value = '';
+  for (const f of files) {
+    try {
+      const r = await uploadSwapImage('pattern', f);
+      batchPatterns.value.push(r.name);
+    } catch (e) {
+      message.error('图案上传失败：' + (e?.message ?? e));
+    }
+  }
+}
+
+async function startBatch() {
+  starting.value = true;
+  try {
+    const r = await startSkcBatch({
+      skcId: batchSkc.value, presetFile: batchPreset.value, patterns: batchPatterns.value, prompt: batchPrompt.value,
+    });
+    if (r.started === false) { message.info(r.note || '没有需要出图的 SKU'); await load(); return; }
+    message.success(`已启动，共 ${r.total} 个 SKU（跳过 ${r.skipped}）`);
+    startPolling();
+  } catch (e) {
+    message.error('启动失败：' + (e?.message ?? e));
+  } finally {
+    starting.value = false;
+  }
+}
+
+async function pollOnce() {
+  try {
+    const r = await fetchSkcBatchStatus();
+    Object.assign(job, r || {});
+    if (!r?.running && r?.total) await load();
+  } catch { /* 轮询失败下轮再试 */ }
+}
+
+function startPolling() {
+  if (timer) clearInterval(timer);
+  timer = setInterval(async () => {
+    await pollOnce();
+    if (!job.running) { clearInterval(timer); timer = null; }
+  }, 5000);
+}
+
+onMounted(() => { load(); });
 </script>
 
 <style scoped>
 .skc-page .hint { color: #8c8c8c; font-size: 12px; }
 .skc-page .fail { color: #cf1322; }
 .skc-page :deep(.ant-table-expanded-row) { background: #fafafa; }
+
+.mb { margin-bottom: 10px; }
+.mt { margin-top: 14px; }
 </style>
