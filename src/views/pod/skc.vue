@@ -6,13 +6,13 @@
         <a-tag color="blue" style="margin-left: 8px">只记地垫</a-tag>
       </template>
       <template #extra>
-        <span class="hint">拉取时自动登记；本地图删了只标「缺图」，台账记录不丢</span>
+        <span class="hint">按件数从多到少排：件数多的先改图（抽检不通过时这些 SKU 损失最大）</span>
       </template>
 
       <a-space wrap>
         <a-radio-group v-model:value="filter" button-style="solid" size="small" @change="load">
           <a-radio-button value="all">全部 {{ stats.skc }}</a-radio-button>
-          <a-radio-button value="unreplaced">未替换 {{ stats.unreplaced }}</a-radio-button>
+          <a-radio-button value="unreplaced">待改图 {{ stats.unreplaced }}</a-radio-button>
           <a-radio-button value="verified">已核验 {{ stats.verified }}</a-radio-button>
           <a-radio-button value="missing">有缺图 {{ stats.missingAssets }}</a-radio-button>
         </a-radio-group>
@@ -32,7 +32,10 @@
         row-key="skc_id"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'status'">
+          <template v-if="column.key === 'totalQty'">
+            <b :class="{ danger: (record.totalQty ?? 0) >= 10 }">{{ record.totalQty ?? 0 }}</b>
+          </template>
+          <template v-else-if="column.key === 'status'">
             <a-tag :color="statusColor(record.replaced_status)">{{ statusText(record.replaced_status) }}</a-tag>
           </template>
           <template v-else-if="column.key === 'assets'">
@@ -44,9 +47,9 @@
             <a-divider type="vertical" />
             <a @click="openBatch(record)">批量套图</a>
             <a-divider type="vertical" />
-            <a @click="mark(record, 'replaced')">标已替换</a>
+            <a @click="mark(record, 'replaced')">已改图</a>
             <a-divider type="vertical" />
-            <a @click="mark(record, 'unreplaced')">标未替换</a>
+            <a @click="mark(record, 'unreplaced')">撤销</a>
           </template>
         </template>
         <template #expandedRowRender="{ record }">
@@ -102,7 +105,7 @@ import { fetchSwapPresets, uploadSwapImage } from '@/api/temu';
 const rows = ref([]);
 const stats = reactive({ skc: 0, unreplaced: 0, verified: 0, missingAssets: 0 });
 const skus = reactive({});
-const filter = ref('all');
+const filter = ref('unreplaced'); // 默认看「还没改图」的，这才是日常要处理的清单
 const q = ref('');
 const loading = ref(false);
 const syncing = ref(false);
@@ -111,7 +114,13 @@ const columns = [
   { title: 'SKC', dataIndex: 'skc_id', key: 'skc_id', width: 160 },
   { title: '类目依据', dataIndex: 'category_hit', key: 'category_hit', width: 120 },
   { title: '图片', key: 'assets', width: 120 },
-  { title: 'SKU', dataIndex: 'skuCount', key: 'skuCount', width: 70 },
+  { title: 'SKU', dataIndex: 'skuCount', key: 'skuCount', width: 60 },
+  {
+    title: '件数', dataIndex: 'totalQty', key: 'totalQty', width: 70, align: 'right',
+    // 件数决定风险：抽检不通过是这个 SKU 后面全部订单一起承担
+    sorter: (a, b) => (a.totalQty ?? 0) - (b.totalQty ?? 0),
+    defaultSortOrder: 'descend',
+  },
   { title: '替换状态', key: 'status', width: 130 },
   { title: '最近订单', dataIndex: 'last_order_at', key: 'last_order_at', width: 170, customRender: ({ text }) => (text ? new Date(text).toLocaleString() : '—') },
   { title: '操作', key: 'ops' },
@@ -261,4 +270,6 @@ onBeforeUnmount(() => {
 
 .mb { margin-bottom: 10px; }
 .mt { margin-top: 14px; }
+
+.skc-page .danger { color: #cf1322; }
 </style>

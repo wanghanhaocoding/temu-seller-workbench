@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS skc_sku_bindings (
   sku_id        TEXT,
   spec_raw      TEXT,
   size_cm_max   REAL,
+  quantity      INTEGER NOT NULL DEFAULT 0,
   mockup_path   TEXT,
   mockup_mtime  INTEGER,
   job_state     TEXT NOT NULL DEFAULT 'idle',
@@ -58,6 +59,15 @@ CREATE TABLE IF NOT EXISTS skc_sku_bindings (
 CREATE INDEX IF NOT EXISTS idx_skc_assets_skc ON skc_assets(skc_id);
 CREATE INDEX IF NOT EXISTS idx_skc_bindings_skc ON skc_sku_bindings(skc_id);
 `);
+
+// 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段，
+// 而 quantity 是后加的（用于按件数排优先级），所以单独 ALTER 一次。
+{
+  const cols = db.prepare('PRAGMA table_info(skc_sku_bindings)').all().map((c) => c.name);
+  if (!cols.includes('quantity')) {
+    db.exec('ALTER TABLE skc_sku_bindings ADD COLUMN quantity INTEGER NOT NULL DEFAULT 0');
+  }
+}
 
 /* ── 地垫判定 ───────────────────────────────────────────── */
 const BLACK = ['杯垫', '鼠标垫', '瑜伽垫', '宠物垫', '汽车脚垫', '手机壳', '贴纸', '挂画', '抱枕', '袜子', '鞋垫', '桌垫', 'coaster', 'mouse pad', 'yoga mat', 'car mat', 'pillow'];
@@ -125,11 +135,12 @@ export function registerPull({ orders = [], images = [], dir = 'data/taojin/last
   `);
 
   const upsertBinding = db.prepare(`
-    INSERT INTO skc_sku_bindings (skc_id, order_id, sku_id, spec_raw, size_cm_max, job_state)
-    VALUES (@skc, @order, @sku, @spec, @cm, 'idle')
+    INSERT INTO skc_sku_bindings (skc_id, order_id, sku_id, spec_raw, size_cm_max, quantity, job_state)
+    VALUES (@skc, @order, @sku, @spec, @cm, @qty, 'idle')
     ON CONFLICT(skc_id, sku_id, order_id) DO UPDATE SET
       spec_raw = excluded.spec_raw,
-      size_cm_max = excluded.size_cm_max
+      size_cm_max = excluded.size_cm_max,
+      quantity = excluded.quantity
   `);
 
   const tx = db.transaction(() => {
@@ -142,6 +153,7 @@ export function registerPull({ orders = [], images = [], dir = 'data/taojin/last
       upsertBinding.run({
         skc, order: String(o.id ?? o.orderNo ?? ''), sku: String(o.skuId ?? ''),
         spec: String(o.title ?? '').slice(0, 120), cm: null,
+        qty: Number(o.quantity) > 0 ? Math.round(Number(o.quantity)) : 0,
       });
       bindCount += 1;
     }
@@ -224,10 +236,14 @@ export function listLedger({ filter = 'all', q = '' } = {}) {
     SELECT l.*,
       (SELECT COUNT(*) FROM skc_assets a WHERE a.skc_id = l.skc_id AND a.asset_status = 'active') AS assetsActive,
       (SELECT COUNT(*) FROM skc_assets a WHERE a.skc_id = l.skc_id AND a.asset_status = 'missing') AS assetsMissing,
-      (SELECT COUNT(*) FROM skc_sku_bindings b WHERE b.skc_id = l.skc_id) AS skuCount
+      (SELECT COUNT(*) FROM skc_sku_bindings b WHERE b.skc_id = l.skc_id) AS skuCount,
+      (SELECT COALESCE(SUM(b.quantity), 0) FROM skc_sku_bindings b WHERE b.skc_id = l.skc_id) AS totalQty
     FROM skc_ledger l
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY l.updated_at DESC
+    ORDER BY
+      CASE l.replaced_status WHEN 'unreplaced' THEN 0 ELSE 1 END,
+      totalQty DESC,
+      l.updated_at DESC
     LIMIT 500`;
   return db.prepare(sql).all(params);
 }
