@@ -29,3 +29,8 @@ export function startSkcBatch({ skcId, presetFile, patterns, prompt = '', ratio 
 export function fetchSkcBatchStatus() {
   return http.get('/api/skc-ledger/batch/status');
 }
+
+/** 手动登记 SKC（支持批量）；返回 added / skipHandled / pending 三类 */
+export function addSkcs(skcIds) {
+  return http.post('/api/skc-ledger/add', { skcIds });
+}

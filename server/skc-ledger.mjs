@@ -248,6 +248,54 @@ export function listLedger({ filter = 'all', q = '' } = {}) {
   return db.prepare(sql).all(params);
 }
 
+/**
+ * 手动登记一个/一批 SKC（从卖家中心复制过来）。
+ *
+ * 存在的意义：自动登记只在「拉订单图」时发生，而实际场景是——
+ * 在后台看到某个 SKC，想先记下来"这个要改图"，否则过一会儿就忘了。
+ *
+ * 返回值必须能直接回答「要不要动手」：
+ *   · isNew=true            → 第一次存，待处理
+ *   · isNew=false + 已改图  → 之前处理过，可以跳过
+ *   · isNew=false + 未改图  → 之前存过但没处理完，得继续
+ *
+ * @param {string[]} skcIds 一批 SKC（已去空、已去重由调用方保证顺序无关）
+ * @returns {{added:object[], existed:object[]}}
+ */
+export function addSkcs(skcIds) {
+  const list = Array.isArray(skcIds) ? skcIds : [];
+  const ts = now();
+  const added = [];
+  const existed = [];
+
+  const findOne = db.prepare('SELECT * FROM skc_ledger WHERE skc_id = ?');
+  const insertOne = db.prepare(`
+    INSERT INTO skc_ledger (skc_id, shop_id, category_hit, replaced_status, last_order_at, updated_at)
+    VALUES (?, NULL, NULL, 'unreplaced', NULL, ?)
+  `);
+
+  db.transaction(() => {
+    for (const raw of list) {
+      const skc = String(raw ?? '').trim();
+      if (!skc) continue;
+      const hit = findOne.get(skc);
+      if (hit) {
+        existed.push({
+          skcId: skc,
+          status: hit.replaced_status,
+          handled: hit.replaced_status === 'replaced_verified',
+          replacedAt: hit.replaced_at,
+        });
+      } else {
+        insertOne.run(skc, ts);
+        added.push({ skcId: skc, status: 'unreplaced' });
+      }
+    }
+  })();
+
+  return { added, existed };
+}
+
 export function listSkus(skcId) {
   return db.prepare('SELECT * FROM skc_sku_bindings WHERE skc_id = ? ORDER BY size_cm_max DESC').all(String(skcId ?? ''));
 }

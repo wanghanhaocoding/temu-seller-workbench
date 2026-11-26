@@ -55,7 +55,7 @@ import {
   renameBasePreset, moveBasePreset, SWAP_IN_DIR, exportToDesktop,
 } from './pattern-swap.mjs';
 import {
-  listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus,
+  listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus, addSkcs,
 } from './skc-ledger.mjs';
 import { planBatch as planSkcBatch, runBatch as runSkcBatch } from './skc-batch.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
@@ -1374,6 +1374,24 @@ const routes = {
   async 'GET /api/skc-ledger'(url) {
     return {
       items: listSkcLedger({ filter: url.searchParams.get('filter') || 'all', q: url.searchParams.get('q') || '' }),
+      stats: ledgerStats(),
+    };
+  },
+
+  /**
+   * 手动登记 SKC（支持一次粘贴多个）。
+   * 返回里直接区分「新增待处理 / 之前处理过可跳过 / 存过但没处理完」三类。
+   */
+  async 'POST /api/skc-ledger/add'(_url, _params, body = {}) {
+    const raw = Array.isArray(body.skcIds) ? body.skcIds : String(body.skcIds ?? '').split(/[\s,，;；]+/);
+    const ids = [...new Set(raw.map((x) => String(x ?? '').trim()).filter(Boolean))];
+    if (!ids.length) throw new ApiError(400, '没有有效的 SKC');
+    const r = addSkcs(ids);
+    return {
+      ok: true,
+      added: r.added,
+      skipHandled: r.existed.filter((x) => x.handled),
+      pending: r.existed.filter((x) => !x.handled),
       stats: ledgerStats(),
     };
   },

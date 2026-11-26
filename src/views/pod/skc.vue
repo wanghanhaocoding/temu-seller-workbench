@@ -20,6 +20,40 @@
         <a-button size="small" :loading="syncing" @click="syncMissing">巡检缺图</a-button>
         <a-button size="small" :loading="loading" @click="load">刷新</a-button>
       </a-space>
+
+      <!-- 手动登记：从卖家中心复制 SKC 过来，直接判断要不要动手 -->
+      <div class="add-bar">
+        <a-textarea
+          v-model:value="addText"
+          :rows="2"
+          placeholder="粘贴 SKC（可多个，换行/逗号/空格分隔）。登记后会告诉你：哪些是新的要处理、哪些之前已处理可跳过"
+          allow-clear
+        />
+        <a-button type="primary" size="small" :loading="adding" @click="submitAdd">登记</a-button>
+      </div>
+
+      <a-alert
+        v-if="addResult"
+        class="add-result"
+        :type="addResult.pending.length || addResult.added.length ? 'warning' : 'success'"
+        show-icon
+        closable
+        @close="addResult = null"
+      >
+        <template #message>
+          <span v-if="addResult.added.length">新增待处理 <b>{{ addResult.added.length }}</b> 个</span>
+          <span v-if="addResult.pending.length">　之前存过但没处理完 <b>{{ addResult.pending.length }}</b> 个</span>
+          <span v-if="addResult.skipHandled.length">　已处理过可跳过 <b class="ok">{{ addResult.skipHandled.length }}</b> 个</span>
+        </template>
+        <template #description>
+          <div v-if="addResult.skipHandled.length" class="hint">
+            可跳过：{{ addResult.skipHandled.map((x) => x.skcId).join('、') }}
+          </div>
+          <div v-if="addResult.pending.length" class="hint">
+            待继续：{{ addResult.pending.map((x) => x.skcId).join('、') }}
+          </div>
+        </template>
+      </a-alert>
     </a-card>
 
     <a-card size="small">
@@ -99,7 +133,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
-import { fetchSkcLedger, fetchSkcSkus, syncSkcMissing, setSkcStatus, startSkcBatch, fetchSkcBatchStatus } from '@/api/skc';
+import { fetchSkcLedger, fetchSkcSkus, syncSkcMissing, setSkcStatus, startSkcBatch, fetchSkcBatchStatus, addSkcs } from '@/api/skc';
 import { fetchSwapPresets, uploadSwapImage } from '@/api/temu';
 
 const rows = ref([]);
@@ -188,6 +222,34 @@ async function mark(record, status) {
   }
 }
 
+/* ── 手动登记 SKC ─────────────────────────────────── */
+const addText = ref('');
+const adding = ref(false);
+const addResult = ref(null);
+
+/**
+ * 登记后立刻回答「要不要动手」：
+ * 新增=要处理；pending=之前存过但没做完；skipHandled=已处理过可跳过。
+ */
+async function submitAdd() {
+  const ids = String(addText.value || '').split(/[\s,，;；]+/).map((x) => x.trim()).filter(Boolean);
+  if (!ids.length) { message.warning('请先粘贴 SKC'); return; }
+  adding.value = true;
+  try {
+    const r = await addSkcs(ids);
+    addResult.value = r;
+    addText.value = '';
+    const skip = r.skipHandled.length;
+    if (r.added.length || r.pending.length) message.warning(`新增 ${r.added.length} 个待处理，${r.pending.length} 个没处理完${skip ? `，${skip} 个可跳过` : ''}`);
+    else message.success(`这 ${skip} 个之前都处理过了，不用再动`);
+    await load();
+  } catch (e) {
+    message.error('登记失败：' + (e?.message ?? e));
+  } finally {
+    adding.value = false;
+  }
+}
+
 /* ── 批量套图 ─────────────────────────────────────── */
 const batchOpen = ref(false);
 const batchSkc = ref('');
@@ -272,4 +334,9 @@ onBeforeUnmount(() => {
 .mt { margin-top: 14px; }
 
 .skc-page .danger { color: #cf1322; }
+
+.add-bar { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; }
+.add-bar :deep(textarea) { font-size: 12px; }
+.add-result { margin-top: 10px; }
+.add-result .ok { color: #389e0d; }
 </style>
