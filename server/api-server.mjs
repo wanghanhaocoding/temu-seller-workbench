@@ -52,7 +52,7 @@ import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYT
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
   listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
-  renameBasePreset, moveBasePreset,
+  renameBasePreset, moveBasePreset, SWAP_IN_DIR,
 } from './pattern-swap.mjs';
 import {
   listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus,
@@ -1319,8 +1319,17 @@ const routes = {
     const skcId = String(body.skcId || '').trim();
     if (!skcId) throw new ApiError(400, '缺少 skcId');
     if (!body.presetFile) throw new ApiError(400, '缺少底图（presetFile）');
-    const patterns = Array.isArray(body.patterns) ? body.patterns.filter(Boolean) : [];
-    if (!patterns.length) throw new ApiError(400, '缺少图案（patterns 为空）');
+    const rawPatterns = Array.isArray(body.patterns) ? body.patterns.filter(Boolean) : [];
+    if (!rawPatterns.length) throw new ApiError(400, '缺少图案（patterns 为空）');
+
+    // 前端传的是 uploadSwapImage 返回的文件名（落在 SWAP_IN_DIR 里），
+    // 而 planBatch 要的是**可读的本地路径** —— 不转换的话每一条都会被判「图案文件不存在」。
+    const patterns = rawPatterns.map((item) => {
+      if (typeof item !== 'string') return item;
+      if (path.isAbsolute(item) && fs.existsSync(item)) return item;
+      const inDir = path.join(SWAP_IN_DIR, path.basename(item));
+      return fs.existsSync(inDir) ? inDir : item; // 找不到就原样交给下游报错，不静默兜底
+    });
 
     const { tasks = [], skipped = [] } = planSkcBatch({ skcId, presetFile: body.presetFile, patterns });
     if (!tasks.length) {
@@ -1336,10 +1345,12 @@ const routes = {
       tasks,
       prompt: body.prompt || '',
       ratio: body.ratio || '自动',
+      // runBatch 上报的是 { type: 'start'|'step'|'done'|'error'|'stopped', ... }，
+      // 没有 done/failed 计数字段 —— 直接读 p.done 会让进度条永远停在 0，必须按 type 累加。
       onProgress: (p) => {
-        skcBatchJob.done = p?.done ?? skcBatchJob.done;
-        skcBatchJob.failed = p?.failed ?? skcBatchJob.failed;
-        skcBatchJob.current = p?.task?.skuId ?? skcBatchJob.current;
+        if (p?.type === 'done') skcBatchJob.done += 1;
+        else if (p?.type === 'error' || p?.type === 'failed') skcBatchJob.failed += 1;
+        if (p?.task?.skuId) skcBatchJob.current = p.task.skuId;
       },
     })
       .then((summary) => {

@@ -94,11 +94,10 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { fetchSkcLedger, fetchSkcSkus, syncSkcMissing, setSkcStatus, startSkcBatch, fetchSkcBatchStatus } from '@/api/skc';
-import { fetchSwapPresets } from '@/api/temu';
-import { uploadSwapImage } from '@/api/temu';
+import { fetchSwapPresets, uploadSwapImage } from '@/api/temu';
 
 const rows = ref([]);
 const stats = reactive({ skc: 0, unreplaced: 0, verified: 0, missingAssets: 0 });
@@ -248,6 +247,11 @@ function startPolling() {
 }
 
 onMounted(() => { load(); });
+
+// 轮询是 5 秒一次的自循环：不在这里清掉，离开页面后它会一直跑并继续打接口
+onBeforeUnmount(() => {
+  if (timer) { clearInterval(timer); timer = null; }
+});
 </script>
 
 <style scoped>

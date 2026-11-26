@@ -227,10 +227,21 @@ function basesForRun() {
   return base.name ? [{ name: base.name, url: base.url, label: base.name }] : [];
 }
 
+/**
+ * 待跑数量必须**按当前 底图×图案 组合**算。
+ * 原来用「组合数 - 已完成总数」：切换底图后，上一张底图已出好的图也被算成"已完成"，
+ * 结果 todoCount 变 0、按钮直接禁用，看着像坏了。
+ */
 const todoCount = computed(() => {
   const bases = basesForRun();
-  const done = items.filter((i) => i.url).length;
-  return Math.max(0, bases.length * patterns.length - done);
+  let n = 0;
+  for (const b of bases) {
+    for (const p of patterns) {
+      const hit = items.find((i) => i.key === b.name + '||' + p.name);
+      if (!hit || !hit.url) n += 1;
+    }
+  }
+  return n;
 });
 const canGenerate = computed(() => basesForRun().length > 0 && todoCount.value > 0 && !generating.value);
 /** 失败张数：单张失败不卡整批，但要能一键补跑 */
