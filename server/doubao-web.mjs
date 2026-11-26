@@ -28,6 +28,39 @@ export const DOUBAO_PROFILE = process.env.DOUBAO_PROFILE
   ?? 'C:/Users/wanghanhao/.temu-manager/userData/doubao';
 export const DOUBAO_PORT = Number(process.env.DOUBAO_CDP_PORT ?? 9225);
 
+/**
+ * CDP 的 HTTP 端点。
+ * 为什么不能写死 127.0.0.1：Chromium 的 --remote-debugging-port 在某些机器/版本上
+ * 只绑定了 IPv6（实测：127.0.0.1 返回连接失败，localhost / [::1] 正常），
+ * 写死 IPv4 就表现为「40 秒内未就绪」，而浏览器其实早就起来了。
+ * 所以这里记住「上次成功的 host」，首次两种都试。
+ */
+let cdpHost = null;
+const CDP_HOSTS = ['127.0.0.1', 'localhost'];
+
+/** 拼 CDP 地址（优先上次成功的 host） */
+function cdpBase() {
+  return `http://${cdpHost ?? CDP_HOSTS[0]}:${DOUBAO_PORT}`;
+}
+
+/** 带 host 兜底的 CDP 请求：失败就换下一个候选 host，成功则记住它 */
+async function cdpFetch(pathname, { timeoutMs = 0, init = {} } = {}) {
+  const hosts = cdpHost ? [cdpHost, ...CDP_HOSTS.filter((h) => h !== cdpHost)] : CDP_HOSTS;
+  let lastErr = null;
+  for (const h of hosts) {
+    try {
+      const opts = { ...init };
+      if (timeoutMs) opts.signal = AbortSignal.timeout(timeoutMs);
+      const res = await fetch(`http://${h}:${DOUBAO_PORT}${pathname}`, opts);
+      cdpHost = h;
+      return res;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error('CDP 不可达');
+}
+
 /** 豆包对话页（新对话） */
 export const DOUBAO_CHAT_URL = process.env.DOUBAO_URL ?? 'https://www.doubao.com/chat/';
 
@@ -64,7 +97,7 @@ let lastReleaseAt = 0;
 
 export async function cdpAlive() {
   try {
-    await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/version`, { signal: AbortSignal.timeout(1500) });
+    await cdpFetch('/json/version', { timeoutMs: 1500 });
     return true;
   } catch {
     return false;
@@ -107,7 +140,7 @@ export async function ensureDoubaoBrowser() {
  * 所以：优先豆包页面，其次空白页（可以拿来开新对话），最后才退而取第一个。
  */
 async function pickTarget() {
-  const list = await (await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/list`)).json();
+  const list = await (await cdpFetch('/json/list')).json();
   const pages = list.filter((t) => t.type === 'page');
   const chosen = pages.find((t) => String(t.url).includes('doubao.com'))
     ?? pages.find((t) => t.url === 'about:blank')
@@ -119,10 +152,10 @@ async function pickTarget() {
 /** 关掉攒下来的空白标签（只关 about:blank，不碰豆包页面） */
 export async function closeBlankTabs() {
   if (!(await cdpAlive())) return { closed: 0 };
-  const list = await (await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/list`)).json();
+  const list = await (await cdpFetch('/json/list')).json();
   const blanks = list.filter((t) => t.type === 'page' && t.url === 'about:blank');
   for (const t of blanks) {
-    await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/close/${t.id}`);
+    await cdpFetch(`/json/close/${t.id}`);
   }
   return { closed: blanks.length };
 }
@@ -179,7 +212,7 @@ export async function connect() {
 /** 关掉我们起的那个窗口（用浏览器级 Browser.close，不是杀进程） */
 export async function closeDoubaoBrowser() {
   if (!(await cdpAlive())) return { closed: false, reason: '豆包窗口本来就没开' };
-  const v = await (await fetch(`http://127.0.0.1:${DOUBAO_PORT}/json/version`)).json();
+  const v = await (await cdpFetch('/json/version')).json();
   const ws = new WebSocket(v.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
