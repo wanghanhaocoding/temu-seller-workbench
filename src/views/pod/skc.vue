@@ -131,10 +131,14 @@ async function submitAdd() {
     const r = await addSkcs(ids);
     addText.value = '';
     const parts = [];
-    if (r.added.length) parts.push(`新增待处理 ${r.added.length}`);
-    if (r.pending.length) parts.push(`没处理完 ${r.pending.length}`);
-    if (r.skipHandled.length) parts.push(`可跳过 ${r.skipHandled.length}（${r.skipHandled.map((x) => x.skcId).join('、')}）`);
-    addTip.value = { warn: !!(r.added.length || r.pending.length), text: parts.join('　') || '全部已处理过' };
+    if (r.added.length) parts.push(`新增 ${r.added.length} 个（要改图）`);
+    if (r.pending.length) parts.push(`已登记过 ${r.pending.length} 个（还没改完）`);
+    if (r.skipHandled.length) parts.push(`已改过 ${r.skipHandled.length} 个（可跳过）`);
+    const dup = r.pending.length + r.skipHandled.length;
+    addTip.value = {
+      warn: !!(r.added.length || r.pending.length),
+      text: (parts.join('，') || '全部已处理过') + (dup ? `　未重复登记` : ''),
+    };
     await load();
   } catch (e) {
     message.error('登记失败：' + (e?.message ?? e));

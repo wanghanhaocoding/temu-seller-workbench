@@ -55,7 +55,7 @@ import {
   renameBasePreset, moveBasePreset, SWAP_IN_DIR, exportToDesktop,
 } from './pattern-swap.mjs';
 import {
-  listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus, addSkcs,
+  listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus, addSkcs, normalizeSkc,
 } from './skc-ledger.mjs';
 import { planBatch as planSkcBatch, runBatch as runSkcBatch } from './skc-batch.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
@@ -1384,7 +1384,9 @@ const routes = {
    */
   async 'POST /api/skc-ledger/add'(_url, _params, body = {}) {
     const raw = Array.isArray(body.skcIds) ? body.skcIds : String(body.skcIds ?? '').split(/[\s,，;；]+/);
-    const ids = [...new Set(raw.map((x) => String(x ?? '').trim()).filter(Boolean))];
+    // 必须按规范化结果去重：带零宽字符/全角的编号肉眼一样但字符串不等，
+    // 不去重就会把同一个 SKC 当两个登记进去
+    const ids = [...new Set(raw.map((x) => normalizeSkc(x)).filter(Boolean))];
     if (!ids.length) throw new ApiError(400, '没有有效的 SKC');
     const r = addSkcs(ids);
     return {

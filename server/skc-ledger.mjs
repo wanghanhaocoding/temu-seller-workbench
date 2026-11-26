@@ -249,6 +249,26 @@ export function listLedger({ filter = 'all', q = '' } = {}) {
 }
 
 /**
+ * 规范化 SKC。
+ *
+ * 为什么必须做：从网页复制出来的编号经常带不可见字符 ——
+ * 零宽空格(​)、BOM(﻿)、全角数字、首尾空白。
+ * 它们肉眼完全看不出区别，但字符串比较不相等，于是同一个 SKC 会被当成新的登记第二遍，
+ * 台账里就出现两条一模一样的记录（实测：带 ​ 的会被判为新增）。
+ *
+ * @param {unknown} raw
+ * @returns {string} 规整后的 SKC，可能为空串
+ */
+export function normalizeSkc(raw) {
+  let v = String(raw ?? '');
+  // 全角 ASCII（数字/字母/常见符号）→ 半角：ＦＦ０１ 这种全角编号很常见
+  v = v.replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  v = v.replace(/　/g, ' ');       // 全角空格
+  v = v.replace(/[\s​-‍﻿]/g, ''); // 空白 + 零宽字符
+  return v.trim();
+}
+
+/**
  * 手动登记一个/一批 SKC（从卖家中心复制过来）。
  *
  * 存在的意义：自动登记只在「拉订单图」时发生，而实际场景是——
@@ -276,7 +296,7 @@ export function addSkcs(skcIds) {
 
   db.transaction(() => {
     for (const raw of list) {
-      const skc = String(raw ?? '').trim();
+      const skc = normalizeSkc(raw);
       if (!skc) continue;
       const hit = findOne.get(skc);
       if (hit) {
