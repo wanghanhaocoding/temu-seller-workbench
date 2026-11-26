@@ -1,5 +1,5 @@
 /**
- * 二店下架助手 · 弹窗逻辑
+ * Temu 下架助手 · 弹窗逻辑（不绑定店铺）
  *
  * 架构：popup 自己不发请求。它用 chrome.scripting.executeScript 把一个**自包含**的
  * fetch 函数注入当前 agentseller.temu.com 标签页，在页面上下文里发同源请求 ——
@@ -7,7 +7,7 @@
  * （与 server/session-manager.mjs「token 不离开浏览器」是同一条设计原则。）
  *
  * ⚠ chrome.scripting.executeScript 的 func 是**序列化函数源码**后注入的，
- *   不能闭包捕获模块里的任何变量。所以 fetchInPage / readMallId 必须完全自包含。
+ *   不能闭包捕获模块里的任何变量。所以 fetchInPage / readShopInfo 必须完全自包含。
  *
  * 安全语义（与工具「下架商品」任务一致，一条不减）：
  *   · 默认演练 —— 演练只展示将发送的报文，绝不调用下架接口
@@ -61,12 +61,25 @@ function fetchInPage(path, body) {
   });
 }
 
-/** 读当前页面的 mallid（仅用于展示「你在操作哪个店」，不参与请求） */
-function readMallId() {
-  try {
-    const m = /(?:^|;\s*)mallid=([^;]+)/.exec(document.cookie);
-    return m ? decodeURIComponent(m[1]) : null;
-  } catch { return null; }
+/**
+ * 读当前页面的店铺信息（**仅用于展示「你在操作哪个店」，不参与请求、不外传**）。
+ * 为什么要读店名：插件不绑定店铺，多店同时登录时最容易点错店，
+ * 只给一个 mallId 数字没人能立刻判断对错，能读到名字就读。
+ */
+function readShopInfo() {
+  const pick = (keys) => {
+    for (const k of keys) {
+      try {
+        const m = new RegExp('(?:^|;\s*)' + k + '=([^;]+)').exec(document.cookie);
+        if (m) { const v = decodeURIComponent(m[1]); if (v && v !== 'null' && v !== 'undefined') return v; }
+      } catch { /* 单个 key 读不了就试下一个 */ }
+    }
+    return null;
+  };
+  return {
+    mallId: pick(['mallid', 'mallId', 'MALLID']),
+    mallName: pick(['mallname', 'mallName', 'shopname', 'shopName', 'mall_name']),
+  };
 }
 
 /** 取当前标签页；不是卖家后台就返回 null（调用方据此禁用按钮） */
@@ -79,7 +92,7 @@ async function sellerTab() {
 /** 在页面里跑一次注入函数 */
 async function inPage(func, args) {
   const tab = await sellerTab();
-  if (!tab) throw new Error(`当前标签页不是 ${SELLER_HOST}。请先在卖家后台打开二店，再点这个插件。`);
+  if (!tab) throw new Error(`当前标签页不是 ${SELLER_HOST}。请先在卖家后台打开你要操作的店铺，再点这个插件。`);
   const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args });
   if (!res) throw new Error('注入失败：页面可能刚加载完，稍等两秒再试');
   return res.result;
@@ -96,7 +109,7 @@ async function checkEnv() {
   if (!tab) {
     tag.textContent = '未在卖家后台页面';
     tag.className = 'tag bad';
-    env.textContent = `请先在浏览器打开 https://${SELLER_HOST}/ 并登录二店，再点这个插件。`;
+    env.textContent = `请先在浏览器打开 https://${SELLER_HOST}/ 并登录要操作的店铺，再点这个插件。`;
     $('load').disabled = true;
     $('dry').disabled = true;
     $('real').disabled = true;
@@ -104,11 +117,24 @@ async function checkEnv() {
   }
   tag.textContent = '卖家后台已就绪';
   tag.className = 'tag ok';
-  let mall = null;
-  try { mall = await inPage(readMallId); } catch { /* 展示不了店名不阻塞功能 */ }
-  env.textContent = mall
-    ? `当前店铺 mallId=${mall}（请确认这是二店，不要在一店里点这个插件）`
-    : `已连上 ${SELLER_HOST}（读不到 mallid，请自行确认当前是二店）`;
+
+  let info = null;
+  try { info = await inPage(readShopInfo); } catch { /* 读不到不阻塞功能 */ }
+
+  // 同一浏览器开了多个卖家后台标签页时提示 —— 多店场景里最容易下错店
+  let tabNote = '';
+  try {
+    const tabs = await chrome.tabs.query({ url: `*://${SELLER_HOST}/*` });
+    if (tabs.length > 1) tabNote = `　⚠ 同时开了 ${tabs.length} 个卖家后台标签页，本插件只作用于当前标签页对应的店铺`;
+  } catch { /* 查不到标签页就算了 */ }
+
+  const who = info?.mallName
+    ? `${info.mallName}${info.mallId ? `（mallId=${info.mallId}）` : ''}`
+    : (info?.mallId ? `mallId=${info.mallId}` : null);
+
+  env.textContent = who
+    ? `当前店铺：${who}　操作前请确认这就是你要下架的那家店${tabNote}`
+    : `已连上 ${SELLER_HOST}（读不到店铺信息，请自行确认这是你要操作的店铺）${tabNote}`;
 }
 
 /* ── 加载在售商品 ──────────────────────────────────────────────────────── */

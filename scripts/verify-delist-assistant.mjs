@@ -269,7 +269,7 @@ ok('演练文案含 SPU / SKC 数 / 原因', /SPU 1/.test(pv) && /2 个在售 SK
 console.log('\n=== T8 源码级契约（注入函数必须自包含）===');
 const popupSrc = fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.js'), 'utf8');
 // chrome.scripting.executeScript 是序列化函数源码注入页面的，闭包捕获会直接 ReferenceError
-const injectFn = popupSrc.slice(popupSrc.indexOf('function fetchInPage'), popupSrc.indexOf('function readMallId'));
+const injectFn = popupSrc.slice(popupSrc.indexOf('function fetchInPage'), popupSrc.indexOf('function readShopInfo'));
 ok('注入函数不引用模块级常量（如 PAGE_SIZE / SELLER_HOST）', !/PAGE_SIZE|SELLER_HOST|BATCH_/.test(injectFn), injectFn.slice(0, 60));
 ok('注入函数自带 fetch 与 credentials:include', /fetch\(path/.test(injectFn) && /credentials:\s*'include'/.test(injectFn));
 ok('注入函数不打印也不落盘任何 cookie 原文', !/console\.log/.test(injectFn));

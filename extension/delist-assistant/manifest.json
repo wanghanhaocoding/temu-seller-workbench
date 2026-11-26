@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "二店下架助手",
-  "version": "0.1.0",
-  "description": "在 Temu 卖家后台直接批量下架商品（SPU 级）。默认演练，真下架需确认口令；请求在页面内同源发出，插件不持有登录态。",
+  "name": "Temu 下架助手",
+  "version": "0.2.0",
+  "description": "在任何 Temu 卖家后台按 SPU 批量下架商品。默认演练，真下架需确认口令；请求在页面内同源发出，插件不持有登录态，不绑定具体店铺。",
   "permissions": [
     "scripting",
     "tabs",
@@ -13,6 +13,6 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "二店下架助手"
+    "default_title": "Temu 下架助手"
   }
 }

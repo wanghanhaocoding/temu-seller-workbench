@@ -1,5 +1,5 @@
 /**
- * 二店下架助手 · 纯逻辑
+ * Temu 下架助手 · 纯逻辑（不绑定店铺，任意卖家后台可用）
  *
  * 为什么单独一个文件：弹窗 UI（popup.js，跑在浏览器里）和离线验证脚本
  * （scripts/verify-delist-assistant.mjs，跑在 Node 里）都要用同一套判定。
