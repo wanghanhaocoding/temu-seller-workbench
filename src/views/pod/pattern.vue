@@ -17,7 +17,7 @@
               <span class="hint">实拍场景图 —— 商品形态/褶皱/环境都来自它</span>
             </div>
             <div class="slot-body">
-              <img v-if="base.url" :src="base.url" alt="底图" />
+              <img v-if="base.url" :src="base.url" alt="底图" title="点击看大图" @click.stop="openPreview(base.url)" />
               <div v-else class="slot-empty">
                 点这里后 <b>Ctrl+V 粘贴</b>，或
                 <label class="pick">选择文件<input type="file" accept="image/*" @change="(e) => pickBase(e)" /></label>
@@ -31,15 +31,18 @@
 
           <!-- 默认底图：点一下直接当底图用，不用每次上传 -->
           <div class="preset-bar" :class="{ active: activeSlot === 'preset' }" @click="activeSlot = 'preset'">
-            <span class="hint">
-              默认底图<span class="muted">（点这里后 Ctrl+V 也能加；Ctrl+点击可多选底图）</span>
-              <b v-if="selectedFiles.length" class="multi-tip">已选 {{ selectedFiles.length }} 张底图 × {{ patterns.length }} 图案</b>
-            </span>
-            <label class="link preset-add" style="margin-left: auto" @click.stop>
-              + 上传底图
-              <input type="file" accept="image/*" style="display: none" @change="pickPresetFile" />
-            </label>
-            <span v-if="!presets.length" class="hint muted">（还没有：传一张底图后点「存为默认」）</span>
+            <div class="preset-head">
+              <span class="hint">
+                默认底图<span class="muted">Ctrl+V 可加 · Ctrl+点击多选</span>
+                <b v-if="selectedFiles.length" class="multi-tip">已选 {{ selectedFiles.length }} × {{ patterns.length }}</b>
+              </span>
+              <span v-if="!presets.length" class="hint muted">还没有：传一张底图后点「存为默认」</span>
+              <label class="link preset-add" @click.stop>
+                + 上传
+                <input type="file" accept="image/*" style="display: none" @change="pickPresetFile" />
+              </label>
+            </div>
+            <div class="preset-list">
             <div
               v-for="p in presets"
               :key="p.file"
@@ -49,7 +52,7 @@
               @click="onPresetClick(p, $event)"
             >
               <div class="preset-thumb">
-                <img :src="presetUrl(p.file)" :alt="p.name" />
+                <img :src="presetUrl(p.file)" :alt="p.name" title="双击看大图" @dblclick.stop="openPreview(presetUrl(p.file))" />
                 <a-dropdown :trigger="['click']" @click.stop>
                   <a v-if="p.tag" class="preset-tag" :class="{ hide: p.name.includes(p.tag) }" @click.stop>{{ p.tag }}</a>
                   <a v-else class="preset-tag empty" @click.stop>+标签</a>
@@ -81,6 +84,7 @@
                 @click.stop="startRename(p)"
               >{{ p.name }}</span>
             </div>
+            </div>
             <a
               v-if="base.name && !base.name.startsWith('preset-')"
               class="link"
@@ -103,7 +107,7 @@
             </div>
             <div class="pat-grid">
               <div v-for="p in patterns" :key="p.name" class="pat-card">
-                <img :src="p.url" :alt="p.name" />
+                <img :src="p.url" :alt="p.name" title="点击看大图" @click.stop="openPreview(p.url)" />
                 <span class="pat-del" title="移除" @click.stop="removePattern(p)">×</span>
               </div>
               <div v-if="!patterns.length" class="slot-empty pat-empty">
@@ -142,6 +146,10 @@
         <span v-if="err" class="fail">{{ err }}</span>
       </div>
     </a-card>
+
+    <a-modal v-model:open="previewOpen" :footer="null" width="76%" centered class="preview-modal">
+      <img v-if="previewUrl" :src="previewUrl" style="width: 100%; display: block;" />
+    </a-modal>
 
     <a-card v-if="items.length" size="small" title="进度">
       <div class="res-grid">
@@ -197,6 +205,14 @@ const err = ref('');
 const progress = reactive({ done: 0, total: 0 });
 
 const base = reactive({ name: '', url: '', width: null, height: null });
+/** 图片放大预览（底图/图案/预设双击都能看大图，省掉占屏面积） */
+const previewOpen = ref(false);
+const previewUrl = ref('');
+function openPreview(url) {
+  if (!url) return;
+  previewUrl.value = url;
+  previewOpen.value = true;
+}
 /** 图案：可多张（一张底图配多个印花 = 多 SKU） */
 const patterns = reactive([]);
 /** 出图结果队列（与 patterns 一一对应） */
@@ -596,11 +612,11 @@ onBeforeUnmount(() => {
 .slot-tag { font-size: 12px; padding: 1px 8px; border-radius: 4px; color: #fff; }
 .tag-base { background: #1677ff; }
 .tag-pattern { background: #722ed1; }
-.slot-body { height: 300px; display: flex; align-items: center; justify-content: center; background: #fafafa; border-radius: 6px; overflow: hidden; }
+.slot-body { height: 150px; display: flex; align-items: center; justify-content: center; background: #fafafa; border-radius: 6px; overflow: hidden; }
 .slot-body img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .slot-empty { font-size: 13px; color: #8c8c8c; }
-.pat-grid { min-height: 300px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; background: #fafafa; border-radius: 6px; padding: 8px; }
-.pat-card { position: relative; width: 96px; height: 96px; border-radius: 6px; overflow: hidden; border: 1px solid #eee; background: #fff; }
+.pat-grid { min-height: 150px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; background: #fafafa; border-radius: 6px; padding: 8px; }
+.pat-card { position: relative; width: 72px; height: 72px; border-radius: 6px; overflow: hidden; border: 1px solid #eee; background: #fff; }
 .pat-card img { width: 100%; height: 100%; object-fit: cover; }
 .pat-del { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; line-height: 14px; text-align: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; }
 .pat-empty { width: 100%; text-align: center; align-self: center; }
@@ -697,4 +713,18 @@ onBeforeUnmount(() => {
   cursor: text; color: #262626;
 }
 .preset-rename { width: 74px; font-size: 11px; }
+
+/* 输入框收窄：图片够看即可，点击可放大看全部 */
+.slot-body { padding: 4px; }
+.slot-body img { cursor: zoom-in; }
+.pat-card img { cursor: zoom-in; }
+.preset-thumb img { cursor: zoom-in; }
+
+/* 默认底图：标题与卡片分两行，避免卡片被挤到第二行 */
+.preset-bar { flex-direction: column; align-items: stretch; gap: 6px; }
+.preset-head { display: flex; align-items: center; gap: 8px; }
+.preset-head .preset-add { margin-left: auto; }
+.preset-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.preset-bar .muted { color: #bfbfbf; font-size: 11px; margin-left: 6px; }
+.preview-modal .ant-modal-body { padding: 0; }
 </style>
