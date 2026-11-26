@@ -329,7 +329,7 @@ async function loadPresets() {
     try {
       const last = localStorage.getItem(LAST_BASE_KEY);
       const hit = last && presets.value.find((p) => p.file === last);
-      if (hit) usePreset(hit);
+      if (hit) usePreset(hit, false); // 恢复不记使用次数，避免与 loadPresets 互相触发
     } catch { /* 同上 */ }
   } catch (e) {
     // 列表拿不到不该挡住主流程：套图仍然可以手动传底图
@@ -353,14 +353,21 @@ function onPresetClick(p, ev) {
   message.info(selectedFiles.length ? `已选 ${selectedFiles.length} 张底图` : '已取消多选');
 }
 
-function usePreset(p) {
+/**
+ * 设为当前底图。
+ * @param {boolean} recordUse 是否记一次使用。**自动恢复上次底图时必须传 false** ——
+ *   否则 loadPresets → usePreset → 记使用 → 再 loadPresets 会形成死循环（实测把日志刷爆）。
+ */
+function usePreset(p, recordUse = true) {
   // 注意：这里**不** revoke 旧 base.url —— 它可能是预设缩略图共用的 blob，
   // revoke 掉会让列表里那张图同时裂开。只管换引用。
   Object.assign(base, { name: p.file, url: presetUrl(p.file), width: p.width ?? null, height: p.height ?? null });
   // 记住这次选的底图：下次打开直接选中（复用场景下底图选择 = 0 次点击）
   try { localStorage.setItem(LAST_BASE_KEY, p.file); } catch { /* 隐私模式下写不了，忽略 */ }
-  // 使用计数只用于排序，失败不影响主流程
-  updateSwapPresetMeta(p.file, { touch: true }).then(loadPresets).catch(() => {});
+  if (!recordUse) return;
+  // 只上报计数，**不再回调 loadPresets**：排序已改为「星标 → 创建时间」，
+  // 使用次数不参与排序，没必要为它重新拉一次列表。
+  updateSwapPresetMeta(p.file, { touch: true }).catch(() => {});
 }
 
 /* 重命名：行内编辑，回车或失焦提交（比弹窗少一步） */
