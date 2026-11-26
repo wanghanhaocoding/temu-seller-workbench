@@ -13,6 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import crypto from 'node:crypto';
 
 import { generateOne } from './doubao-web.mjs';
@@ -65,6 +66,51 @@ export function swapOutputPath(file) {
   if (!p.startsWith(SWAP_OUT_DIR + path.sep)) throw new Error('非法文件名');
   if (!fs.existsSync(p)) throw new Error('找不到产物：' + file);
   return p;
+}
+
+/**
+ * 导出一批套图产物到桌面。
+ *
+ * 为什么要后端做：浏览器不允许网页指定保存路径（<a download> 只能落到默认下载目录），
+ * 而这个服务的进程在本机、有文件系统权限 —— 由 Node 直接写桌面才是真的"默认存到桌面"。
+ *
+ * 桌面路径必须探测：企业/个人环境常见三种（Desktop、OneDrive\Desktop、中文「桌面」），
+ * 写死 Desktop 在 OneDrive 开启的机器上会往一个不存在或不同步的目录里丢文件。
+ *
+ * @param {string[]} files 产物文件名（会经 basename 收口，防路径穿越）
+ * @returns {{dir:string, saved:{file:string,path:string}[], failed:{file:string,error:string}[]}}
+ */
+export function exportToDesktop(files) {
+  const list = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (!list.length) throw new Error('没有要导出的文件');
+
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, 'OneDrive', 'Desktop'),
+    path.join(home, 'Desktop'),
+    path.join(home, '桌面'),
+  ];
+  const dir = candidates.find((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } })
+    ?? path.join(home, 'Desktop');
+  fs.mkdirSync(dir, { recursive: true });
+
+  const saved = [];
+  const failed = [];
+  for (const f of list) {
+    try {
+      const src = swapOutputPath(f);
+      // 目标重名不覆盖：导出是给人的中间产物，静默覆盖会丢上一批
+      const ext = path.extname(path.basename(f));
+      const stem = path.basename(f, ext);
+      let target = path.join(dir, path.basename(f));
+      for (let i = 2; fs.existsSync(target); i += 1) target = path.join(dir, `${stem}-${i}${ext}`);
+      fs.copyFileSync(src, target);
+      saved.push({ file: path.basename(f), path: target });
+    } catch (e) {
+      failed.push({ file: String(f), error: e?.message ?? String(e) });
+    }
+  }
+  return { dir, saved, failed };
 }
 
 /**

@@ -820,3 +820,8 @@ export function uploadCollectedCarouselImage(file) {
 export function fetchCollectedCarouselImage(name) {
   return http.get('/api/collect/carousel-image', { params: { name }, responseType: 'blob' });
 }
+
+/** 把套图产物导出到桌面（服务端写文件；返回 { dir, saved, failed, count }） */
+export function exportSwapToDesktop(files) {
+  return http.post('/api/pattern-swap/export-desktop', { files }, { timeout: 120000 });
+}

@@ -142,6 +142,7 @@
           @click="retryFailed"
         >重试失败（{{ failedCount }}）
         </a-button>
+        <a-button v-if="doneItems.length" @click="exportAllToDesktop">全部存桌面（{{ doneItems.length }}）</a-button>
         <a-button v-if="doneItems.length" @click="sendAllToCutout">全部送入抠图（{{ doneItems.length }}）</a-button>
         <span v-if="err" class="fail">{{ err }}</span>
       </div>
@@ -169,6 +170,7 @@
             <span v-else-if="it.error" class="fail" :title="it.error">{{ it.error.slice(0, 40) }}</span>
           </div>
           <div class="res-actions">
+            <a-button v-if="it.url" size="small" type="link" @click="exportOne(it)">存桌面</a-button>
             <a-button v-if="it.url" size="small" type="link" @click="download(it)">下载</a-button>
             <a-button v-if="it.url" size="small" type="link" @click="sendOneToCutout(it)">送入抠图</a-button>
             <a-button v-if="it.status === 'failed'" size="small" type="link" @click="retryOne(it)">重试</a-button>
@@ -185,6 +187,7 @@ import { message } from 'ant-design-vue';
 import {
   uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
   fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, fetchSwapPresetImage, updateSwapPresetMeta,
+  exportSwapToDesktop,
   renameSwapPreset, moveSwapPreset,
 } from '@/api/temu';
 
@@ -566,6 +569,28 @@ async function retryFailed() {
   } finally {
     generating.value = false;
   }
+}
+
+/** 存到桌面：由服务端写文件（浏览器不能指定下载路径，只有服务端能真的落到桌面） */
+async function exportFiles(files) {
+  const list = (files ?? []).filter(Boolean);
+  if (!list.length) return;
+  try {
+    const r = await exportSwapToDesktop(list);
+    if (r.failed?.length) message.warning(`存桌面：成功 ${r.count} 张，失败 ${r.failed.length} 张（${r.failed[0].error}）`);
+    else message.success(`已存到桌面 ${r.count} 张 → ${r.dir}`);
+  } catch (e) {
+    message.error('存桌面失败：' + (e?.message ?? e));
+  }
+}
+
+function exportOne(it) {
+  if (!it?.file) return;
+  return exportFiles([it.file]);
+}
+
+function exportAllToDesktop() {
+  return exportFiles(doneItems.value.map((i) => i.file));
 }
 
 function download(it) {

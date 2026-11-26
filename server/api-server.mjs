@@ -52,7 +52,7 @@ import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYT
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
   listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
-  renameBasePreset, moveBasePreset, SWAP_IN_DIR,
+  renameBasePreset, moveBasePreset, SWAP_IN_DIR, exportToDesktop,
 } from './pattern-swap.mjs';
 import {
   listLedger as listSkcLedger, listSkus, ledgerStats, syncMissingAssets, setReplacedStatus,
@@ -1423,6 +1423,13 @@ const routes = {
   /** 删除默认底图（只认 preset- 前缀） */
   async 'POST /api/pattern-swap/presets/delete'(_url, _params, body = {}) {
     return deleteBasePreset(body.file);
+  },
+
+  /** 把套图产物导出到桌面（由服务端写文件，绕开浏览器不能指定下载路径的限制） */
+  async 'POST /api/pattern-swap/export-desktop'(_url, _params, body = {}) {
+    const files = Array.isArray(body.files) ? body.files : [];
+    const r = exportToDesktop(files);
+    return { ok: true, ...r, count: r.saved.length };
   },
 
   /** 套图产物复制进抠图收件目录（「套完直接抠」，不用手动搬文件） */
