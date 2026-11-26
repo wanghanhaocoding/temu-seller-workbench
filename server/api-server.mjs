@@ -3578,8 +3578,14 @@ async function uploadSwapImage(req, res, url, cors) {
 
 function streamSwapImage(res, url, cors) {
   try {
-    const content = fs.readFileSync(swapOutputPath(url.searchParams.get('file')));
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    const abs = swapOutputPath(url.searchParams.get('file'));
+    const content = fs.readFileSync(abs);
+    // 套图产物现在可能是 JPEG（压缩后），Content-Type 必须按扩展名给，
+    // 否则浏览器/下游会把它当 PNG 解析，个别场景直接显示裂图
+    const ext = String(abs).slice(String(abs).lastIndexOf('.')).toLowerCase();
+    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg'
+      : ext === '.webp' ? 'image/webp' : 'image/png';
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
     res.end(content);
   } catch (e) {
     json(res, 404, { ok: false, error: e?.message ?? '读取失败' }, cors);

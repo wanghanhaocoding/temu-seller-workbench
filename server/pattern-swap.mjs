@@ -19,6 +19,13 @@ import crypto from 'node:crypto';
 import { generateOne } from './doubao-web.mjs';
 import { readImageInfo } from './pod-image/imageinfo.mjs';
 
+/**
+ * sharp 是可选依赖：只是为了把 3~6MB 的 PNG 压到几百 KB（上传到平台时快得多）。
+ * 压缩失败/未安装时**必须原样保留 PNG** —— 因为图已经出了，重跑要花额度。
+ */
+let sharpLib = null;
+try { sharpLib = (await import('sharp')).default; } catch { /* 没装就跳过压缩 */ }
+
 export const SWAP_IN_DIR = process.env.PATTERN_SWAP_IN ? path.resolve(process.env.PATTERN_SWAP_IN) : path.resolve('data', 'pattern-swap', 'in');
 export const SWAP_OUT_DIR = process.env.PATTERN_SWAP_OUT ? path.resolve(process.env.PATTERN_SWAP_OUT) : path.resolve('data', 'pattern-swap', 'out');
 
@@ -118,6 +125,42 @@ export function exportToDesktop(files) {
  * @param {{baseName:string, patternName:string, prompt?:string, ratio?:string, onStep?:(s:string)=>void}} o
  * @returns {Promise<{ok:true, file:string, bytes:number, width:number, height:number, ms:number}>}
  */
+/** 超过这个体积才压：小图没必要二次编码（有损） */
+const COMPRESS_THRESHOLD_BYTES = 800 * 1024;
+/** 质量 88：实测 1536² 场景图约 500KB，纹理与文字边缘仍清晰 */
+const COMPRESS_QUALITY = 88;
+
+/**
+ * 把套图产物压成 JPEG（仅套图链路使用，抠图产物保持原样）。
+ *
+ * 为什么在套图而不是通用出图模块里做：抠图产物可能用于印刷/需要原画质，
+ * 全局压缩会静默降低那些图的质量。
+ *
+ * 任何异常都返回原文件 —— 图已经出了，压缩失败不该让整张图作废。
+ * @returns {{file:string, compressed:boolean, before?:number, after?:number}}
+ */
+async function maybeCompressSwapOut(absFile) {
+  if (!sharpLib) return { file: absFile, compressed: false };
+  let before = 0;
+  try {
+    before = fs.statSync(absFile).size;
+    if (before <= COMPRESS_THRESHOLD_BYTES) return { file: absFile, compressed: false, before };
+
+    const dst = absFile.replace(/\.[^.]+$/, '') + '.jpg';
+    await sharpLib(absFile).jpeg({ quality: COMPRESS_QUALITY, mozjpeg: true }).toFile(dst);
+    const after = fs.statSync(dst).size;
+    // 压完反而更大（极少见，如纯色图）：留原图更划算
+    if (after >= before) {
+      fs.unlinkSync(dst);
+      return { file: absFile, compressed: false, before };
+    }
+    fs.unlinkSync(absFile); // 原 PNG 不再保留，避免 out 目录翻倍
+    return { file: dst, compressed: true, before, after };
+  } catch {
+    return { file: absFile, compressed: false, before };
+  }
+}
+
 export async function generateSwap({ baseName, patternName, prompt, ratio = '自动', onStep } = {}) {
   const base = swapInputPath(baseName);
   const pattern = swapInputPath(patternName);
@@ -137,7 +180,11 @@ export async function generateSwap({ baseName, patternName, prompt, ratio = '自
     basename,
     onStep,
   });
-  const file = path.basename(r.file);
+  // 套图产物是实拍场景图，不需要透明通道，所以压成 JPEG：
+  // 豆包出的是 1536² PNG（实测 3.6~6.1MB），上传平台要等很久；
+  // JPEG q=88 同一张图约 500KB，肉眼几乎无差。
+  const compressed = await maybeCompressSwapOut(r.file);
+  const file = path.basename(compressed.file);
   const info = readImageInfo(path.join(SWAP_OUT_DIR, file));
   const bytes = fs.statSync(path.join(SWAP_OUT_DIR, file)).size;
   return { ok: true, file, bytes, width: info.width, height: info.height, ms: Date.now() - t0 };
@@ -159,8 +206,10 @@ export function sendOutputsToCutout(files = []) {
   for (const f of list) {
     const src = swapOutputPath(f);
     // 产物本身就带 swap- 前缀，别再叠一层（否则会变成 swap-swap-…）
-    const stem = path.basename(String(f), path.extname(String(f)));
-    let dst = path.join(CUTOUT_IN_DIR, stem + '.png');
+    // 扩展名必须沿用源文件：套图产物现在可能是 JPEG，硬写成 .png 会让抠图按 PNG 解析而失败
+    const ext = path.extname(String(f)) || '.png';
+    const stem = path.basename(String(f), ext);
+    let dst = path.join(CUTOUT_IN_DIR, stem + ext);
     let n = 1;
     while (fs.existsSync(dst)) dst = path.join(CUTOUT_IN_DIR, `${stem}-${n++}.png`);
     fs.copyFileSync(src, dst);
