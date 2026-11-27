@@ -99,6 +99,10 @@
             抠图任务：{{ task.running ? (task.pauseRequested ? '已暂停' : '运行中') : task.status }}｜{{ task.dryRun ? '演练' : '出图' }}｜
             <b class="pct">{{ taskPercent }}%</b>（{{ task.done }}/{{ task.total }}）
           </span>
+          <!-- 当前正在处理哪一张：后端 state.current 有值时才有内容，
+               暂停且手上没在跑的项时它会被清空，此时显示「已暂停」而不是「运行中」 -->
+          <span v-if="task.running && task.current" class="cur">当前：<b>{{ task.current }}</b></span>
+          <span v-else-if="task.running && task.pauseRequested" class="cur muted">当前无进行中的图（已暂停）</span>
           <!-- 暂停是「当前这一张跑完就停」，不打断豆包/Codex 中途；失败项可直接插队，不必等整批 -->
           <a-button v-if="task.running" size="small" :loading="pausing" @click="togglePause">
             {{ task.pauseRequested ? '继续' : '暂停' }}
@@ -274,7 +278,9 @@
             </div>
           </template>
           <template v-else-if="column.key === 'status'">
-            <a-tag :color="statusColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
+            <!-- 后端 items.status 不随任务推进变化，靠 task.current 认出「现在正在跑哪张」 -->
+            <a-tag v-if="isRunningRow(record)" color="processing">处理中</a-tag>
+            <a-tag v-else :color="statusColor(record.status)">{{ statusLabel(record.status) }}</a-tag>
             <a-tooltip v-if="record.audit && !record.audit.ok" :title="auditText(record)">
               <a-tag color="red" style="margin-top: 4px">自检不合格</a-tag>
             </a-tooltip>
@@ -762,6 +768,18 @@ const humanBytes = (n) => {
   return `${(n / 1048576).toFixed(1)}MB`;
 };
 const statusLabel = (s) => ({ pending: '待处理', processing: '处理中', done: '已完成', failed: '失败' }[s] ?? s);
+
+/**
+ * 这一行是不是任务当前正在处理的那张。
+ * 后端把「当前项」放在 task.current（item.label ?? item.key），
+ * 而列表行的 name 是文件名，两者可能带/不带扩展名，所以比主干。
+ */
+function isRunningRow(row) {
+  const cur = task.value?.current;
+  if (!task.value?.running || !cur) return false;
+  const stem = (v) => String(v ?? '').replace(/\.[^.]+$/, '');
+  return String(row.name) === String(cur) || stem(row.name) === stem(cur);
+}
 const statusColor = (s) => ({ pending: 'default', processing: 'blue', done: 'green', failed: 'red' }[s] ?? 'default');
 
 /* ── 结果缩略图：按需加载 + in-flight 去重 + 孤儿回收
@@ -1631,4 +1649,7 @@ onBeforeUnmount(() => {
   top: 12px;
   inset-inline-end: 16px;
 }
+
+.task-alert .cur { color: #0958d9; font-size: 12px; }
+.task-alert .cur.muted { color: #8c8c8c; }
 </style>
