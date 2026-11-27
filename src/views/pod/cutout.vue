@@ -739,6 +739,7 @@ const taskProgressStatus = computed(() => {
  */
 const nowTick = ref(Date.now());
 let tickTimer = null;
+let stateTimer = null;
 const elapsedText = computed(() => {
   const t = task.value;
   if (!t?.startedAt) return '';
@@ -746,9 +747,20 @@ const elapsedText = computed(() => {
   const s = Math.max(0, Math.round((end - Date.parse(t.startedAt)) / 1000));
   return s < 60 ? `已用 ${s} 秒` : `已用 ${Math.floor(s / 60)} 分 ${s % 60} 秒`;
 });
-watch(() => task.value?.running, (running) => {
+watch(() => task.value?.running, (running, was) => {
   if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
   if (running) tickTimer = setInterval(() => { nowTick.value = Date.now(); }, 1000);
+
+  // 任务跑起来就自动刷新列表：每抠完一张，产物缩略图和状态自动出现，
+  // 不用手点「立即检查」。8 秒一次 —— 单张 30~90 秒，再密只是空转。
+  if (stateTimer) { clearInterval(stateTimer); stateTimer = null; }
+  if (running) {
+    stateTimer = setInterval(() => { poll({ silent: true }); }, 8000);
+  } else if (was === true) {
+    // 只在「跑完」这一刻补一次，把最后一张的产物刷出来；
+    // 首次渲染（was === undefined）不重复拉，onMounted 已经拉过了
+    poll({ silent: true });
+  }
 }, { immediate: true });
 const columns = [
   { title: '原图', key: 'src', width: 90 },
@@ -1021,8 +1033,14 @@ function laterPoll(ms = 1500) {
   laterTimers.add(id);
 }
 
-async function poll() {
-  loading.value = true;
+/**
+ * 拉一次状态。
+ * @param {{silent?:boolean}} [opts] silent=true 用于任务运行中的自动刷新：
+ *   不点亮表格 loading（否则每 8 秒闪一次），失败也不弹错误（下一轮会重试）。
+ */
+async function poll(opts = {}) {
+  const silent = opts.silent === true;
+  if (!silent) loading.value = true;
   try {
     const st = await fetchCutoutState();
     items.value = st.items ?? [];
@@ -1051,9 +1069,9 @@ async function poll() {
       message.info(`发现 ${fresh.length} 张待处理（${fresh.slice(0, 2).map((i) => i.name).join('、')}${fresh.length > 2 ? ' 等' : ''}），点「开始抠图」处理`);
     }
   } catch (e) {
-    message.error('检查失败：' + e.message);
+    if (!silent) message.error('检查失败：' + e.message);
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
   }
 }
 
@@ -1470,6 +1488,7 @@ onBeforeUnmount(() => {
   for (const id of laterTimers) clearTimeout(id);
   laterTimers.clear();
   if (tickTimer) clearInterval(tickTimer);
+  if (stateTimer) { clearInterval(stateTimer); stateTimer = null; }
   revokeAllThumbs();
 });
 </script>
