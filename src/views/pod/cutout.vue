@@ -68,6 +68,21 @@
         <template v-else-if="pull.lastResult">上次拉取 {{ (pull.lastResult.at || '').slice(0, 19).replace('T', ' ') }}：订单 {{ pull.lastResult.orderCount }} 条 → 图 {{ pull.lastResult.imageCount }} 张（新下 {{ pull.lastResult.downloaded }}<template v-if="pull.lastResult.reused || pull.lastResult.present">，跳过 {{ (pull.lastResult.reused || 0) + (pull.lastResult.present || 0) }}：已有产物 {{ pull.lastResult.reused || 0 }} / 已有输入 {{ pull.lastResult.present || 0 }}</template><template v-if="pull.lastResult.failed">，失败 {{ pull.lastResult.failed }}</template>）</template>
         <template v-else>还没拉过；点「立即拉取待整理图片」试一次</template>
       </div>
+      <!-- 回填：抠图产物 → 淘金出海对应订单的生产图 -->
+      <a-space wrap style="margin-top: 8px">
+        <span>回填订单：</span>
+        <a-switch :checked="push.enabled" :disabled="push.corrupt" checked-children="自动回填" un-checked-children="不回填" @change="onPushEnabledChange" />
+        <a-button size="small" :loading="pushing" :disabled="pushing || push.running || !taojin.loggedIn" @click="runPush">立即补回填</a-button>
+        <a-tag v-if="push.boundCount" color="green">已回填 {{ push.boundCount }} 单</a-tag>
+        <a-tag v-if="push.failedCount" color="red">失败待重试 {{ push.failedCount }} 单</a-tag>
+        <a-tag v-if="push.gaveUpCount">失败已放弃 {{ push.gaveUpCount }} 单（需人工处理）</a-tag>
+        <span class="hint">出图后自动上传图库并绑到同 SKC 的「待整理」订单生产图；同 SKC 复用产物的新订单每分钟补一次；同一单只绑一次</span>
+      </a-space>
+      <div v-if="push.lastError || push.lastSummary || push.running" class="hint" style="margin-top: 6px">
+        <template v-if="push.running">正在回填…</template>
+        <template v-else-if="push.lastError">上次回填问题：{{ push.lastError }}</template>
+        <template v-else>上次回填 {{ (push.lastAt || '').slice(0, 19).replace('T', ' ') }}：{{ push.lastSummary }}</template>
+      </div>
     </a-card>
 
     <!-- 控制条：四态计数 + 立即检查 + 手动触发 -->
@@ -480,11 +495,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, h as hNode, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
+  saveCutoutPushSettings, runCutoutPush,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
   saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
   pauseTask, continueTask, requeueTask,
@@ -697,6 +713,9 @@ const doubaoLoading = ref(false);
 /** 图源（淘金出海「待整理」）状态：登录态 / 自动拉取开关与间隔 / 上次结果 */
 const taojin = reactive({ open: false, loggedIn: false, hint: null });
 const taojinLoading = ref(false);
+/** 回填淘金出海：开关 / 已回填单数 / 上次结果（随 poll 刷新） */
+const push = reactive({ enabled: false, corrupt: false, running: false, boundCount: 0, failedCount: 0, gaveUpCount: 0, lastAt: null, lastSummary: null, lastError: null });
+const pushing = ref(false);
 const pulling = ref(false);
 const pull = reactive({ enabled: true, intervalMinutes: 15, intervals: [5, 15, 30, 60], running: false, progress: null, lastAt: null, lastResult: null, lastError: null });
 const pullInterval = ref(15);
@@ -1053,6 +1072,7 @@ async function poll(opts = {}) {
       pullStatus.value = st.pull.orderStatus ?? pullStatus.value;
       pulling.value = !!st.pull.running;
     }
+    if (st.push) Object.assign(push, st.push);
     task.value = st.task ?? null;
     lastChecked.value = new Date().toLocaleTimeString();
     syncThumbs();
@@ -1404,6 +1424,62 @@ async function onPullStatusChange(v) {
     message.success('拉取状态已改为「' + ((pull.statusOptions || []).find((o) => o.value === v)?.label ?? v) + '」');
   } catch (e) {
     message.error('保存设置失败：' + e.message);
+  }
+}
+
+/* ── 回填淘金出海生产图 ─────────────────────────── */
+async function onPushEnabledChange(v) {
+  if (v) {
+    const ok = await new Promise((resolve) => Modal.confirm({
+      title: '开启自动回填？',
+      content: '开启后，每出一张图就会上传到淘金图库，并绑到同一 SKC 的「待整理」订单生产图（会写线上数据；同一单只绑一次）。',
+      okText: '开启',
+      cancelText: '取消',
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    }));
+    if (!ok) return;
+  }
+  try {
+    const r = await saveCutoutPushSettings({ enabled: v });
+    Object.assign(push, r?.state ?? { enabled: v });
+    message.success(v ? '已开启自动回填淘金（已有产物的待整理订单会在一分钟内补上）' : '已关闭自动回填淘金');
+  } catch (e) {
+    message.error('保存设置失败：' + e.message);
+  }
+}
+
+async function runPush() {
+  pushing.value = true;
+  try {
+    const plan = await runCutoutPush({ dryRun: true });
+    if (!plan?.orders) {
+      message.info('没有需要回填的订单（产物已有的待整理订单都绑过了）');
+      return;
+    }
+    const ok = await new Promise((resolve) => Modal.confirm({
+      title: `回填 ${plan.orders} 单？`,
+      content: hNode(
+        'div',
+        { style: 'white-space: pre-line; max-height: 50vh; overflow: auto' },
+        (plan.plan || []).map((p) => `SKC ${p.skc}：${p.orders.join('、')}`).join('\n'),
+      ),
+      okText: '回填',
+      cancelText: '取消',
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    }));
+    if (!ok) return;
+    // 只绑确认框里列出的这几单：确认期间新拉到/新出图的单不会被顺带绑上
+    const only = (plan.plan || []).flatMap((p) => p.keys || []);
+    const r = await runCutoutPush({ dryRun: false, only });
+    if (r?.state) Object.assign(push, r.state);
+    if (r?.ok) message.success(r.summary || '回填完成');
+    else message.warning('回填未全部成功：' + (r?.error ?? '未知原因'));
+  } catch (e) {
+    message.error('回填失败：' + e.message);
+  } finally {
+    pushing.value = false;
   }
 }
 

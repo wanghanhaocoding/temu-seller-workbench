@@ -63,6 +63,7 @@ import { loadCategoryOverrides, saveCategory } from './cutout-category-override.
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
+import { pushState, savePushConfig, sweepPush } from './cutout-upload-bridge.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
@@ -1239,6 +1240,20 @@ const routes = {
   /** 自动抠图设置：服务端自动触发开关 + 每轮上限 */
   async 'POST /api/cutout/auto/settings'(url, params, body = {}) {
     return { config: saveAutoConfig({ enabled: body?.enabled, maxPerCycle: body?.maxPerCycle }) };
+  },
+
+  /** 自动回填淘金开关：打开后出图即回填 + 拉单后/每分钟补回填（同一单只绑一次，台账去重） */
+  async 'POST /api/cutout/push/settings'(url, params, body = {}) {
+    return { config: savePushConfig({ enabled: body?.enabled }), state: pushState() };
+  },
+
+  /** 立即补回填：body.dryRun=true 只算会绑哪些单；默认真写入（不看开关，属于用户手动操作） */
+  async 'POST /api/cutout/push/run'(url, params, body = {}) {
+    // only：页面确认框里列出的那几单（orderId:productSkuId）。真写时只绑它们，确认后新冒出来的单不会被顺带绑上
+    const only = Array.isArray(body?.only) ? body.only.slice(0, 500).map(String) : undefined;
+    if (body?.dryRun !== true && only && !only.length) throw new ApiError(400, '确认清单为空');
+    const r = await sweepPush({ dryRun: body?.dryRun === true, reason: 'manual', only });
+    return { ...r, state: pushState() };
   },
 
   /* ── 自动抠图监控（本地收件目录，只读；不碰 Temu，没登录态也能看）─────── */
@@ -3176,6 +3191,7 @@ function cutoutState() {
     dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
     pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
     auto: autoState(),                 // 服务端自动抠图（页面关着也会跑）的开关/上次结果
+    push: pushState(),                 // 回填淘金出海生产图：开关/已回填单数/上次结果
     task: st.taskType === 'cutout' ? {
       running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
       total: st.total, done: st.done, ok: st.ok, skipped: st.skipped, failed: st.failed,

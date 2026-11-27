@@ -416,13 +416,15 @@ registerTask({
     } catch (e) {
       auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
     }
-    // 回填淘金：默认关闭。失败**不判任务失败** —— 图已经出了，重跑要花额度，
-    // 所以只把原因拼进消息让人看见（同自检的口径）。
+    // 回填淘金：默认关闭（任务选项 pushToTaojin=on 或页面上的「自动回填淘金」总开关）。
+    // **不在这里等回填**：实时查单 + 上传 + 绑定（最长 300s）会卡住整条抠图队列。
+    // 只排队，几秒后由回填桥在后台补（连续出图合并成一次），结果看页面「回填订单」那一行。
     let pushNote = '';
-    if (cfg.pushToTaojin) {
+    const bridge = await import('./cutout-upload-bridge.mjs').catch(() => null);
+    if (bridge && (cfg.pushToTaojin || bridge.isPushEnabled())) {
       try {
-        const { pushCutoutToTaojin, summarize } = await import('./cutout-upload-bridge.mjs');
-        pushNote = ' ｜ 淘金回填：' + summarize(await pushCutoutToTaojin({ outFile }));
+        bridge.scheduleSweep({ force: cfg.pushToTaojin, inputDir: cfg.inputDir, outDir: cfg.outDir });
+        pushNote = ' ｜ 淘金回填：已排队（几秒内后台回填）';
       } catch (e) {
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }

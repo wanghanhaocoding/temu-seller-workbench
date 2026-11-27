@@ -22,6 +22,7 @@ import { ORDER_STATUS, PENDING_STATUS } from './taojin-client.mjs';
 import { taojinStatus, ensureTaojinBrowser, connect, TAOJIN_ORDER_URL } from './taojin-web.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR } from './cutout-task.mjs';
 import { recordSkcPulled, skcRegistrySummary } from './cutout-skc.mjs';
+import { sweepPush } from './cutout-upload-bridge.mjs';
 
 /** 配置文件。CUTOUT_PULL_CONFIG 可覆盖路径（与 TEMU_DB_PATH / AI_CONFIG_PATH 同一个理由：
  *  验证脚本必须能把配置写到临时文件，否则一跑就把使用者真实的开关/间隔改掉）。 */
@@ -171,6 +172,8 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
     state.lastResult = result;
     state.lastError = null;
     persist();
+    // 拉到的新订单里，SKC 已有产物的不会再抠 —— 立刻补回填（开关关着就不动；不阻塞拉取返回）
+    sweepPush({ dryRun: false, requireEnabled: true, reason: 'pull' }).catch(() => { /* 台账里已记录 */ });
     step(`完成：订单 ${result.orderCount} 条 → 图 ${result.imageCount} 张（新下 ${result.downloaded}，跳过 ${result.reused + result.present}：已有产物 ${result.reused} / 已有输入 ${result.present}）`);
     return { ok: true, ...result };
   } catch (e) {

@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { callApi } from './taojin-web.mjs';
 
 const EXT_TO_CONTENT_TYPE = new Map([
@@ -34,20 +35,20 @@ async function readLocalImage(localPath) {
   try {
     stats = await fs.promises.stat(absPath);
   } catch (err) {
-    throw new Error(`图片文件不存在或无法访问: ${absPath} (${err.code || err.message})`);
+    throw new Error(`图片文件不存在或无法访问: ${path.basename(absPath)} (${err.code || 'stat 失败'})`);
   }
 
   if (stats.isDirectory()) {
-    throw new Error(`目标路径是目录而非图片文件: ${absPath}`);
+    throw new Error(`目标路径是目录而非图片文件: ${path.basename(absPath)}`);
   }
   if (!stats.isFile()) {
-    throw new Error(`目标路径不是普通文件: ${absPath}`);
+    throw new Error(`目标路径不是普通文件: ${path.basename(absPath)}`);
   }
 
   const ext = path.extname(absPath).toLowerCase();
   const contentType = EXT_TO_CONTENT_TYPE.get(ext);
   if (!contentType) {
-    throw new Error(`不支持的图片格式「${ext || '无扩展名'}」，仅支持 .png/.jpg/.jpeg: ${absPath}`);
+    throw new Error(`不支持的图片格式「${ext || '无扩展名'}」，仅支持 .png/.jpg/.jpeg: ${path.basename(absPath)}`);
   }
 
   // 以实际读入的 Buffer 长度作为 fileSize，避免 stat 与读取之间文件变动导致 OSS 签名/登记不一致
@@ -80,32 +81,51 @@ async function putToOss(uploadUrl, headers, buffer, contentType) {
   }
 }
 
-/** 上传本地图片到淘金图库；返回 { fileId, objectKey, fileUrl } */
-export async function uploadImage(localPath, { sceneCode = 'GOODS_IMAGE' } = {}) {
+/** 请求号 / 条目号：前端用的是随机串，这里同样只要求唯一 */
+function requestNo() {
+  return `${Date.now()}-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+
+/**
+ * 上传本地图片到淘金**图库**；返回 { galleryImageId, fileId(=galleryImageId，兼容旧调用), objectKey, fileUrl, pictureNo }
+ *
+ * 链路照淘金前端 OrderWorkbenchView「上传生产图」的写法（2026-11-27 从线上 JS 核对）：
+ *   1. POST /merchant/gallery/uploads  {requestNo, targetFolderId, usage:'GALLERY', items:[{clientItemNo, originalFileName, fileSize, contentType}]}
+ *      → {allowed, items:[{clientItemNo, galleryImageId, objectKey, uploadUrl, headers}]}
+ *   2. PUT uploadUrl（原样带 headers）
+ *   3. POST /merchant/gallery/uploads/confirm {galleryImageIds} → {items:[{galleryImageId, success, errorMessage}]}
+ *
+ * ⚠ 以前走的是 /common/file/upload-token + /common/file/confirm（通用附件），拿到的是 fileId，
+ *   不是图库图片 ID —— 绑生产图时上游回「图库图片已删除或不可用」。
+ */
+export async function uploadImage(localPath, { targetFolderId = 0 } = {}) {
   const { fileName, fileSize, contentType, buffer } = await readLocalImage(localPath);
 
-  // 第 1 步：向淘金申请 OSS 预签名上传票据
-  const basePayload = { fileName, fileSize, contentType, sceneCode };
-  const ticket = await callApi('/common/file/upload-token', basePayload);
-  if (!ticket?.uploadUrl || ticket.fileId == null || !ticket.objectKey) {
-    throw new Error('获取上传票据失败：上游缺少 uploadUrl / fileId / objectKey');
+  const clientItemNo = requestNo();
+  const ticket = await callApi('/merchant/gallery/uploads', {
+    requestNo: requestNo(),
+    targetFolderId,
+    usage: 'GALLERY',
+    items: [{ clientItemNo, originalFileName: fileName, fileSize, contentType }],
+  });
+  if (ticket?.allowed === false) throw new Error('淘金图库空间不足');
+  const item = (ticket?.items ?? []).find((i) => i?.clientItemNo === clientItemNo) ?? ticket?.items?.[0];
+  if (!item?.uploadUrl || item.galleryImageId == null) {
+    throw new Error('申请图库上传失败：上游缺少 uploadUrl / galleryImageId');
   }
 
-  // 第 2 步：直接把图片二进制 PUT 到 OSS
-  await putToOss(ticket.uploadUrl, ticket.headers, buffer, contentType);
+  await putToOss(item.uploadUrl, item.headers, buffer, contentType);
 
-  // 第 3 步：确认登记；不调用此接口则文件停留在裸存储态，不会进入淘金图库
-  // 契约要求前四个字段与第 1 步完全一致，再补上票据返回的 fileId 与 objectKey
-  const confirmed = await callApi('/common/file/confirm', {
-    ...basePayload,
-    fileId: ticket.fileId,
-    objectKey: ticket.objectKey,
-  });
+  const confirmed = await callApi('/merchant/gallery/uploads/confirm', { galleryImageIds: [item.galleryImageId] });
+  const c = (confirmed?.items ?? []).find((i) => String(i?.galleryImageId) === String(item.galleryImageId));
+  if (!c?.success) throw new Error(`图库确认失败：${c?.errorMessage ?? '上游未返回成功'}`);
 
   return {
-    fileId: confirmed?.fileId ?? ticket.fileId,
-    objectKey: confirmed?.objectKey ?? ticket.objectKey,
-    fileUrl: confirmed?.fileUrl,
+    galleryImageId: item.galleryImageId,
+    fileId: item.galleryImageId,
+    objectKey: item.objectKey ?? null,
+    fileUrl: c.imageUrl ?? c.fileUrl ?? null,
+    pictureNo: c.pictureNo ?? null,
   };
 }
 
@@ -143,8 +163,9 @@ export async function bindProductionImages({ orderId, productSkuId, galleryImage
         '/order/temu/merchant/production-files/from-gallery',
         {
           orderId,
-          productSkuId,
+          productSkuId: Number(productSkuId),
           galleryImageIds: batch,
+          reason: '从图库选择生产图',   // 淘金前端同一接口带的就是这句
         },
         { timeoutMs: BIND_TIMEOUT_MS },
       );
@@ -182,8 +203,8 @@ export async function bindProductionImages({ orderId, productSkuId, galleryImage
 }
 
 /** 一步到位：本地图片 → 图库 → 绑到订单；返回 { upload, bind } */
-export async function uploadAndBind({ localPath, orderId, productSkuId, sceneCode } = {}) {
-  const upload = await uploadImage(localPath, { sceneCode });
+export async function uploadAndBind({ localPath, orderId, productSkuId } = {}) {
+  const upload = await uploadImage(localPath);
   const bind = await bindProductionImages({
     orderId,
     productSkuId,

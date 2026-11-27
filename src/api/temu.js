@@ -720,6 +720,16 @@ export function saveCutoutAutoSettings(body) {
   return http.post('/api/cutout/auto/settings', body);
 }
 
+/** 自动回填淘金出海（生产图）开关 */
+export function saveCutoutPushSettings(body) {
+  return http.post('/api/cutout/push/settings', body);
+}
+
+/** 立即补回填：{ dryRun: true } 只演练。逐单绑定较慢，给足超时 */
+export function runCutoutPush(body = {}) {
+  return http.post('/api/cutout/push/run', body, { timeout: 15 * 60 * 1000 });
+}
+
 /** 打开淘金出海窗口并停在订单页（登录一次用） */
 export function openTaojinLogin() {
   return http.post('/api/cutout/pull/open-login', {}, { timeout: 60000 });

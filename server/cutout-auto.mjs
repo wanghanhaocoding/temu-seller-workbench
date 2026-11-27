@@ -20,6 +20,7 @@ import path from 'node:path';
 import { startTask, getTaskStatus } from './task-runner.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR, DEFAULT_PROMPT_DIR, IMAGE_EXTS } from './cutout-task.mjs';
 import { doubaoStatus } from './doubao-web.mjs';
+import { sweepPush } from './cutout-upload-bridge.mjs';
 
 /** 配置文件。CUTOUT_AUTO_CONFIG 可覆盖路径（测试隔离用，同 TEMU_DB_PATH 的理由） */
 export const AUTO_CONFIG_FILE = process.env.CUTOUT_AUTO_CONFIG
@@ -204,7 +205,13 @@ export function startAutoScheduler() {
   if (timer) return;
   timer = setInterval(() => {
     // plan 里已含 enabled / busy / cooldown / 有无待处理 的全部判断
-    runAutoCut({ reason: 'schedule' }).catch(() => { /* runAutoCut 内部已记录 */ });
+    runAutoCut({ reason: 'schedule' })
+      .catch(() => { /* runAutoCut 内部已记录 */ })
+      // 补回填：同 SKC 复用产物的新订单不会再抠，出图时回填覆盖不到，靠这里每轮补一次。
+      // 与自动抠图开关无关，只看「自动回填淘金」开关；没有待补的单时不发任何请求。
+      .finally(() => {
+        sweepPush({ dryRun: false, requireEnabled: true, reason: 'schedule' }).catch(() => { /* 台账里已记录 */ });
+      });
   }, 60 * 1000);
   timer.unref?.();
 }
