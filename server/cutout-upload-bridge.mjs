@@ -328,7 +328,14 @@ export async function pushCutoutToTaojin({
       try {
         const u = await uploadImage(abs);
         galleryImageId = u.galleryImageId ?? u.fileId;
-        updateLedger((l) => { l.uploads[skc] = { galleryImageId, outMtimeMs: mtimeMs, at: now() }; });
+        updateLedger((l) => {
+          l.uploads[skc] = {
+            galleryImageId, outMtimeMs: mtimeMs, at: now(),
+            // 记下实际传了什么，方便核对图库占用（转 JPG 前后体积）
+            contentType: u.contentType ?? null, bytes: u.fileSize ?? null, originalBytes: u.originalSize ?? null,
+            converted: !!u.converted, note: u.convertNote ?? null,
+          };
+        });
       } catch (e) {
         const error = `上传图库失败：${cleanErr(e)}`;
         for (const t of todo) fail(t, error);

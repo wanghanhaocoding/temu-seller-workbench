@@ -8,6 +8,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { callApi } from './taojin-web.mjs';
 
+/*
+ * 上传前转 JPG（省淘金图库空间：实测 PNG 3.4MB/张 → JPG95 约 1MB/张，分辨率不变）。
+ * sharp 是可选依赖（同 pattern-swap.mjs）：没装、转码失败、转完反而更大 → 一律原样传，不影响回填。
+ * TAOJIN_UPLOAD_JPEG=off 可整体关掉。只转内存里的副本，本机原图不动。
+ */
+let sharpLib = null;
+try { sharpLib = (await import('sharp')).default; } catch { /* 没装就原样传 */ }
+export const UPLOAD_JPEG_QUALITY = 95;
+const UPLOAD_JPEG_DEFAULT = process.env.TAOJIN_UPLOAD_JPEG !== 'off';
+
 const EXT_TO_CONTENT_TYPE = new Map([
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
@@ -98,15 +108,95 @@ function requestNo() {
  * ⚠ 以前走的是 /common/file/upload-token + /common/file/confirm（通用附件），拿到的是 fileId，
  *   不是图库图片 ID —— 绑生产图时上游回「图库图片已删除或不可用」。
  */
-export async function uploadImage(localPath, { targetFolderId = 0 } = {}) {
-  const { fileName, fileSize, contentType, buffer } = await readLocalImage(localPath);
+/**
+ * 读本地图片并按需转成 JPG（质量 95、4:4:4 不降色度、透明处铺白）。
+ * 返回 readLocalImage 的字段 + { converted, originalSize, originalContentType, convertNote }。
+ */
+/**
+ * 读图片像素宽高（淘金图库「分辨率」就靠上传登记时带的 width/height —— 网页上传会量，不带就显示「分辨率未知」）。
+ * 优先 sharp；没装就直接解析 PNG IHDR / JPEG SOF 头。读不出返回 null（不带这两个字段，与旧行为一致）。
+ */
+export async function imageSizeOf(buffer) {
+  if (sharpLib) {
+    try {
+      const m = await sharpLib(buffer).metadata();
+      if (m.width > 0 && m.height > 0) return { width: m.width, height: m.height };
+    } catch { /* 落到手工解析 */ }
+  }
+  return headerSizeOf(buffer);
+}
+
+function headerSizeOf(b) {
+  if (!Buffer.isBuffer(b) || b.length < 24) return null;
+  // PNG：8 字节签名 + IHDR（宽高在 16..24）
+  if (b.readUInt32BE(0) === 0x89504e47 && b.toString('ascii', 12, 16) === 'IHDR') {
+    const width = b.readUInt32BE(16);
+    const height = b.readUInt32BE(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  // JPEG：扫段，取 SOF0..SOF15（除 DHT C4 / JPG C8 / DAC CC）
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i += 1; continue; }
+      const mk = b[i + 1];
+      if (mk === 0xd8 || mk === 0x01 || (mk >= 0xd0 && mk <= 0xd7) || mk === 0xff) { i += mk === 0xff ? 1 : 2; continue; }
+      const len = b.readUInt16BE(i + 2);
+      if (mk >= 0xc0 && mk <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mk)) {
+        const height = b.readUInt16BE(i + 5);
+        const width = b.readUInt16BE(i + 7);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      if (mk === 0xda || len < 2) break;
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+export async function prepareUploadImage(localPath, { jpeg = UPLOAD_JPEG_DEFAULT } = {}) {
+  const prepared = await convertUploadImage(localPath, { jpeg });
+  // 宽高按**最终要传的那份字节**量（转 JPG 不改像素，但以实际上传内容为准）
+  const size = await imageSizeOf(prepared.buffer);
+  return { ...prepared, width: size?.width ?? null, height: size?.height ?? null };
+}
+
+async function convertUploadImage(localPath, { jpeg }) {
+  const img = await readLocalImage(localPath);
+  const base = { ...img, converted: false, originalSize: img.fileSize, originalContentType: img.contentType, convertNote: null };
+  if (!jpeg) return { ...base, convertNote: '已关闭转 JPG' };
+  if (img.contentType === 'image/jpeg') return { ...base, convertNote: '本来就是 JPG' };
+  if (!sharpLib) return { ...base, convertNote: '未安装 sharp，原样上传' };
+  try {
+    const out = await sharpLib(img.buffer)
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: UPLOAD_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true })
+      .toBuffer();
+    if (out.length >= img.fileSize) return { ...base, convertNote: '转 JPG 后不更小，原样上传' };
+    return {
+      ...base,
+      buffer: out,
+      fileSize: out.length,
+      contentType: 'image/jpeg',
+      fileName: path.basename(img.fileName, path.extname(img.fileName)) + '.jpg',
+      converted: true,
+    };
+  } catch (e) {
+    return { ...base, convertNote: `转 JPG 失败，原样上传：${String(e?.message ?? e).slice(0, 120)}` };
+  }
+}
+
+export async function uploadImage(localPath, { targetFolderId = 0, jpeg } = {}) {
+  const prepared = await prepareUploadImage(localPath, { jpeg });
+  const { fileName, fileSize, contentType, buffer, width, height } = prepared;
 
   const clientItemNo = requestNo();
   const ticket = await callApi('/merchant/gallery/uploads', {
     requestNo: requestNo(),
     targetFolderId,
     usage: 'GALLERY',
-    items: [{ clientItemNo, originalFileName: fileName, fileSize, contentType }],
+    // width/height 与淘金网页 GalleryView 上传同口径（量不出就不带，同网页的 `||void 0`）
+    items: [{ clientItemNo, originalFileName: fileName, fileSize, contentType, width: width || undefined, height: height || undefined }],
   });
   if (ticket?.allowed === false) throw new Error('淘金图库空间不足');
   const item = (ticket?.items ?? []).find((i) => i?.clientItemNo === clientItemNo) ?? ticket?.items?.[0];
@@ -126,6 +216,14 @@ export async function uploadImage(localPath, { targetFolderId = 0 } = {}) {
     objectKey: item.objectKey ?? null,
     fileUrl: c.imageUrl ?? c.fileUrl ?? null,
     pictureNo: c.pictureNo ?? null,
+    fileName,
+    contentType,
+    fileSize,
+    width,
+    height,
+    originalSize: prepared.originalSize,
+    converted: prepared.converted,
+    convertNote: prepared.convertNote,
   };
 }
 
