@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "淘金出海 · 推送前核对",
+  "version": "0.1.0",
+  "description": "在淘金出海订单页右下角加「推送前核对」按钮：把待推送订单的商品原图和已绑生产图并排核对。只读，不改淘金数据。",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://taojinchuhai.cn/*",
+        "https://*.taojinchuhai.cn/*"
+      ],
+      "js": [
+        "panel.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

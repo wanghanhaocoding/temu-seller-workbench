@@ -64,6 +64,7 @@ import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './d
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
 import { pushState, savePushConfig, sweepPush } from './cutout-upload-bridge.mjs';
+import { startCompareInjector } from './taojin-compare.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
@@ -3787,4 +3788,5 @@ server.listen(PORT, HOST, () => {
   startPullScheduler();
   // 服务端自动抠图：收件目录有待处理的图就自动跑（先演练后真执行）
   startAutoScheduler();
+  startCompareInjector();   // 淘金专用窗口：注入「推送前核对」面板（只读，不写淘金数据）
 });
