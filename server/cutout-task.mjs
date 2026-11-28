@@ -403,7 +403,14 @@ registerTask({
     savePrompt(absOut, absPromptDir, basename, prompt);
 
     // 落盘后当场转 JPG95（老板 2026-11-28）：成功则产物是 <主干>.jpg、原 PNG 删掉；失败保留原图，不判失败
-    const rawFile = r?.file ? path.resolve(r.file) : (outputFileFor(absOut, basename) ?? path.join(absOut, `${basename}.png`));
+    // 通道返回形状不一：豆包是 { file }，火山方舟是 { files: [{ file }] }。两种都取不到时才退回磁盘查找 ——
+    // 且必须取**最新**那份：按 .jpg 优先找会拿到上一轮的旧 JPG，再把刚出的新 PNG 当旧文件删掉。
+    const reported = r?.file ?? r?.files?.[0]?.file ?? null;
+    const newest = () => ['.png', '.jpg', '.jpeg', '.webp']
+      .map((e) => path.join(absOut, `${basename}${e}`))
+      .filter((p) => fs.existsSync(p))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
+    const rawFile = reported ? path.resolve(reported) : (newest() ?? path.join(absOut, `${basename}.png`));
     const fin = await finalizeOutput(rawFile);
     const outFile = fin.file;
     const bytes = fin.converted ? fin.bytesAfter : (r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null));

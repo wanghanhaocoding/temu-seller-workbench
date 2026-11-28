@@ -45,6 +45,8 @@ process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
+// 自检落盘也必须隔离：出图后的 recordAudit 与 auditDir 都会写它，不隔离就会改写/清空真实 data/cutout/audit.json
+process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');
 process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');
