@@ -17,7 +17,7 @@
 | [`docs/FEATURES-OUR-TOOL.md`](docs/FEATURES-OUR-TOOL.md) | **核心手册（唯一入口，八篇合一）**：架构与访问控制、22 个任务的功能清单、139 条 API 一览、使用手册（怎么用）、手动验证、自动抠图操作与方案、采集详情落地、开发踩坑、竞品（淘金出海）拆解与复刻对照、第三方工具调研 |
 | [`docs/contracts/`](docs/contracts/) | **契约与对齐结论（证据链）**：`endpoints.md`（竞品端点点集 A–E 五表）、`task-services.md`（队列语义）、`stuck-items.md`（不可闭环项）、`ALIGNMENT-VERDICT.md`（对齐裁决）、`logs-comparison.md`（日志对照）。`scripts/verify-contract-alignment.mjs` 按这些文件的锚点断言 |
 | [`docs/research/`](docs/research/) | 逆向研究原始材料：`temu-seller-api.md`（接口清单）、`login-mechanism.md`（登录机制）、`PUBLISH_VERDICT.md`、`STOCK-PRICE-FINDINGS.md`、`knowledge-base.md`、`PROXY-ISOLATION.md`（IP 隔离/代理池：竞品做法、我方实现、未做项） |
-| [`docs/COLLECT-REMIGRATE-RUNBOOK.md`](docs/COLLECT-REMIGRATE-RUNBOOK.md) | **采集箱「删库 → 重迁移」Runbook（待执行）**：执行前三确认、备份与基线固化、精确到表的删除范围（**保留 `collect_templates`**）、重迁移命令、10 项验收口径、回滚与失败止损 |
+| [`docs/COLLECT-REMIGRATE-RUNBOOK.md`](docs/COLLECT-REMIGRATE-RUNBOOK.md) | **采集箱「删库 → 重迁移」Runbook（待执行，需重新决定）**：11-28 复核（URL 理由已不成立、原整表删会误删 299 行）、执行前四确认、备份与基线固化、精确到行的删除范围（**只删迁移·页签行，保留自采行 / 早期导入行 / `collect_templates`**）、重迁移命令、11 项验收口径、回滚与失败止损 |
 
 ---
 
