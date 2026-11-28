@@ -21,6 +21,7 @@ import { startTask, getTaskStatus } from './task-runner.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR, DEFAULT_PROMPT_DIR, IMAGE_EXTS } from './cutout-task.mjs';
 import { doubaoStatus } from './doubao-web.mjs';
 import { sweepPush } from './cutout-upload-bridge.mjs';
+import { outputNameIn } from './cutout-output.mjs';
 
 /** 配置文件。CUTOUT_AUTO_CONFIG 可覆盖路径（测试隔离用，同 TEMU_DB_PATH 的理由） */
 export const AUTO_CONFIG_FILE = process.env.CUTOUT_AUTO_CONFIG
@@ -87,7 +88,7 @@ export function saveAutoConfig({ enabled, maxPerCycle } = {}) {
   return next;
 }
 
-/** 收件目录里「还没有产物」的图（与 api-server 的四态口径一致：out/<主干>.png 存在即已完成） */
+/** 收件目录里「还没有产物」的图（与 api-server 的四态口径一致：out/<主干>.jpg 或 .png 存在即已完成） */
 export function pendingImages({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR } = {}) {
   const inAbs = path.resolve(inputDir);
   const outAbs = path.resolve(outDir);
@@ -98,7 +99,7 @@ export function pendingImages({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_
     .map((e) => e.name)
     .filter((name) => {
       const stem = path.basename(name, path.extname(name));
-      return !outFiles.includes(`${stem}.png`);
+      return !outputNameIn(outFiles, stem);
     })
     .sort();
 }

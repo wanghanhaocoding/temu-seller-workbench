@@ -548,8 +548,47 @@ try {
   // 于是「已抠过」永远判不出来、每轮都重拉。两个目录必须分开看。
   assertOk('跨次跳过：产物目录不传 = 退回收件目录（语义明确，不猜）', skcFilesIn(skcIn, null, 991).product === null, JSON.stringify(skcFilesIn(skcIn, null, 991)));
   assertOk('跨次跳过：目录不存在不炸', JSON.stringify(skcFilesIn(path.join(skcIn, 'nope'), skcOut, 991).input) === 'null');
+  // JPG 产物（老板 2026-11-28：产物改存 JPG95）：产物目录分开时 <id>.jpg 算产物，且优先于 .png
+  fs.rmSync(path.join(skcOut, 'SKC991.png'));
+  fs.writeFileSync(path.join(skcOut, '991.jpg'), 'x');
+  assertOk('跨次跳过：JPG 产物同样认', skcFilesIn(skcIn, skcOut, 991).product === '991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  fs.writeFileSync(path.join(skcOut, '991.png'), 'x');
+  assertOk('跨次跳过：同 SKC .jpg/.png 都在 → 报 .jpg', skcFilesIn(skcIn, skcOut, 991).product === '991.jpg', JSON.stringify(skcFilesIn(skcIn, skcOut, 991)));
+  // 同目录时拉下来的 <id>.jpg 原图不能被当成产物
+  fs.writeFileSync(path.join(skcIn, '991.jpg'), 'x');
+  assertOk('跨次跳过：同目录的 .jpg 原图不算产物', skcFilesIn(skcIn, null, 991).product === null && skcFilesIn(skcIn, null, 991).input !== null, JSON.stringify(skcFilesIn(skcIn, null, 991)));
   fs.rmSync(skcIn, { recursive: true, force: true });
   fs.rmSync(skcOut, { recursive: true, force: true });
+
+  // ── 产物格式（cutout-output.mjs）：PNG → JPG95、清旧格式、两种都能自检 ──
+  {
+    const out = await import('../server/cutout-output.mjs');
+    const audit = await import('../server/cutout-audit.mjs');
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cutout-jpg-'));
+    fs.writeFileSync(path.join(d, 'x.png'), PNG_1PX);
+    fs.writeFileSync(path.join(d, 'y.png'), PNG_1PX);
+    fs.writeFileSync(path.join(d, 'y.jpg'), 'OLD');   // 旧产物：重抠后必须被新图替换
+    const rx = await out.finalizeOutput(path.join(d, 'x.png'));
+    const sharpOk = !/sharp/.test(rx.note);
+    if (sharpOk) {
+      assertOk('产物格式：PNG 转成 <主干>.jpg、原 PNG 删掉', rx.converted && rx.file.endsWith('x.jpg') && !fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rx));
+      const head = fs.readFileSync(rx.file).subarray(0, 2);
+      assertOk('产物格式：落盘的是真 JPEG（魔数 FFD8）', head[0] === 0xff && head[1] === 0xd8, head.toString('hex'));
+      const ry = await out.finalizeOutput(path.join(d, 'y.png'));
+      assertOk('产物格式：重抠覆盖同主干旧 .jpg', ry.converted && fs.readFileSync(path.join(d, 'y.jpg')).toString() !== 'OLD' && !fs.existsSync(path.join(d, 'y.png')), JSON.stringify(ry));
+      const au = await audit.auditOutput(rx.file, { ratio: null });
+      assertOk('产物格式：JPG 产物能自检解码', au.width === 1 && au.height === 1 && !au.issues.some((x) => x.code === 'decode'), JSON.stringify(au));
+    } else {
+      assertOk('产物格式：没装 sharp → 保留原 PNG', !rx.converted && fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rx));
+    }
+    assertOk('产物格式：找产物 .jpg 优先于 .png', out.outputNameIn(['a.png', 'a.jpg'], 'a') === 'a.jpg' && out.outputNameIn(['a.png'], 'a') === 'a.png' && out.outputNameIn(['a.webp'], 'a') === null);
+    process.env.CUTOUT_OUTPUT_JPEG = 'off';
+    fs.writeFileSync(path.join(d, 'z.png'), PNG_1PX);
+    const rz = await out.finalizeOutput(path.join(d, 'z.png'));
+    delete process.env.CUTOUT_OUTPUT_JPEG;
+    assertOk('产物格式：CUTOUT_OUTPUT_JPEG=off → 仍存 PNG', !rz.converted && fs.existsSync(path.join(d, 'z.png')), JSON.stringify(rz));
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 
   // ── SKC 登记表 ──
   // 产物在不在**不存表里**，每次现查磁盘：存了就会和「用户手动删了产物」打架，

@@ -646,7 +646,9 @@ function downloadPreview() {
   const blob = previewBlob();
   if (!blob) { message.error('拿不到图片数据，点「刷新」再试'); return; }
   const stem = previewName.value.replace(/\.[^.]+$/, '');
-  const filename = previewKind.value === 'out' ? `${stem}.png` : previewName.value;
+  // 产物现在默认是 JPG（老免费 PNG 也还在）：扩展名按实际图片类型定，别把 JPG 存成 .png
+  const outExt = String(blob.type).includes('png') ? '.png' : '.jpg';
+  const filename = previewKind.value === 'out' ? `${stem}${outExt}` : previewName.value;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -656,12 +658,24 @@ function downloadPreview() {
   message.success(`已开始下载：${filename}`);
 }
 
+/** 剪贴板只收 image/png：JPG 产物先在画布上转成 PNG 再写 */
+async function toPngBlob(blob) {
+  if (String(blob.type).includes('png')) return blob;
+  const bmp = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width;
+  canvas.height = bmp.height;
+  canvas.getContext('2d').drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('转 PNG 失败'))), 'image/png'));
+}
+
 /** 复制到剪贴板。localhost 算安全上下文，Chrome 支持 image/png 的 ClipboardItem */
 async function copyPreview() {
   const blob = previewBlob();
   if (!blob) { message.error('拿不到图片数据，点「刷新」再试'); return; }
   try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': await toPngBlob(blob) })]);
     message.success('图片已复制到剪贴板');
   } catch (e) {
     message.error(`复制失败：${e.message}（可改用「下载」）`, 6);
@@ -828,7 +842,7 @@ const refInflight = new Set();
  * 取产物缩略图。
  *
  * silent 给预拉用：一页 20 张同时失败会刷出 20 条错误提示（与原图列同一个理由）。
- * ⚠ `?thumb=` 返回的是**完整 PNG**（实测 1920×1280 / 1.3MB），不是真缩略图 ——
+ * ⚠ `?thumb=` 返回的是**完整产物**（JPG95 或历史 PNG，2K 图约 1~6MB），不是真缩略图 ——
  *    所以预拉按页走、并发受限，别一次性把整目录都拉进来。
  */
 async function loadThumb(name, silent = false) {

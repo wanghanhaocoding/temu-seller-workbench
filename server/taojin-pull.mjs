@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { callApi } from './taojin-web.mjs';
 import { fetchOrderPage, pickOrder, ORDER_STATUS, PENDING_STATUS } from './taojin-client.mjs';
+import { outputNameIn } from './cutout-output.mjs';
 
 export const PULL_ROOT = 'data/taojin';
 /** 最近一次拉取固定落这里，下游（抠图/工作台）直接接这个目录，不用去找时间戳 */
@@ -231,15 +232,21 @@ export function skcFilesIn(inDir, productDir, skcId) {
   };
   const inFiles = list(inDir);
   const productFiles = list(productDir ?? inDir);
-  const product = `${id}.png`;
-  // 新命名是裸 ID，旧命名带 SKC 前缀；输入只要主干对得上就算「拉过」
+  // 产物：<id>.jpg / <id>.png（JPG 优先），兼容旧命名 SKC<id>.*。
+  // ⚠ 收件目录与产物目录是同一个时（productDir 不传），只认 .png 为产物 —— 拉下来的原图本身多是 <id>.jpg，
+  //   同目录下认 .jpg 会把「只拉了原图」误判成「已抠过」。JPG 产物只在产物目录分开时才认（实际调用都分开传）。
+  const sameDir = path.resolve(inDir) === path.resolve(productDir ?? inDir);
+  const productNames = sameDir ? productFiles.filter((f) => f.toLowerCase().endsWith('.png')) : productFiles;
+  const found = outputNameIn(productNames, id) ?? outputNameIn(productNames, `SKC${id}`);
+  // 新命名是裸 ID，旧命名带 SKC 前缀；输入只要主干对得上就算「拉过」（同目录时 .png 产物不算输入）
+  const notInput = new Set([`${id}.png`, `skc${id}.png`]);
   const stems = [`${id}.`, `SKC${id}.`];
-  const isInput = (f) => stems.some((p) => f.startsWith(p)) && f.toLowerCase() !== product.toLowerCase()
-    && f.toLowerCase() !== `skc${id}.png`;
+  const isInput = (f) => stems.some((p) => f.startsWith(p)) && !notInput.has(f.toLowerCase());
   return {
     input: inFiles.find(isInput) ?? null,
-    // 产物也算一种「输入已在」：有产物必然有过输入，别把两种情况报混
-    product: productFiles.includes(product) || productFiles.includes(`SKC${id}.png`) ? product : null,
+    // 产物也算一种「输入已在」：有产物必然有过输入，别把两种情况报混。
+    // 返回统一成新命名 `<id>.<ext>`（旧命名 SKC<id>.png 也报 <id>.png，与原契约一致）
+    product: found ? `${id}${path.extname(found).toLowerCase()}` : null,
   };
 }
 

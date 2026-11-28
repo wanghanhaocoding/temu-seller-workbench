@@ -42,6 +42,7 @@ import {
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
 import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS } from './cutout-task.mjs';
+import { outputNameIn as cutoutOutputNameIn, outputCandidates as cutoutOutputCandidates, contentTypeOf as cutoutContentTypeOf } from './cutout-output.mjs';
 import { DEFAULT_IN_DIR as SUIT_IN_DIR, DEFAULT_OUT_DIR as SUIT_OUT_DIR, DEFAULT_PROMPT_DIR as SUIT_PROMPT_DIR, DEFAULT_SCENE_TEMPLATE_DIR as SUIT_TEMPLATE_DIR, IMAGE_EXTS as SUIT_IMAGE_EXTS } from './suit-image-task.mjs';
 import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
@@ -1274,7 +1275,7 @@ const routes = {
    * 只认豆包那 8 档 —— 传别的进去既选不中也不会报错，出图比例就 silently 保持原样。
    */
   /**
-   * 产物自检全量复查：把 out 目录里所有 png 按「该图设定的比例」重算一遍。
+   * 产物自检全量复查：把 out 目录里所有产物（.jpg / .png）按「该图设定的比例」重算一遍。
    * 纯本地解码，不出网不花钱；产物多的时候会有一两秒卡顿，可接受（一次性动作）。
    */
   async 'POST /api/cutout/audit'() {
@@ -1287,7 +1288,7 @@ const routes = {
         byStem.set(path.basename(f, path.extname(f)), f);
       }
     }
-    const r = auditDir(CUTOUT_OUT_DIR, (stem) => {
+    const r = await auditDir(CUTOUT_OUT_DIR, (stem) => {
       const name = byStem.get(stem);
       return name ? ratioFor(name, CUTOUT_DEFAULT_RATIO) : CUTOUT_DEFAULT_RATIO;
     });
@@ -3137,7 +3138,8 @@ function cutoutState() {
       bytes = s.size;
       mtimeMs = s.mtimeMs;
     } catch { /* 扫描与 stat 之间被删：保持 null，前端会显尺寸未知 */ }
-    const done = outFiles.includes(`${stem}.png`);
+    const outName = cutoutOutputNameIn(outFiles, stem);
+    const done = !!outName;
     const fail = failOf(e.name, stem);
     // processing 用引擎给的「当前项」精确标注：任务在跑时不能把整目录都当成处理中，
     // 否则页面分不出「待处理/处理中」，前端也无法可靠判断哪些是新图。
@@ -3148,7 +3150,7 @@ function cutoutState() {
       bytes,
       mtimeMs,
       status: done ? 'done' : (fail ? 'failed' : (processing ? 'processing' : 'pending')),
-      result: done ? { file: `${stem}.png`, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
+      result: done ? { file: outName, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
       // 原图缩略：待抠的就是这张（产物预览只能看结果，看不到输入）
       srcUrl: `/api/cutout/state?src=${encodeURIComponent(e.name)}`,
       // 品类（自动识别 + 逐张人工覆盖）。
@@ -3371,7 +3373,7 @@ function removeCutoutItems(names) {
     const stem = path.basename(name, path.extname(name));
     const targets = [
       path.join(inAbs, name),
-      path.join(outAbs, `${stem}.png`),
+      ...cutoutOutputCandidates(outAbs, stem),
       path.join(outAbs, `${stem}.prompt.txt`),
       path.join(promptAbs, `${stem}.prompt.txt`),
     ];
@@ -3429,17 +3431,17 @@ function streamCutoutSource(res, url, cors) {
   }
 }
 
-/** 抠图产物缩略：只认 out/<stem>.png 且必须在 readdir 白名单里（basename 收口挡路径穿越） */
+/** 抠图产物缩略：只认 out/<stem>.jpg|.png 且必须在 readdir 白名单里（basename 收口挡路径穿越） */
 function streamCutoutThumb(res, url, cors) {
   try {
     const name = path.basename(url.searchParams.get('thumb') ?? '');
     const stem = path.basename(name, path.extname(name));
     const outAbs = path.resolve(CUTOUT_OUT_DIR);
     const whitelist = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
-    const file = `${stem}.png`;
-    if (!whitelist.includes(file)) throw new Error(`产物不存在：${file}`);
+    const file = cutoutOutputNameIn(whitelist, stem);
+    if (!file) throw new Error(`产物不存在：${stem}.jpg / ${stem}.png`);
     const content = fs.readFileSync(path.join(outAbs, file));
-    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
+    res.writeHead(200, { 'Content-Type': cutoutContentTypeOf(file), 'Content-Length': content.length, 'Cache-Control': 'no-store', ...cors });
     res.end(content);
   } catch (e) {
     json(res, 404, { ok: false, error: e.message, message: e.message }, cors);

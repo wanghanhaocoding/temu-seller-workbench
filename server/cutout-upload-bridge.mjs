@@ -29,6 +29,7 @@ import { PENDING_STATUS, fetchAllOrders } from './taojin-client.mjs';
 import { uploadImage, bindProductionImages } from './taojin-upload.mjs';
 import { taojinStatus } from './taojin-web.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR } from './cutout-task.mjs';
+import { outputFileFor } from './cutout-output.mjs';
 
 /** 单个 SKC 一次最多回填多少单 —— 防止一次误触把几十单都改了 */
 export const MAX_ORDERS_PER_SKC = 20;
@@ -392,13 +393,9 @@ export function summarize(result) {
 
 /* ── 补回填 sweep ─────────────────────────────────── */
 
-/** 产物路径：`<skc>.png`，兼容 `SKC<skc>.png` */
+/** 产物路径：`<skc>.jpg` / `<skc>.png`，兼容 `SKC<skc>.*`（扩展名优先级见 cutout-output.mjs） */
 function outFileFor(outAbs, skc) {
-  for (const name of [`${skc}.png`, `SKC${skc}.png`]) {
-    const p = path.join(outAbs, name);
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
+  return outputFileFor(outAbs, skc) ?? outputFileFor(outAbs, `SKC${skc}`);
 }
 
 /**

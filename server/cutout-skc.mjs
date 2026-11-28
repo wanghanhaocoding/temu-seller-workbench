@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isOutputName, outputNameIn } from './cutout-output.mjs';
 
 /** 登记表文件。CUTOUT_SKC_REGISTRY 可覆盖路径（验证脚本隔离用，同 CUTOUT_PULL_CONFIG 的理由） */
 export const SKC_REGISTRY_FILE = process.env.CUTOUT_SKC_REGISTRY
@@ -78,10 +79,10 @@ export function skcRegistrySummary(outDir) {
   const abs = path.resolve(outDir);
   let readdir = [];
   try { readdir = fs.existsSync(abs) ? fs.readdirSync(abs) : []; } catch { /* 目录不在就当空 */ }
-  const products = new Set(readdir.filter((f) => f.toLowerCase().endsWith('.png')));
+  const products = new Set(readdir.filter(isOutputName));
   let cut = 0;
   for (const rec of Object.values(reg.skcs)) {
-    if (products.has(`${rec.sourceFile ? path.basename(rec.sourceFile, path.extname(rec.sourceFile)) : `SKC${rec.skcId}`}.png`)) cut += 1;
+    if (outputNameIn(products, rec.sourceFile ? path.basename(rec.sourceFile, path.extname(rec.sourceFile)) : `SKC${rec.skcId}`)) cut += 1;
   }
   return {
     total: Object.keys(reg.skcs).length,

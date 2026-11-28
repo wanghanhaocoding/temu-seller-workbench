@@ -17,7 +17,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { decodePngRgba } from './cutout-probe.mjs';
+import { decodeOutputRgba, isOutputName, OUTPUT_EXTS } from './cutout-output.mjs';
 
 export const AUDIT_FILE = process.env.CUTOUT_AUDIT_FILE
   ? path.resolve(process.env.CUTOUT_AUDIT_FILE)
@@ -39,12 +39,12 @@ const parseRatio = (r) => {
 
 /**
  * 体检单张产物。
- * @param {string} file 产物 png 绝对路径
+ * @param {string} file 产物绝对路径（.jpg / .png，见 cutout-output.mjs）
  * @param {{ratio?:string}} [opt] 期望比例（'自动' / 空 → 跳过比例检查）
  * @returns {{ok:boolean, width:number|null, height:number|null, mode:string|null,
  *            info:object|null, issues:{code:string,message:string}[]}}
  */
-export function auditOutput(file, { ratio } = {}) {
+export async function auditOutput(file, { ratio } = {}) {
   const issues = [];
   const r = { ok: true, width: null, height: null, mode: null, info: null, issues };
   if (!fs.existsSync(file)) {
@@ -55,7 +55,7 @@ export function auditOutput(file, { ratio } = {}) {
 
   let img;
   try {
-    img = decodePngRgba(fs.readFileSync(file));
+    img = await decodeOutputRgba(fs.readFileSync(file));
   } catch (e) {
     issues.push({ code: 'decode', message: '无法解析产物：' + String(e?.message ?? e) });
     r.ok = false;
@@ -147,16 +147,21 @@ export function recordAudit(stem, result) {
  * @param {string} outDir
  * @param {(stem:string)=>string|null} ratioOf 取该图设定的比例（'自动' 视为不检查）
  */
-export function auditDir(outDir, ratioOf) {
+export async function auditDir(outDir, ratioOf) {
   const abs = path.resolve(outDir);
   const items = {};
   let checked = 0;
   let failed = 0;
   if (fs.existsSync(abs)) {
-    for (const f of fs.readdirSync(abs)) {
-      if (!f.toLowerCase().endsWith('.png')) continue;
+    // 同主干 .jpg / .png 都在时只查 .jpg（与「找产物」的优先级一致）
+    const files = fs.readdirSync(abs).filter(isOutputName)
+      .sort((a, b) => OUTPUT_EXTS.indexOf(path.extname(a).toLowerCase()) - OUTPUT_EXTS.indexOf(path.extname(b).toLowerCase()));
+    const seen = new Set();
+    for (const f of files) {
       const stem = path.basename(f, path.extname(f));
-      const res = auditOutput(path.join(abs, f), { ratio: ratioOf ? ratioOf(stem) : null });
+      if (seen.has(stem)) continue;
+      seen.add(stem);
+      const res = await auditOutput(path.join(abs, f), { ratio: ratioOf ? ratioOf(stem) : null });
       items[stem] = { ...res, at: new Date().toISOString() };
       checked += 1;
       if (!res.ok) failed += 1;

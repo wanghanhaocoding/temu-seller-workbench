@@ -38,6 +38,7 @@ import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
 import { auditOutput, recordAudit } from './cutout-audit.mjs';
+import { finalizeOutput, outputFileFor, outputNameIn } from './cutout-output.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
@@ -352,9 +353,8 @@ registerTask({
     //    反推走真实订阅，每张都要花额度。此前这一步排在 askCodex 后面，
     //    于是「批量重抠」里已出图的那些图虽然记成 skipped，Codex 却已经白调过一次。
     //    演练（dryRun）不走这里：它的目的正是看提示词，必须真的反推。
-    const exist = fs.existsSync(absOut)
-      ? fs.readdirSync(absOut).filter((f) => f.startsWith(`${basename}.png`))
-      : [];
+    const found = fs.existsSync(absOut) ? outputNameIn(fs.readdirSync(absOut), basename) : null;
+    const exist = found ? [found] : [];
     if (!dryRun && cfg.skipExisting !== 'redo' && exist.length) {
       return { skipped: true, message: `产物目录已有 ${exist[0]}，跳过（要重抠请把「已有同名结果时」改成「照样重抠」）` };
     }
@@ -402,8 +402,12 @@ registerTask({
 
     savePrompt(absOut, absPromptDir, basename, prompt);
 
-    const outFile = r?.file ? path.resolve(r.file) : path.join(absOut, `${basename}.png`);
-    const bytes = r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null);
+    // 落盘后当场转 JPG95（老板 2026-11-28）：成功则产物是 <主干>.jpg、原 PNG 删掉；失败保留原图，不判失败
+    const rawFile = r?.file ? path.resolve(r.file) : (outputFileFor(absOut, basename) ?? path.join(absOut, `${basename}.png`));
+    const fin = await finalizeOutput(rawFile);
+    const outFile = fin.file;
+    const bytes = fin.converted ? fin.bytesAfter : (r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null));
+    const jpegNote = fin.converted || /失败/.test(fin.note) ? ` ｜ ${fin.note}` : '';
     const size = bytes ? `${(bytes / 1048576).toFixed(1)}MB，` : '';
     const channel = cfg.provider === 'ark' ? `火山方舟 API（付费${r?.cost ? ` ${r.cost} 元` : ''}）` : '豆包网页版（免费通道）';
 
@@ -411,7 +415,7 @@ registerTask({
     // 只在消息里点名，并落 audit.json 供页面标红 +「只重抠不合格的」筛。
     let auditNote = '';
     try {
-      const au = recordAudit(basename, auditOutput(outFile, { ratio }));
+      const au = recordAudit(basename, await auditOutput(outFile, { ratio }));
       if (!au.ok) auditNote = ' ⚠ 自检不合格：' + au.issues.map((x) => x.message).join('；');
     } catch (e) {
       auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
@@ -429,6 +433,6 @@ registerTask({
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${auditNote}${pushNote}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${jpegNote}${auditNote}${pushNote}` };
   },
 });
