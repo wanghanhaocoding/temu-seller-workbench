@@ -45,6 +45,7 @@ process.env.DOUBAO_CDP_PORT = '19998';
 process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
+process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
 // 自检落盘也必须隔离：出图后的 recordAudit 与 auditDir 都会写它，不隔离就会改写/清空真实 data/cutout/audit.json
 process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');
 process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
@@ -589,6 +590,53 @@ try {
     const rz = await out.finalizeOutput(path.join(d, 'z.png'));
     delete process.env.CUTOUT_OUTPUT_JPEG;
     assertOk('产物格式：CUTOUT_OUTPUT_JPEG=off → 仍存 PNG', !rz.converted && fs.existsSync(path.join(d, 'z.png')), JSON.stringify(rz));
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+
+  // ── 加宽 1cm（cutout-bleed.mjs）：按订单尺寸换算像素、四边各扩、幂等、可还原 ──
+  {
+    const bl = await import('../server/cutout-bleed.mjs');
+    const audit = await import('../server/cutout-audit.mjs');
+    let sharp = null;
+    try { sharp = (await import('sharp')).default; } catch { /* 没装就跳过像素断言 */ }
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'cutout-bleed-'));
+    const inD = path.join(d, 'in');
+    const outD = path.join(d, 'out');
+    fs.mkdirSync(inD); fs.mkdirSync(outD);
+    fs.writeFileSync(path.join(inD, 'index.json'), JSON.stringify({ images: [
+      { file: 'M.jpg', orders: [{ orderNo: 'A', spec: '40cmX60cm' }] },
+      { file: 'G.jpg', orders: [{ orderNo: 'B', spec: '眼镜布1pcs' }] },
+    ] }));
+    assertOk('加宽：订单规格读出长短边', JSON.stringify(bl.orderDimsCm(inD, 'M.jpg')) === JSON.stringify({ long: 60, short: 40, text: '40cmX60cm' }));
+    assertOk('加宽：规格里没尺寸 → null（页面禁用勾选）', bl.orderDimsCm(inD, 'G.jpg') === null);
+    assertOk('加宽：横图逐轴换算像素（宽=长边）', JSON.stringify(bl.bleedPx(1920, 1280, { long: 60, short: 40 })) === '{"x":32,"y":32}');
+    assertOk('加宽：竖图把长边对到高', JSON.stringify(bl.bleedPx(1280, 1920, { long: 60, short: 40 })) === '{"x":32,"y":32}' && JSON.stringify(bl.bleedPx(1280, 1920, { long: 90, short: 60 })) === '{"x":21,"y":21}');
+    bl.setBleedFlag('M.jpg', true);
+    assertOk('加宽：开关落盘', bl.isBleedOn('M.jpg') && !bl.isBleedOn('G.jpg'));
+    const none = await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
+    assertOk('加宽：没产物 → 不报错，提示抠完自动加', !none.ok && /抠完会自动加宽/.test(none.message), none.message);
+    if (sharp) {
+      await sharp({ create: { width: 120, height: 80, channels: 3, background: '#c00000' } }).jpeg().toFile(path.join(outD, 'M.jpg'));
+      const r1 = await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
+      const m1 = await sharp(path.join(outD, 'M.jpg')).metadata();
+      assertOk('加宽：四边各扩 1cm（120×80 @40×60cm → 124×84）', r1.ok && m1.width === 124 && m1.height === 84, `${r1.message} 实际 ${m1.width}×${m1.height}`);
+      const px = await sharp(path.join(outD, 'M.jpg')).raw().toBuffer();
+      assertOk('加宽：补边用边缘颜色（左上角仍是红色）', px[0] > 150 && px[1] < 60 && px[2] < 60, [...px.subarray(0, 3)].join(','));
+      assertOk('加宽：原图备份在 .nobleed/', !!bl.nobleedFileFor(outD, 'M'));
+      await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
+      const m2 = await sharp(path.join(outD, 'M.jpg')).metadata();
+      assertOk('加宽：重复加宽幂等（不越扩越大）', m2.width === 124 && m2.height === 84, `${m2.width}×${m2.height}`);
+      const ad = await audit.auditDir(outD, () => '3:2');
+      assertOk('加宽：自检按加宽前原图查比例（不误报比例不符）', ad.failed === 0 && ad.items.M?.width === 120, JSON.stringify(ad.items.M?.issues ?? ad.items));
+      const rr = bl.removeBleed({ outDir: outD, name: 'M.jpg' });
+      const m3 = await sharp(path.join(outD, 'M.jpg')).metadata();
+      assertOk('加宽：取消即还原原图、清掉备份', rr.restored && m3.width === 120 && m3.height === 80 && !bl.nobleedFileFor(outD, 'M'), `${m3.width}×${m3.height}`);
+      await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
+      bl.dropNobleed(outD, 'M');
+      assertOk('加宽：重抠出新图时丢弃旧备份', !bl.nobleedFileFor(outD, 'M'));
+    }
+    bl.setBleedFlag('M.jpg', false);
+    assertOk('加宽：取消勾选后开关清除', !bl.isBleedOn('M.jpg'));
     fs.rmSync(d, { recursive: true, force: true });
   }
 

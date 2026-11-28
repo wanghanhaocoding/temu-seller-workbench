@@ -39,6 +39,7 @@ import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-ca
 import { refPaths } from './cutout-refs.mjs';
 import { auditOutput, recordAudit } from './cutout-audit.mjs';
 import { finalizeOutput, outputFileFor, outputNameIn } from './cutout-output.mjs';
+import { applyBleed, dropNobleed, isBleedOn } from './cutout-bleed.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
@@ -415,6 +416,8 @@ registerTask({
     const outFile = fin.file;
     const bytes = fin.converted ? fin.bytesAfter : (r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null));
     const jpegNote = fin.converted || /失败/.test(fin.note) ? ` ｜ ${fin.note}` : '';
+    // 新图出来了：上一张的加宽前原图作废（否则取消勾选会还原成旧图）
+    dropNobleed(absOut, basename);
     const size = bytes ? `${(bytes / 1048576).toFixed(1)}MB，` : '';
     const channel = cfg.provider === 'ark' ? `火山方舟 API（付费${r?.cost ? ` ${r.cost} 元` : ''}）` : '豆包网页版（免费通道）';
 
@@ -422,10 +425,23 @@ registerTask({
     // 只在消息里点名，并落 audit.json 供页面标红 +「只重抠不合格的」筛。
     let auditNote = '';
     try {
+      // 自检查的是**加宽前**的图：加宽后比例天然偏离设定档位（40×60 → 42×62 差 1.6%），会被误报「比例不符」
       const au = recordAudit(basename, await auditOutput(outFile, { ratio }));
       if (!au.ok) auditNote = ' ⚠ 自检不合格：' + au.issues.map((x) => x.message).join('；');
     } catch (e) {
       auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
+    }
+    // 加宽 1cm（页面逐张勾选的才做；在回填排队之前，保证传到淘金的是加宽后的图）
+    let bleedNote = '';
+    let finalFile = outFile;
+    if (isBleedOn(path.basename(src))) {
+      try {
+        const b = await applyBleed({ outDir: absOut, inDir: path.resolve(cfg.inputDir), name: path.basename(src) });
+        bleedNote = b.ok ? ` ｜ ${b.message}` : ` ｜ ⚠ 没加宽：${b.message}`;
+        if (b.ok) finalFile = b.file;
+      } catch (e) {
+        bleedNote = ' ｜ ⚠ 加宽失败（产物保留未加宽版）：' + String(e?.message ?? e);
+      }
     }
     // 回填淘金：默认关闭（任务选项 pushToTaojin=on 或页面上的「自动回填淘金」总开关）。
     // **不在这里等回填**：实时查单 + 上传 + 绑定（最长 300s）会卡住整条抠图队列。
@@ -440,6 +456,6 @@ registerTask({
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(outFile)}${jpegNote}${auditNote}${pushNote}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
   },
 });

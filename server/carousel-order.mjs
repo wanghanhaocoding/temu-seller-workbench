@@ -83,6 +83,11 @@ export function fileKeyOf(url) {
   return last || null;
 }
 
+/** 文本里的 [长边, 短边]（cm）；只认出一个数时 short=null；认不出 → null（抠图「加宽 1cm」按订单规格换算像素用） */
+export function dimsCm(text) {
+  return parseDimsCm(text);
+}
+
 export function sizeCm(text) {
   const dims = parseDimsCm(text);
   return dims ? dims.long : null;

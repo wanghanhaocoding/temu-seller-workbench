@@ -49,6 +49,7 @@ import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
+import { loadBleed, setBleedFlag, applyBleed, removeBleed, orderDimsMap, nobleedFileFor, nobleedCandidates, BLEED_CM } from './cutout-bleed.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
@@ -1293,6 +1294,22 @@ const routes = {
       return name ? ratioFor(name, CUTOUT_DEFAULT_RATIO) : CUTOUT_DEFAULT_RATIO;
     });
     return { ok: true, checked: r.checked, failed: r.failed };
+  },
+
+  /**
+   * 逐张「加宽 1cm」开关（工厂对带边框地垫的要求）。勾上：已有产物立刻加宽（不用重抠），之后重抠也自动加；
+   * 取消：还原成加宽前的原图。body: { name: 收件目录文件名, on: boolean }
+   */
+  async 'POST /api/cutout/bleed'(url, params, body) {
+    const name = path.basename(String(body?.name ?? ''));
+    if (!name) throw new ApiError(400, '图片名不能为空');
+    const on = body?.on === true;
+    setBleedFlag(name, on);
+    const r = on
+      ? await applyBleed({ outDir: CUTOUT_OUT_DIR, inDir: CUTOUT_IN_DIR, name })
+      : removeBleed({ outDir: CUTOUT_OUT_DIR, name });
+    // 产物没出来时开关照样记下（抠完自动加），不算失败
+    return { ok: true, name, on, applied: !!r.ok, message: r.message };
   },
 
   async 'POST /api/cutout/ratio'(url, params, body) {
@@ -3103,6 +3120,9 @@ function cutoutState() {
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   // 逐张比例覆盖表（一次读完整轮，别在 map 里逐张读文件）
   const ratioOverrides = loadRatios().ratios;
+  // 逐张「加宽 1cm」开关表（一次读完整轮）
+  const bleedFlags = loadBleed().items;
+  const bleedDims = orderDimsMap(inAbs);
   // 产物自检结果（生成时写入；历史产物靠「一键复查」重扫）
   const audits = loadAudit().items;
   const st = getTaskStatus();
@@ -3174,6 +3194,13 @@ function cutoutState() {
       srcRatio,
       ratio,
       ratioOverridden: !!ratioOverrides[e.name],
+      // 加宽 1cm：开关 / 产物是否已是加宽版 / 订单尺寸（读不出尺寸时页面提示没法加）
+      bleed: {
+        on: bleedFlags[e.name] === true,
+        applied: !!nobleedFileFor(CUTOUT_OUT_DIR, stem),
+        cm: BLEED_CM,
+        dims: (() => { const d = bleedDims.get(e.name); return d ? { long: d.long, short: d.short } : null; })(),
+      },
       // 自定义参考图（额外角度）：反推与出图都会一起喂给模型
       refs: listRefs(stem).map((r) => ({ file: r.file, url: r.url })),
       maxRefs: MAX_REF_PER_IMAGE,
@@ -3374,6 +3401,7 @@ function removeCutoutItems(names) {
     const targets = [
       path.join(inAbs, name),
       ...cutoutOutputCandidates(outAbs, stem),
+      ...nobleedCandidates(outAbs, stem),
       path.join(outAbs, `${stem}.prompt.txt`),
       path.join(promptAbs, `${stem}.prompt.txt`),
     ];

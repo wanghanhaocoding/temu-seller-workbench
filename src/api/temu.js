@@ -557,6 +557,11 @@ export function fetchCutoutSource(name) {
   return http.get('/api/cutout/state', { params: { src: name }, responseType: 'blob' });
 }
 
+/** 逐张「加宽 1cm」开关：on=true 立刻加宽已有产物（之后重抠也自动加），false 还原加宽前原图 */
+export function saveCutoutBleed(name, on) {
+  return http.post('/api/cutout/bleed', { name, on });
+}
+
 /** 设/清某张图的出图比例。ratio 传 null/'' = 清除覆盖，回到跟随全局默认（3:2） */
 export function saveCutoutRatio(name, ratio) {
   return http.post('/api/cutout/ratio', { name, ratio });

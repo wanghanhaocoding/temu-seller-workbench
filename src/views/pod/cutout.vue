@@ -204,6 +204,20 @@
               <span v-if="record.srcRatio" class="hint">原图 {{ record.srcRatio }}</span>
               <span v-else class="hint">原图比例未知</span>
             </div>
+            <!-- 加宽 1cm：带边框的地垫工厂要求四边各扩 1cm。逐张勾，勾上立刻对已有产物生效，之后重抠也自动加 -->
+            <div class="bleed-line">
+              <a-tooltip :title="record.bleed?.dims
+                ? `四边各往外扩 ${record.bleed.cm}cm（按 ${record.bleed.dims.long}×${record.bleed.dims.short}cm 换算像素，用边缘颜色补）`
+                : '订单规格里读不出长宽（如 40cmX60cm），没法换算 1cm 是多少像素'">
+                <a-checkbox
+                  :checked="!!record.bleed?.on"
+                  :disabled="!record.bleed?.dims || bleedBusy.has(record.name)"
+                  @change="(e) => toggleBleed(record, e.target.checked)"
+                >加宽 {{ record.bleed?.cm ?? 1 }}cm</a-checkbox>
+              </a-tooltip>
+              <span v-if="record.bleed?.applied" class="hint bleed-on">已加宽</span>
+              <span v-else-if="record.bleed?.on && !record.result" class="hint">抠完自动加</span>
+            </div>
             <!-- 自定义参考图（额外角度）：补几张其它角度，Codex 反推与豆包出图都会一起看，
                  被遮挡的结构才补得回来。挂在首图主干名上，重抠自动带上，不用每次重传。 -->
             <div class="ref-line">
@@ -393,7 +407,7 @@
     >
       <a-image :src="previewUrl" style="width: 100%" />
       <a-space style="margin-top: 12px">
-        <a-button type="primary" @click="downloadPreview">下载{{ previewKind === 'out' ? ' PNG' : '原图' }}</a-button>
+        <a-button type="primary" @click="downloadPreview">下载{{ previewKind === 'out' ? '产物' : '原图' }}</a-button>
         <a-button @click="copyPreview">复制图片</a-button>
         <a-button @click="openFolder('out')">打开产物目录</a-button>
       </a-space>
@@ -501,7 +515,7 @@ import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   saveCutoutPushSettings, runCutoutPush,
-  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio,
+  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio, saveCutoutBleed,
   saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
   pauseTask, continueTask, requeueTask,
 } from '@/api/temu';
@@ -860,6 +874,28 @@ async function loadThumb(name, silent = false) {
     inflight.delete(name);
   }
 }
+/* ── 逐张「加宽 1cm」────────────────── */
+const bleedBusy = reactive(new Set());
+async function toggleBleed(record, on) {
+  bleedBusy.add(record.name);
+  try {
+    const r = await saveCutoutBleed(record.name, on);
+    const i = items.value.findIndex((x) => x.name === record.name);
+    if (i >= 0) {
+      const applied = on ? (r?.applied ?? false) : false;
+      items.value[i] = { ...items.value[i], bleed: { ...items.value[i].bleed, on, applied } };
+    }
+    // 产物文件变了：丢掉旧缩略，重新拉（对比/预览才是新图）
+    if (record.result) { dropThumb(record.name); loadThumb(record.name, true); }
+    if (on && !r?.applied && record.result) message.warning(`${record.name}：${r?.message ?? '没加宽'}`, 6);
+    else message.success(`${record.name}：${r?.message ?? (on ? '已勾选加宽' : '已取消加宽')}`);
+  } catch (e) {
+    message.error('加宽设置失败：' + e.message);
+  } finally {
+    bleedBusy.delete(record.name);
+  }
+}
+
 function dropThumb(name) {
   if (!thumbs[name]) return;
   URL.revokeObjectURL(thumbs[name]);
@@ -1587,6 +1623,9 @@ onBeforeUnmount(() => {
 .cutout-page :deep(.hint) { font-size: 12px; color: #8c8c8c; }
 .cutout-page :deep(.fail) { color: #cf1322; }
 .ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.bleed-line { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; }
+.bleed-line :deep(.ant-checkbox-wrapper) { font-size: 12px; }
+.bleed-on { color: #389e0d; }
 /* 自定义参考图：行内小方片 + 「+ 添加」（label 包隐藏 input，点一下就能选文件） */
 .ref-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .compare-switch { margin: 0 0 8px; }

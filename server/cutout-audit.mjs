@@ -161,7 +161,9 @@ export async function auditDir(outDir, ratioOf) {
       const stem = path.basename(f, path.extname(f));
       if (seen.has(stem)) continue;
       seen.add(stem);
-      const res = await auditOutput(path.join(abs, f), { ratio: ratioOf ? ratioOf(stem) : null });
+      // 加宽过的产物按加宽前原图（.nobleed/）查比例：加宽本身就会让比例偏离档位，不能算不合格
+      const pre = ['.jpg', '.png'].map((e) => path.join(abs, '.nobleed', stem + e)).find((p) => fs.existsSync(p));
+      const res = await auditOutput(pre ?? path.join(abs, f), { ratio: ratioOf ? ratioOf(stem) : null });
       items[stem] = { ...res, at: new Date().toISOString() };
       checked += 1;
       if (!res.ok) failed += 1;
