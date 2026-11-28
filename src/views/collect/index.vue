@@ -1236,10 +1236,10 @@
       </div>
     </a-modal>
 
-    <!-- ── 弹窗：发布到草稿（保留演练 / 令牌 / 二次确认 / ≤5）── -->
+    <!-- ── 弹窗：批量发布（发布方式：只存草稿 / 正式发布；保留演练 / 令牌 / 二次确认 / ≤5）── -->
     <a-modal
       v-model:open="publishOpen"
-      title="发布到草稿（draft-only）"
+      :title="publishMode === 'publish' ? '批量发布（正式上架）' : '发布到草稿（draft-only）'"
       :confirm-loading="publishing"
       ok-text="开始"
       cancel-text="取消"
@@ -1257,13 +1257,23 @@
         </a-descriptions-item>
       </a-descriptions>
       <a-form layout="vertical">
+        <a-form-item label="发布方式">
+          <a-radio-group v-model:value="publishMode" button-style="solid" size="small">
+            <a-radio-button value="draft">只存草稿</a-radio-button>
+            <a-radio-button value="publish">正式发布（存草稿后上架）</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
         <a-form-item label="确认令牌（真执行必填）">
           <a-input v-if="!publishDryRun" v-model:value="publishConfirm" placeholder="PUBLISH_FROM_COLLECT" />
           <span v-else class="hint">演练不需要令牌</span>
         </a-form-item>
       </a-form>
       <div class="hint">
-        真执行只建草稿（不真发布）；需令牌 + 二次确认，单次上限 5 项。
+        <template v-if="publishMode === 'publish'">
+          <span class="warn">正式发布：真执行时先存草稿，再直接在平台上架（不可逆）；上架失败时草稿会保留。</span>
+        </template>
+        <template v-else>真执行只建草稿（不真发布）。</template>
+        需令牌 + 二次确认，单次上限 5 项。
       </div>
     </a-modal>
   </div>
@@ -1541,6 +1551,8 @@ const publishCounts = ref(null);
 const publishing = ref(false);
 const publishDryRun = ref(true);
 const publishConfirm = ref('');
+/** 发布方式：'draft' 只存草稿（默认）/ 'publish' 存草稿后正式上架。每次打开弹窗都重置回 draft，避免误上架 */
+const publishMode = ref('draft');
 const publishOpen = ref(false);
 /** 发布目标行（整行：goodsId + 该行 ref_template_id，后者作逐项模板） */
 const publishTargets = ref([]);
@@ -3448,9 +3460,10 @@ async function startPublish(rows) {
   }
   if (!checkPublishInputs()) return false;
   const dryRun = publishDryRun.value;
+  const live = publishMode.value === 'publish';
   const items = plan.items;
   if (!dryRun && items.length > 5) {
-    message.warning('真执行单次最多 5 项（draft-only 上限），请分批');
+    message.warning('真执行单次最多 5 项，请分批');
     return false;
   }
   const run = async () => {
@@ -3460,8 +3473,9 @@ async function startPublish(rows) {
         items,
         dryRun,
         confirm: dryRun ? undefined : publishConfirm.value.trim(),
+        options: { publishMode: live ? 'publish' : 'draft' },
       });
-      message.success(`发布任务已启动（${dryRun ? '演练' : '真执行'}，${res?.total ?? items.length} 项）`);
+      message.success(`发布任务已启动（${dryRun ? '演练' : '真执行'}·${live ? '正式发布' : '只存草稿'}，${res?.total ?? items.length} 项）`);
       // 任务异步跑；5 秒后刷新一次合并态并重建索引（合并态变了 → 页签归属/计数会变）
       // 句柄要登记并随组件卸载清掉：此前裸 setTimeout 无句柄，5 秒内离开采集页仍会在
       // 已卸载的组件上回写 items/total/loading。
@@ -3478,9 +3492,11 @@ async function startPublish(rows) {
   if (dryRun) return await run();
   return await new Promise((resolve) => {
     Modal.confirm({
-      title: `确认真执行发布（${items.length} 项）？`,
-      content: '真执行会调用 draft/add + draft/save 在平台建草稿（不真发布）；需令牌，且不可撤销。',
-      okText: '建草稿',
+      title: live ? `确认正式发布（${items.length} 项）？` : `确认真执行发布（${items.length} 项）？`,
+      content: live
+        ? '会先调用 draft/add + draft/save 存草稿，再在平台正式上架；上架不可逆，请确认模板和价格无误。'
+        : '真执行会调用 draft/add + draft/save 在平台建草稿（不真发布）；需令牌，且不可撤销。',
+      okText: live ? '正式发布' : '建草稿',
       okType: 'danger',
       onOk: async () => { resolve(await run()); },
       onCancel: () => resolve(false),
@@ -3499,6 +3515,8 @@ function openPublishModal(rows) {
     return;
   }
   publishTargets.value = picked;
+  // 每次打开都回到「只存草稿」，正式发布必须当次手动选（防误上架）
+  publishMode.value = 'draft';
   publishOpen.value = true;
 }
 

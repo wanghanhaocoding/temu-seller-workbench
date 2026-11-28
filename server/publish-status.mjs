@@ -10,6 +10,8 @@
  *   · pending   无日志记录 —— 由前端本地计算（本模块不会产出该态，缺失即待发布）
  *   · dry_run   dry_run===1 **且 ok===1** → 演练**成功**（未写平台）
  *   · drafted   ok===1（dry_run!==1） → draft/save 成功＝草稿已建（不是真发布）
+ *   · published ok===1（dry_run!==1）且 message 以「已发布 」开头 → publishMode=publish 正式上架成功
+ *               （前缀与 publish-from-collect-task.mjs 的 LIVE_OK_PREFIX 同步；草稿成功文案以「已存草稿」开头，不会误判）
  *   · skipped   skipped===1    → 任务主动跳过
  *   · failed    其余            → 显式失败（message 带真实原因，含 fetchStatus=… 之类）
  *
@@ -25,7 +27,10 @@
 export const PUBLISH_TASK_TYPE = 'publishFromCollect';
 
 /** 五态枚举（顺序即 UI 展示优先级；pending 由前端本地补，不在 logs 里出现） */
-export const PUBLISH_STATES = ['pending', 'dry_run', 'drafted', 'failed', 'skipped'];
+export const PUBLISH_STATES = ['pending', 'dry_run', 'drafted', 'published', 'failed', 'skipped'];
+
+/** 正式发布成功的 message 前缀（= publish-from-collect-task.mjs 的 LIVE_OK_PREFIX；本模块零依赖，故复写一份） */
+export const LIVE_OK_PREFIX = '已发布 ';
 
 /**
  * 把 task_log 行折叠成「每个 goodsId 的最新一次发布结果」。
@@ -36,12 +41,12 @@ export const PUBLISH_STATES = ['pending', 'dry_run', 'drafted', 'failed', 'skipp
  *   taskType: string,
  *   states: Record<string, { state: string, at: string|null, batchId: string|null,
  *                            dryRun: boolean, ok: boolean, skipped: boolean, message: string }>,
- *   counts: { drafted: number, failed: number, skipped: number, dryRun: number }
+ *   counts: { drafted: number, published: number, failed: number, skipped: number, dryRun: number }
  * }}
  */
 export function publishStatesFromLog(rows, { taskType = PUBLISH_TASK_TYPE } = {}) {
   const states = {};
-  const counts = { drafted: 0, failed: 0, skipped: 0, dryRun: 0 };
+  const counts = { drafted: 0, published: 0, failed: 0, skipped: 0, dryRun: 0 };
   const list = Array.isArray(rows) ? rows : [];
 
   for (const row of list) {
@@ -59,9 +64,11 @@ export function publishStatesFromLog(rows, { taskType = PUBLISH_TASK_TYPE } = {}
     const skipped = row.skipped === 1;
     // CORR-004：失败态优先于成功态 —— 失败的演练（dry_run=1 且 ok=0）必须判 failed，不得折叠成 dry_run。
     // 先按 ok 判成功与否，再按 dry_run 区分「演练成功 / 草稿成功」。
+    const message = row.message ?? '';
     const state = dryRun
       ? (ok ? 'dry_run' : 'failed')
-      : ok ? 'drafted' : skipped ? 'skipped' : 'failed';
+      : ok ? (String(message).startsWith(LIVE_OK_PREFIX) ? 'published' : 'drafted')
+        : skipped ? 'skipped' : 'failed';
 
     states[goodsId] = {
       state,
@@ -70,11 +77,12 @@ export function publishStatesFromLog(rows, { taskType = PUBLISH_TASK_TYPE } = {}
       dryRun,
       ok,
       skipped,
-      message: row.message ?? '',
+      message,
     };
 
     // counts 只统计「出现过的 goodsId」；pending 不存在于此（缺席即待发布）
     if (state === 'drafted') counts.drafted++;
+    else if (state === 'published') counts.published++;
     else if (state === 'failed') counts.failed++;
     else if (state === 'skipped') counts.skipped++;
     else if (state === 'dry_run') counts.dryRun++;

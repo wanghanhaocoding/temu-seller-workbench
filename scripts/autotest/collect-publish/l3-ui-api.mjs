@@ -135,7 +135,9 @@ const api = readText('src/api/temu.js');
   const cols = (vue.match(/const columns = \[[\s\S]*?\n\];/) ?? [''])[0];
   const noPublishColumn = !/\{ title: '发布状态', key: 'publish'/.test(vue)
     && !/key: 'publish'/.test(cols) && !/发布状态/.test(cols)
-    && (cols.match(/\{ title: '/g) ?? []).length === 8;
+    // 9 列：序号 / 行号(rowid) / ID / 商品信息 / 侵权状态 / 销量 / 预发布店铺 / 商品模板 / 采集时间（+ 操作列 title 写法不同）
+    //   旧值 8 是加「行号」列之前的快照，HEAD 上即已为 9（与发布方式改动无关的既有红）
+    && (cols.match(/\{ title: '/g) ?? []).length === 9;
 
   // ③ 发布启动体 = **逐项** item.payload.templateProductId（取自该行 ref_template_id）；
   //    并**显式否证**已移除的全局 options.templateProductId
@@ -144,7 +146,9 @@ const api = readText('src/api/temu.js');
   const startBody = (vue.match(/await startTask\(PUBLISH_TASK_TYPE, \{[\s\S]*?\n\s*\}\);/) ?? [''])[0];
   const startBodyClean = /items,/.test(startBody) && /dryRun,/.test(startBody)
     && /confirm: dryRun \? undefined : publishConfirm\.value\.trim\(\)/.test(startBody)
-    && !/options/.test(startBody) && !/templateProductId/.test(startBody);
+    // 老板 2026-11-27：启动体允许且只允许带 options.publishMode（发布方式）；仍禁止任何全局模板字段
+    && /options: \{ publishMode: live \? 'publish' : 'draft' \}/.test(startBody)
+    && !/options:\s*\{[^}]*templateProductId/.test(startBody) && !/templateProductId/.test(startBody);
   // 全文件逐行分类：`templateProductId` 除注释说明外，只允许出现在「逐项 payload 构造」这一处代码上
   //   ⇒ 任何 `options.templateProductId` / `options: { templateProductId: … }` 形态都会被这条抓住
   const tplLines = [...vue.matchAll(/^.*templateProductId.*$/gm)].map((m) => m[0].trim());
@@ -169,7 +173,7 @@ const api = readText('src/api/temu.js');
     + '④不再要求全局模板商品 SPU 必填（发布前校验只剩令牌）；另：真执行二次确认 Modal + 真执行 ≤5 项仍成立',
     fiveTabs && switchable && noPublishColumn && perItem && startBodyClean && noGlobalTpl && noSpuRequired && maxFive && modal,
     `页签=[${tabLabels.join('|')}] 可切换=${switchable} 无发布状态列=${noPublishColumn} `
-    + `逐项模板=${perItem} 启动体无options=${startBodyClean} 全文件无全局模板=${noGlobalTpl} `
+    + `逐项模板=${perItem} 启动体仅带publishMode=${startBodyClean} 全文件无全局模板=${noGlobalTpl} `
     + `无SPU必填=${noSpuRequired} ≤5=${maxFive} Modal=${modal}`,
     'TASK-009 / 规格变更（页签 + 逐项模板）');
 }
@@ -205,13 +209,14 @@ const api = readText('src/api/temu.js');
   const apiSrc = readText('server/api-server.mjs');
   const mergedBlock = (apiSrc.match(/const MERGED_PUBLISH_STATES = Object\.freeze\(\[([^\]]*)\]\)/) ?? ['', ''])[1];
   const beMergedKeys = [...mergedBlock.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort().join(',');
-  const expectUi = ['published', ...statusMod.PUBLISH_STATES].sort().join(',');
-  const autoPathHasNoPublished = !statusMod.PUBLISH_STATES.includes('published');
+  const expectUi = [...new Set(['published', ...statusMod.PUBLISH_STATES])].sort().join(',');
+  // 老板 2026-11-27 授权正式发布后，自动路径（task_log）也会产出 published（message 以「已发布 」开头）
+  const autoPathHasPublished = statusMod.PUBLISH_STATES.includes('published');
   c.check('AT-L3-09',
     '前后端态枚举一致：UI PUBLISH_TAG 键集 === server/publish-status.mjs 的 PUBLISH_STATES（自动路径五态，**不含** published）'
     + ' ∪ {published}，且逐字等于 server/api-server.mjs 的 MERGED_PUBLISH_STATES（合并出口同一张表）',
-    uiKeys === expectUi && beMergedKeys === uiKeys && beLogKeys === 'drafted,dry_run,failed,pending,skipped' && autoPathHasNoPublished,
-    `UI=[${uiKeys}] BE五态=[${beLogKeys}] BE合并态=[${beMergedKeys}] 自动路径无published=${autoPathHasNoPublished}`,
+    uiKeys === expectUi && beMergedKeys === uiKeys && beLogKeys === 'drafted,dry_run,failed,pending,published,skipped' && autoPathHasPublished,
+    `UI=[${uiKeys}] BE自动路径态=[${beLogKeys}] BE合并态=[${beMergedKeys}] 自动路径含published=${autoPathHasPublished}`,
     '五态口径 + W2 人工确认态');
 }
 
@@ -239,6 +244,8 @@ const api = readText('src/api/temu.js');
   ins.run('b-1', 'publishFromCollect', 'G-DRYOK', null, 1, 0, '演练（零写入）', 1, '2026-10-31T01:00:02Z');
   ins.run('b-1', 'publishFromCollect', 'G-SKIP', null, 0, 1, '跳过', 0, '2026-10-31T01:00:03Z');
   ins.run('b-1', 'publishFromCollect', 'G-FAIL', null, 0, 0, 'draft/add 失败', 0, '2026-10-31T01:00:04Z');
+  // 正式发布成功（message 以「已发布 」开头）→ 自动路径判 published
+  ins.run('b-1', 'publishFromCollect', 'G-LIVE', null, 1, 0, '已发布 999（草稿 123）', 0, '2026-10-31T01:00:05Z');
   // 异类任务行（必须不混入）
   ins.run('b-9', 'publish', 'G-OTHER-TASK', null, 1, 0, '别的任务', 0, '2026-10-31T02:00:00Z');
   seed.close();
@@ -278,7 +285,8 @@ const api = readText('src/api/temu.js');
       && body.states['G-DRYFAIL']?.state === 'failed' && body.states['G-DRYFAIL']?.dryRun === true
       && body.states['G-DRYOK']?.state === 'dry_run' && body.states['G-SKIP']?.state === 'skipped'
       && body.states['G-FAIL']?.state === 'failed' && !('G-OTHER-TASK' in body.states)
-      && JSON.stringify(body.counts) === JSON.stringify({ drafted: 1, failed: 2, skipped: 1, dryRun: 1 }),
+      && body.states['G-LIVE']?.state === 'published'
+      && JSON.stringify(body.counts) === JSON.stringify({ drafted: 1, published: 1, failed: 2, skipped: 1, dryRun: 1 }),
     `ready=${ready} status=${status} counts=${JSON.stringify(body?.counts)} stats=${JSON.stringify(Object.fromEntries(Object.entries(body?.states ?? {}).map(([k, v]) => [k, v.state])))}`,
     'TASK-009 / CORR-004');
 

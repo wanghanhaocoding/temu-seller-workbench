@@ -2,9 +2,12 @@
  * 「采集商品发布」任务（id=publishFromCollect）—— 本店模板骨架 × 采集箱详情肉 → **只到草稿**
  *
  * 三件事写在最前（Session 硬约束 / PLAN-CTX §2）：
- *   ① 本任务**只到 draft**：只允许 POST /visage-agent-seller/product/draft/add 与
- *      POST /visage-agent-seller/product/draft/save。**真发布（平台上架端点）由人类单独授权**，
- *      本模块不实现、不调用它（负向断言：本文件对上架端点的两种连写拼法均 0 命中）。
+ *   ① 两种发布方式（任务选项 `publishMode`，默认 `draft`）：
+ *      · draft（默认）：只到草稿 —— POST /visage-agent-seller/product/draft/add + POST /visage-agent-seller/product/draft/save，
+ *        **绝不**调用正式上架（行为级负向断言仍成立：draft 模式下上架调用数 = 0）。
+ *      · publish（老板 2026-11-27 授权）：draft/add → draft/save（先把工作存下）→ 正式上架 `client.productAdd`。
+ *        上架失败或未返回商品 ID 时草稿已保存，返回显式失败并提示「先核实是否已发布，避免重复发布」。
+ *        上架调用在本文件里**只有一处**，且只在 `publishMode === 'publish'` 且非演练时可达。
  *   ② 与既有 server/publish-clone-task.mjs（id=publish、克隆发布、令牌 PUBLISH_CLONE，仍含真发布路径）的关系：
  *      两者共享 server/publish-builder.mjs / server/publish-align.mjs / server/publish-template-merge.mjs，
  *      但语义不同 —— 克隆＝「源商品即模板」；本任务＝「本店某商品作骨架 + 采集箱 detail_json 作肉」。
@@ -38,6 +41,22 @@ export const PUBLISH_TASK_ID = 'publishFromCollect';
 export const CONFIRM_TOKEN = 'PUBLISH_FROM_COLLECT';
 /** 真执行单次上限（演练不限）。draft-only，但仍取小值防误批量。 */
 export const REAL_MAX = 5;
+
+/** 发布方式：只存草稿（默认）/ 正式发布（存草稿后上架） */
+export const PUBLISH_MODE_DRAFT = 'draft';
+export const PUBLISH_MODE_LIVE = 'publish';
+export const PUBLISH_MODES = [
+  { value: PUBLISH_MODE_DRAFT, label: '只存草稿' },
+  { value: PUBLISH_MODE_LIVE, label: '正式发布（存草稿后上架）' },
+];
+/** 正式发布成功时 message 的固定前缀（publish-status.mjs 据此折叠成 published 态，改动需两边同步） */
+export const LIVE_OK_PREFIX = '已发布 ';
+
+/** 解析本次发布方式：只认字面值 'publish'，其余一律按草稿（fail-safe） */
+export function publishModeOf(item, options) {
+  const v = item?.payload?.publishMode ?? options?.publishMode;
+  return v === PUBLISH_MODE_LIVE ? PUBLISH_MODE_LIVE : PUBLISH_MODE_DRAFT;
+}
 
 /** 从待办项解析「采集商品 goodsId」（供夹具断言复用；引擎按 item.key 传值）。 */
 export function collectGoodsIdOf(item) {
@@ -121,13 +140,14 @@ registerTask({
   confirmToken: CONFIRM_TOKEN,
   maxReal: REAL_MAX,
   interfaceStatus: 'ready',
-  note: '以本店某商品为骨架 + 采集箱 detail_json 为肉，合并构造发布体并**只存草稿**（product/draft/add + product/draft/save）；'
-    + '绝不做真发布（平台上架端点需人类单独授权，本模块不实现、不调用）。detail_json.fetchStatus !== "ok" 时直接拒绝建草稿。'
+  note: '以本店某商品为骨架 + 采集箱 detail_json 为肉，合并构造发布体。发布方式默认「只存草稿」（product/draft/add + product/draft/save）；'
+    + '选「正式发布」时先存草稿再正式上架（不可逆；上架失败时草稿已保留）。detail_json.fetchStatus !== "ok" 时直接拒绝。'
     + '真执行需 confirm="PUBLISH_FROM_COLLECT"，上限 5/次。真写前逐条打印写入清单（含 notAvailable / 换算 factor / warnings）。',
   fields: [
     { name: 'templateProductId', label: '模板商品 SPU（本店，供骨架）', type: 'number', required: true, hint: '来自 POST /visage-agent-seller/product/query（单数 productId）；建议选一个属性/规格配置完整的本店商品' },
     { name: 'productNameSuffix', label: '标题后缀', type: 'text', default: '', hint: '拼在采集标题之后' },
     { name: 'priceUnit', label: '采集价单位', type: 'text', default: '', hint: '留空=按权威假设「元」×100 换算；填 cent 表示采集值已是最小单位（不再乘）' },
+    { name: 'publishMode', label: '发布方式', type: 'select', default: PUBLISH_MODE_DRAFT, options: PUBLISH_MODES, hint: '正式发布 = 存草稿后直接上架（不可逆）' },
     { name: 'batchSize', label: '每批数量', type: 'number', default: 1, min: 1, max: 5 },
   ],
   item: { key: 'collectGoodsId', label: '采集商品 goodsId', hint: '每行一个 collected_goods.goods_id（采集箱里的商品，不是本店商品）' },
@@ -155,6 +175,8 @@ registerTask({
     // 步骤 1：goodsId 校验
     const goodsId = collectGoodsIdOf(item);
     if (!goodsId) return { ok: false, message: '缺少采集商品 goodsId（item.key / payload.collectGoodsId）' };
+    // 发布方式：只认字面值 'publish' 才正式上架，其余一律只存草稿（fail-safe）
+    const live = publishModeOf(item, options) === PUBLISH_MODE_LIVE;
 
     // 步骤 2：手填的模板 SPU（可空 —— 淘金迁移来的商品自带引用模板，校验挪到取到采集肉之后的步骤 3b）
     const given = (v) => (v === null || v === undefined || v === '' || Number(v) === 0 ? undefined : v);
@@ -289,12 +311,12 @@ registerTask({
       const imgCount = collectImageUrls(payload).length;
       return {
         ok: true,
-        message: '演练（零写入）：未调用 queryOrSaveSpec/queryCategoryTemplateProperties/materializePayloadImages/draft/add/draft/save；'
+        message: '演练（零写入，发布方式=' + (live ? '正式发布' : '只存草稿') + '）：未调用 queryOrSaveSpec/queryCategoryTemplateProperties/materializePayloadImages/draft/add/draft/save' + (live ? '/正式上架' : '') + '；'
           + '将解析 ' + uniqueSpecs + ' 个规格值、素材化 ' + imgCount + ' 张图、写入 ' + Object.keys(payload).length + ' 个顶层字段。清单：' + lines.join(' | '),
       };
     }
 
-    // 步骤 10：真执行 —— 只到 draft（先 draft/add 拿 productDraftId，注入后 draft/save）
+    // 步骤 10：真执行 —— 先 draft/add 拿 productDraftId，注入后 draft/save；publishMode=publish 时再走步骤 11 正式上架
     let draftId;
     try {
       draftId = await client.draftAdd(payload.lastCatId);
@@ -309,12 +331,28 @@ registerTask({
       return { ok: false, message: '发布体 schema 异常（注入 productDraftId 后）：缺[' + v2.missing.join(',') + '] 多[' + v2.extra.join(',') + ']' };
     }
     const lines2 = formatWriteManifest(manifest, payload);
+    if (live) lines2.push('  发布方式=正式发布：draft/save 成功后将正式上架（不可逆）');
     for (const l of lines2) console.log(l);
     try {
       await client.draftSave(payload);
-      return { ok: true, message: '已存草稿 ' + draftId + '（未做真发布）：' + lines2.join(' | ') };
     } catch (e) {
-      return { ok: false, message: 'draft/save 失败：' + (e?.message ?? e) + '（草稿 ' + draftId + ' 已创建但未保存）' };
+      return { ok: false, message: 'draft/save 失败：' + (e?.message ?? e) + '（草稿 ' + draftId + ' 已创建但未保存' + (live ? '，未上架' : '') + '）' };
     }
+    if (!live) {
+      return { ok: true, message: '已存草稿 ' + draftId + '（未做真发布）：' + lines2.join(' | ') };
+    }
+
+    // 步骤 11（仅 publishMode=publish）：正式上架。草稿已保存，失败也不丢工作。
+    let added;
+    try {
+      added = await client.productAdd(payload);
+    } catch (e) {
+      return { ok: false, message: '正式发布失败：' + (e?.message ?? e) + '（草稿 ' + draftId + ' 已保存；请先在平台核实是否已发布，避免重复发布）' };
+    }
+    const newId = added?.productId;
+    if (!newId) {
+      return { ok: false, message: '已提交正式发布但未返回商品 ID（草稿 ' + draftId + '）；请在平台核实是否已发布，避免重复发布' };
+    }
+    return { ok: true, message: LIVE_OK_PREFIX + newId + '（草稿 ' + draftId + '）：' + lines2.join(' | ') };
   },
 });

@@ -774,7 +774,8 @@ async function stageStatus() {
   const st = await import('../server/publish-status.mjs');
   const { publishStatesFromLog, PUBLISH_TASK_TYPE, PUBLISH_STATES } = st;
   expect(PUBLISH_TASK_TYPE === 'publishFromCollect', 'PUBLISH_TASK_TYPE=' + PUBLISH_TASK_TYPE);
-  expect(PUBLISH_STATES.join(',') === 'pending,dry_run,drafted,failed,skipped', 'PUBLISH_STATES=' + PUBLISH_STATES.join(','));
+  // 老板 2026-11-27 授权正式发布：自动路径新增 published（message 以「已发布 」开头）
+  expect(PUBLISH_STATES.join(',') === 'pending,dry_run,drafted,published,failed,skipped', 'PUBLISH_STATES=' + PUBLISH_STATES.join(','));
 
   // rows 已按 id DESC（越靠前越新）
   const rows = [
@@ -791,6 +792,8 @@ async function stageStatus() {
     // CORR-004 方向二：同一 goodsId 先失败后成功 → 最新成功必须胜出
     { task_type: PUBLISH_TASK_TYPE, item_key: 'G7', ok: 1, skipped: 0, dry_run: 0, message: '先失败后成功：最新（草稿已建）', at: '2026-10-31T07:05:00Z', batch_id: 'b4' },
     { task_type: PUBLISH_TASK_TYPE, item_key: 'G7', ok: 0, skipped: 0, dry_run: 0, message: '先失败后成功：旧（失败，应被折叠）', at: '2026-10-31T07:00:00Z', batch_id: 'b1' },
+    // 老板 2026-11-27 授权正式发布：message 以「已发布 」开头 → 自动路径判 published
+    { task_type: PUBLISH_TASK_TYPE, item_key: 'G8', ok: 1, skipped: 0, dry_run: 0, message: '已发布 999（草稿 D8）', at: '2026-10-31T06:00:00Z', batch_id: 'b4' },
     { task_type: 'offline', item_key: 'G9', ok: 1, skipped: 0, dry_run: 0, message: '异类任务行（应被忽略）', at: '2026-10-31T09:00:00Z', batch_id: 'bx' },
     { task_type: PUBLISH_TASK_TYPE, item_key: '', ok: 1, skipped: 0, dry_run: 0, message: '空 key（应被忽略）', at: '2026-10-31T09:00:00Z', batch_id: 'bx' },
   ];
@@ -803,9 +806,10 @@ async function stageStatus() {
   // CORR-004 两方向：先成功后失败 → failed；先失败后成功 → drafted
   expect(res.states.G6?.state === 'failed' && res.states.G6?.batchId === 'b4', '先成功后失败未取失败态（CORR-004）：' + JSON.stringify(res.states.G6));
   expect(res.states.G7?.state === 'drafted' && res.states.G7?.batchId === 'b4', '先失败后成功未取成功态（CORR-004）：' + JSON.stringify(res.states.G7));
-  expect(JSON.stringify(counts) === '{"drafted":2,"failed":3,"skipped":1,"dryRun":1}', 'counts=' + JSON.stringify(counts));
+  expect(res.states.G8?.state === 'published', '正式发布成功行未判 published：' + JSON.stringify(res.states.G8));
+  expect(JSON.stringify(counts) === '{"drafted":2,"published":1,"failed":3,"skipped":1,"dryRun":1}', 'counts=' + JSON.stringify(counts));
   const keys = Object.keys(res.states).sort().join(',');
-  expect(keys === 'G1,G2,G3,G4,G5,G6,G7', 'states keys=' + keys);
+  expect(keys === 'G1,G2,G3,G4,G5,G6,G7,G8', 'states keys=' + keys);
   expect(!Object.keys(res.states).includes('pending'), '后端竟产出 pending（应缺失即待发布）');
   expect(!res.states.G9 && !res.states[''], '异类 taskType / 空 key 未被忽略');
   const foreignTaskTypeIgnored = !res.states.G9;

@@ -471,17 +471,24 @@ const tpl = templateForMeat(meatA);
     'R-09 / 阻塞 C 修复的承重面（M8 击杀目标）');
 }
 
-// ── AT-L1-13 源码级负向断言：draft-only，无真上架拼法 ──────────────────────
+// ── AT-L1-13 源码级：真上架调用只有 1 处，且被「只存草稿即返回」的分支挡在后面 ──────
+//   老板 2026-11-27 授权「正式发布」后，旧口径（真上架拼法 0 命中）不再成立；新口径：
+//   ① 代码里真正的上架调用 `client.<上架方法>(` 恰 1 处；② 它出现在 `if (!live) {` 之后（草稿模式先返回）；
+//   ③ draft/add 与 draft/save 照旧存在。草稿模式行为级的「上架调用数 = 0」由 AT-L1-04/05/06 继续兜底。
 {
   const src = readText('server/publish-from-collect-task.mjs');
-  const publishHits = countMatches(src, new RegExp(K_PUBLISH_METHOD, 'g')) + countMatches(src, new RegExp(K_PUBLISH_PATH, 'g'));
+  const callRe = new RegExp('client\\.' + K_PUBLISH_METHOD + '\\(', 'g');
+  const liveCalls = countMatches(src, callRe);
+  const liveGate = src.indexOf('if (!live) {');
+  const callIdx = src.search(new RegExp('client\\.' + K_PUBLISH_METHOD + '\\('));
+  const gated = liveCalls === 1 && liveGate >= 0 && callIdx > liveGate;
   const draftAdd = countMatches(src, /product\/draft\/add/g);
   const draftSave = countMatches(src, /product\/draft\/save/g);
   c.check('AT-L1-13',
-    '源码级：server/publish-from-collect-task.mjs 对真上架端点两种拼法 0 命中；draft/add 与 draft/save 各 ≥1（draft-only 实现事实）',
-    publishHits === 0 && draftAdd >= 2 && draftSave >= 2,
-    `真上架拼法命中=${publishHits} draft/add=${draftAdd} draft/save=${draftSave}`,
-    'G4 硬约束（不得真发布）');
+    '源码级：server/publish-from-collect-task.mjs 真上架调用恰 1 处且位于 `if (!live)` 草稿早退之后；draft/add 与 draft/save 各 ≥2',
+    gated && draftAdd >= 2 && draftSave >= 2,
+    `真上架调用=${liveCalls} 草稿早退位置=${liveGate} 上架调用位置=${callIdx} draft/add=${draftAdd} draft/save=${draftSave}`,
+    'G4（老板 2026-11-27 授权正式发布；默认仍只存草稿）');
 }
 
 // ── AT-L1-14 真库完整性：跑期内真库一行都不许增/改（不变量 = 测前测后相等）────
