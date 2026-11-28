@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Temu · 图片更新助手",
+  "version": "0.2.0",
+  "description": "Temu 卖家后台「发起图片更新」页：① 一键取消「素材语言」里除英语以外的勾选；② 鼠标停在图片格子上按 Ctrl+V（或把图片拖进去），自动经素材中心上传并填入这一格。都不会点「提交」。",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://agentseller.temu.com/*",
+        "https://agentseller-us.temu.com/*",
+        "https://agentseller-eu.temu.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://agentseller.temu.com/*",
+        "https://agentseller-us.temu.com/*",
+        "https://agentseller-eu.temu.com/*"
+      ],
+      "js": [
+        "paste.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
