@@ -152,6 +152,58 @@
       <img v-if="previewUrl" :src="previewUrl" style="width: 100%; display: block;" />
     </a-modal>
 
+    <!-- 图案 vs 结果 对比：与自动抠图页「原图 vs 产物」同一套形态（全屏、并排、等高、各自 contain 不变形）。
+         左侧默认是第二张输入「图案」（核对图案有没有被改字/改色/漏元素），可切到「底图」（核对场景/褶皱/透视有没有保住）。
+         数据不新拉：图案 / 底图 / 结果的 blob 页面上都已经有了，直接复用。 -->
+    <a-modal
+      v-model:open="compareOpen"
+      :title="`图案 vs 结果 · ${compareItem?.patternName ?? ''}${compareItem?.baseLabel ? ' · ' + compareItem.baseLabel : ''}`"
+      width="100vw"
+      wrap-class-name="compare-fullscreen"
+      :footer="null"
+      :z-index="1200"
+    >
+      <div v-if="compareMissing" class="hint" style="margin-bottom: 8px">{{ compareMissing }}</div>
+      <div class="compare-grid">
+        <figure class="compare-cell">
+          <figcaption>
+            <span class="compare-tag tag-src">参考图</span>
+            <span class="hint">{{ compareLeftHint }}</span>
+          </figcaption>
+          <div v-if="compareLeftOptions.length > 1" class="compare-switch">
+            <a-radio-group
+              :value="compareLeftIndex"
+              size="small"
+              button-style="solid"
+              @change="(e) => (compareLeftIndex = Number(e.target.value))"
+            >
+              <a-radio-button v-for="(o, i) in compareLeftOptions" :key="o.key" :value="i" :disabled="!o.url">
+                {{ o.label }}
+              </a-radio-button>
+            </a-radio-group>
+          </div>
+          <div class="compare-stage">
+            <a-image v-if="compareLeftUrl" :src="compareLeftUrl" :alt="compareLeftHint" />
+            <span v-else class="hint">这张已不在页面上（图案被移除 / 底图被删），没法对比</span>
+          </div>
+        </figure>
+        <figure class="compare-cell">
+          <figcaption>
+            <span class="compare-tag tag-out">结果（套图后）</span>
+            <span class="hint" v-if="compareItem?.width">{{ compareItem.width }}×{{ compareItem.height }}</span>
+          </figcaption>
+          <div class="compare-stage">
+            <a-image v-if="compareItem?.url" :src="compareItem.url" alt="结果" />
+            <a-spin v-else size="large" />
+          </div>
+        </figure>
+      </div>
+      <div class="hint compare-foot">
+        两张按同一高度对齐、各自居中不变形。左侧默认是「图案」，核对印花有没有改字、改色、漏元素；
+        切到「底图」核对场景、褶皱、透视有没有保住。要单张看大图或下载，点图片或卡片上的「下载」。
+      </div>
+    </a-modal>
+
     <a-card v-if="items.length" size="small" title="进度">
       <div class="res-grid">
         <div v-for="it in items" :key="it.key" class="res-card">
@@ -173,6 +225,10 @@
             <a-button v-if="it.url" size="small" type="link" @click="exportOne(it)">存桌面</a-button>
             <a-button v-if="it.url" size="small" type="link" @click="download(it)">下载</a-button>
             <a-button v-if="it.url" size="small" type="link" @click="sendOneToCutout(it)">送入抠图</a-button>
+            <!-- 与自动抠图页的「对比」按钮同形态：没出图时禁用 + 提示，出图后并排看大图 -->
+            <a-tooltip :title="it.url ? '图案 vs 结果 并排看大图' : '还没出图，先套一张'">
+              <a-button size="small" type="link" :disabled="!it.url" @click="openCompare(it)">对比</a-button>
+            </a-tooltip>
             <a-button v-if="it.status === 'failed'" size="small" type="link" @click="retryOne(it)">重试</a-button>
           </div>
         </div>
@@ -218,6 +274,40 @@ function openPreview(url) {
 }
 /** 图案：可多张（一张底图配多个印花 = 多 SKU） */
 const patterns = reactive([]);
+
+/* ── 图案 vs 结果 对比（与自动抠图页 openCompare 同形态）──────────────── */
+const compareOpen = ref(false);
+const compareKey = ref('');
+const compareMissing = ref('');
+/** 0 = 图案（第二张输入，默认），1 = 底图 */
+const compareLeftIndex = ref(0);
+// 用 computed 跟着 items 走：弹窗开着时点了「重试」，右侧会换成新结果，不会挂着旧图
+const compareItem = computed(() => items.find((i) => i.key === compareKey.value) ?? null);
+/** 底图 blob：预设走 presetBlobs；手动上传的底图只有当前那一张（base） */
+function baseUrlOf(it) {
+  if (!it) return '';
+  return presetUrl(it.baseName) || (base.name === it.baseName ? base.url : '');
+}
+const compareLeftOptions = computed(() => {
+  const it = compareItem.value;
+  return [
+    { key: 'pattern', label: '图案', hint: it?.patternName ?? '', url: patterns.find((p) => p.name === it?.patternName)?.url ?? '' },
+    { key: 'base', label: '底图', hint: it?.baseLabel ?? it?.baseName ?? '', url: baseUrlOf(it) },
+  ];
+});
+const compareLeftUrl = computed(() => compareLeftOptions.value[compareLeftIndex.value]?.url ?? '');
+const compareLeftHint = computed(() => compareLeftOptions.value[compareLeftIndex.value]?.hint ?? '');
+
+function openCompare(it) {
+  if (!it?.url) return;
+  compareKey.value = it.key;
+  const opts = compareLeftOptions.value;
+  // 每次打开都从「图案」看起；图案已被移除时退到底图，两张都没了就在弹窗里说明
+  compareLeftIndex.value = opts[0].url ? 0 : (opts[1].url ? 1 : 0);
+  const miss = opts.filter((o) => !o.url).map((o) => o.label);
+  compareMissing.value = miss.length ? `页面上已没有：${miss.join(' / ')}（重新粘一次就能对比）` : '';
+  compareOpen.value = true;
+}
 /** 出图结果队列（与 patterns 一一对应） */
 const items = reactive([]);
 
@@ -770,4 +860,44 @@ onBeforeUnmount(() => {
 .preset-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .preset-bar .muted { color: #bfbfbf; font-size: 11px; margin-left: 6px; }
 .preview-modal .ant-modal-body { padding: 0; }
+
+/* ── 图案 vs 结果 对比（与 cutout.vue 的 compare-* 同一套样式，改一处记得同步另一处）── */
+.compare-switch { margin: 0 0 8px; }
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+.compare-cell { margin: 0; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.compare-cell figcaption { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex: none; }
+.compare-tag { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; color: #fff; }
+.tag-src { background: #8c8c8c; }
+.tag-out { background: #1677ff; }
+.compare-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.compare-stage :deep(.ant-image) { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.compare-stage :deep(.ant-image img) { max-width: 100%; max-height: 100%; object-fit: contain; }
+.compare-foot { margin-top: 10px; flex: none; }
+</style>
+
+<!-- 全屏覆盖规则必须在非 scoped 块里（antd Modal 被 Teleport 到 body，拿不到 data-v 属性；见 cutout.vue 同名块的说明）。
+     不能指望 cutout.vue 那份：那是懒加载路由，没进过抠图页时它的样式根本没注入。规则与那份逐条相同，重复注入无害。 -->
+<style>
+.compare-fullscreen .ant-modal { margin: 0; top: 0; padding-bottom: 0; }
+.compare-fullscreen .ant-modal-content { display: flex; flex-direction: column; height: 100vh; border-radius: 0; }
+.compare-fullscreen .ant-modal-header { flex: none; margin-bottom: 0; }
+.compare-fullscreen .ant-modal-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.compare-fullscreen .ant-modal-close { top: 12px; inset-inline-end: 16px; }
 </style>
