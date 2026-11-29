@@ -18,6 +18,7 @@
  */
 
 import fs from 'node:fs';
+import { cutoutDirs } from './cutout-settings.mjs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
@@ -261,7 +262,7 @@ function templateText() {
 }
 
 /** 收件目录里第一张图（按钮入口的默认样图） */
-export function firstInboxImage(dir = DEFAULT_IN_DIR) {
+export function firstInboxImage(dir = cutoutDirs().inputDir) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(abs)) return null;
   const f = fs.readdirSync(abs).find((n) => IMAGE_EXTS.has(path.extname(n).toLowerCase()));
@@ -316,7 +317,7 @@ export async function runCutoutProbe({ imagePath, outDir = PROBE_DEFAULT_OUT, on
     if (!sc.ok) throw new Error(`PNG 解析器自检失败：${JSON.stringify(sc.results)}`);
 
     const src = imagePath ? path.resolve(imagePath) : firstInboxImage();
-    if (!src) throw new Error(`没有样图：先放一张商品原图进 ${DEFAULT_IN_DIR} 再点检测`);
+    if (!src) throw new Error(`没有样图：先放一张商品原图进 ${cutoutDirs().inputDir} 再点检测`);
     if (!fs.existsSync(src)) throw new Error(`样图不存在：${src}`);
     evidence.image = path.basename(src);
 

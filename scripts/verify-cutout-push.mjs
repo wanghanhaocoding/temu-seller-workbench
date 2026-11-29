@@ -30,6 +30,7 @@ process.env.TAOJIN_CDP_PORT = '19997';
 process.env.DOUBAO_CDP_PORT = '19996';
 // 桥模块会传递导入这几个，顺手隔离，避免误写真实 data/
 process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
+process.env.CUTOUT_SETTINGS_FILE = path.join(TMP, 'settings.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
 process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');

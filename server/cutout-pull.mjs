@@ -20,7 +20,7 @@ import path from 'node:path';
 import { pullOrders } from './taojin-pull.mjs';
 import { ORDER_STATUS, PENDING_STATUS } from './taojin-client.mjs';
 import { taojinStatus, ensureTaojinBrowser, connect, TAOJIN_ORDER_URL } from './taojin-web.mjs';
-import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR } from './cutout-task.mjs';
+import { cutoutDirs } from './cutout-settings.mjs';
 import { recordSkcPulled, skcRegistrySummary } from './cutout-skc.mjs';
 import { sweepPush } from './cutout-upload-bridge.mjs';
 
@@ -138,11 +138,14 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
     }
     const cfg = loadPullConfig();
     step(`拉取「${PULL_STATUS_OPTIONS.find((o) => o.value === cfg.orderStatus)?.label ?? cfg.orderStatus}」订单…`);
+    // 目录一律跟随配置（收件/产物都可在页面「⚙ 配置」里改）：
+    // 若这里写死常量，就会出现「改了收件目录、拉取还往旧目录下」的静默错位。
+    const { inputDir: pullDir, outDir: pullProductDir } = cutoutDirs();
     const r = await pullOrders({
       orderStatus: cfg.orderStatus,
-      outDir: DEFAULT_IN_DIR,
+      outDir: pullDir,
       // 产物目录：判「这个 SKC 抠过没」要看 out/，收件目录里当然没有产物
-      productDir: DEFAULT_OUT_DIR,
+      productDir: pullProductDir,
       maxOrders,
       download: true,
       skipExisting: true,
@@ -165,8 +168,8 @@ export async function runPull({ reason = 'manual', maxOrders = PULL_MAX_ORDERS, 
       reused: r.index?.reused ?? 0,
       present: r.index?.present ?? 0,
       skcTotal: skcRec.total,
-      skc: skcRegistrySummary(DEFAULT_OUT_DIR),
-      dir: path.relative(process.cwd(), path.resolve(DEFAULT_IN_DIR)).replace(/\\/g, '/'),
+      skc: skcRegistrySummary(pullProductDir),
+      dir: path.relative(process.cwd(), pullDir).replace(/\\/g, '/'),
     };
     state.lastAt = result.at;
     state.lastResult = result;

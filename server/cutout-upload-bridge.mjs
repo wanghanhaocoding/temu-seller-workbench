@@ -29,6 +29,7 @@ import { PENDING_STATUS, fetchAllOrders } from './taojin-client.mjs';
 import { uploadImage, bindProductionImages } from './taojin-upload.mjs';
 import { taojinStatus } from './taojin-web.mjs';
 import { DEFAULT_IN_DIR, DEFAULT_OUT_DIR } from './cutout-task.mjs';
+import { cutoutDirs } from './cutout-settings.mjs';
 import { outputFileFor } from './cutout-output.mjs';
 
 /** 单个 SKC 一次最多回填多少单 —— 防止一次误触把几十单都改了 */
@@ -179,13 +180,15 @@ function snapshotPulledAt(pullDir) {
   }
 }
 
-/** 没指定拉取目录时：先收件目录（cutout-pull 的落点），再兼容旧的 data/taojin/last */
+/** 没指定拉取目录时：先**当前配置的**收件目录（cutout-pull 的落点），再兼容旧的 data/taojin/last。
+ *  必须读配置而不是常量：否则改了收件目录后，回填会去旧目录找 orders.json，找不到就静默不回填。 */
 function resolvePullDir(pullDir) {
   if (pullDir) return pullDir;
-  for (const d of [DEFAULT_IN_DIR, LAST_PULL_DIR]) {
+  const configured = cutoutDirs().inputDir;
+  for (const d of [configured, LAST_PULL_DIR, DEFAULT_IN_DIR]) {
     if (fs.existsSync(path.join(path.resolve(d), 'orders.json'))) return d;
   }
-  return DEFAULT_IN_DIR;
+  return configured;
 }
 
 /**
@@ -402,7 +405,7 @@ function outFileFor(outAbs, skc) {
  * 只算不写：哪些 SKC 已有产物、且有还没回填的待整理订单。
  * @param {Set<string>|string[]} [opts.only] 只算这些 orderId:productSkuId
  */
-export function planSweep({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, maxSkc = SWEEP_MAX_SKC, only, onlySkcs } = {}) {
+export function planSweep({ inputDir = cutoutDirs().inputDir, outDir = cutoutDirs().outDir, maxSkc = SWEEP_MAX_SKC, only, onlySkcs } = {}) {
   const orders = readOrders(inputDir) ?? [];
   const pulledAtMs = snapshotPulledAt(inputDir);
   const ledger = loadLedger();
@@ -430,7 +433,7 @@ export function planSweep({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR,
  * 清理台账里已经无关的失败 / 已离开记录：订单不在当前快照的「待整理」里了，就没必要再挂着。
  * 只动本地台账，不发请求。快照读不到时什么都不删。
  */
-export function pruneLedger({ inputDir = DEFAULT_IN_DIR } = {}) {
+export function pruneLedger({ inputDir = cutoutDirs().inputDir } = {}) {
   const orders = readOrders(inputDir);
   if (!orders) return { pruned: 0 };
   const keep = new Set(orders.filter(isPending).map((o) => `${o.id}:${o.skuId}`));
@@ -454,7 +457,7 @@ export function pruneLedger({ inputDir = DEFAULT_IN_DIR } = {}) {
  * @param {string[]} [opts.onlySkcs] 只回填这些 SKC（页面勾选的那几张图；不传 = 全部）
  */
 export async function sweepPush({
-  inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, dryRun = true, reason = 'manual', requireEnabled = false, only, onlySkcs,
+  inputDir = cutoutDirs().inputDir, outDir = cutoutDirs().outDir, dryRun = true, reason = 'manual', requireEnabled = false, only, onlySkcs,
 } = {}) {
   if (requireEnabled && !isPushEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
   if (loadLedger().corrupt) return { ok: false, error: CORRUPT_MSG };
@@ -529,7 +532,7 @@ let pendingDirs = null;
  * 出图后调用：几秒后在后台跑一次 sweepPush。连续出图会合并成一次（一次实时查询）。
  * @param {boolean} [opts.force] 任务选项 pushToTaojin=on 时为 true：不看总开关
  */
-export function scheduleSweep({ force = false, inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, delayMs = SWEEP_DEBOUNCE_MS } = {}) {
+export function scheduleSweep({ force = false, inputDir = cutoutDirs().inputDir, outDir = cutoutDirs().outDir, delayMs = SWEEP_DEBOUNCE_MS } = {}) {
   pendingForce = pendingForce || !!force;
   pendingDirs = { inputDir, outDir };
   if (sweepTimer) return;

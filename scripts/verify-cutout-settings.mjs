@@ -150,6 +150,42 @@ rmSettings();
 console.log('\n=== T8 CUTOUT_SETTINGS_FILE 生效 ===');
 assertOk('模块常量指向临时文件（验证隔离的前提）', path.resolve(s.SETTINGS_FILE) === path.resolve(SETTINGS), s.SETTINGS_FILE);
 
+/* ── T9 【回归】所有抠图模块必须读配置，不能残留模块级常量 ──
+ * 这条守的是一个**已经踩过的坑**：初版只改了 api-server，cutout-pull 还在用
+ * `DEFAULT_IN_DIR`，于是「改了收件目录、拉取还往旧目录下」——页面看着生效，实际没生效。
+ * 只能用源码级断言：这类错位运行时表现就是「看起来正常」。
+ */
+console.log('\n=== T9 【回归】抠图模块都接上了配置 ===');
+{
+  const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+  const mustUseSettings = ['cutout-pull.mjs', 'cutout-upload-bridge.mjs', 'pattern-swap.mjs', 'cutout-probe.mjs', 'api-server.mjs'];
+  for (const f of mustUseSettings) {
+    const src = fs.readFileSync(path.join(ROOT, 'server', f), 'utf8');
+    assertOk(`${f} 读过 cutout-settings（目录才跟着配置走）`,
+      /from '\.\/cutout-settings\.mjs'/.test(src), '未 import cutout-settings');
+  }
+  // 这几个模块里残留模块级常量 = 配置对它们不生效
+  const mustNotHardcode = ['cutout-pull.mjs', 'cutout-upload-bridge.mjs'];
+  for (const f of mustNotHardcode) {
+    const src = fs.readFileSync(path.join(ROOT, 'server', f), 'utf8');
+    // 允许：import 行、注释、以及 resolvePullDir 里那个显式兼容兜底
+    const offenders = src.split('\n')
+      .map((line, i) => ({ line, no: i + 1 }))
+      .filter(({ line }) => /DEFAULT_(IN|OUT)_DIR/.test(line))
+      .filter(({ line }) => !/^\s*(\*|\/\/)/.test(line))          // 注释
+      .filter(({ line }) => !/^import /.test(line))                // import
+      .filter(({ line }) => !/LAST_PULL_DIR, DEFAULT_IN_DIR/.test(line));  // 显式兜底
+    assertOk(`${f} 不再把目录常量当默认值用`,
+      offenders.length === 0, offenders.map((o) => `L${o.no}: ${o.line.trim()}`).join(' | '));
+  }
+  // 测试自身也必须隔离配置，否则会读真实 settings.json → 结果随使用者配置飘
+  for (const f of ['verify-cutout-task.mjs', 'verify-cutout-push.mjs', 'verify-cutout-settings.mjs']) {
+    const src = fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8');
+    assertOk(`${f} 隔离了 CUTOUT_SETTINGS_FILE`,
+      /process\.env\.CUTOUT_SETTINGS_FILE\s*=/.test(src), '未隔离，会读真实配置');
+  }
+}
+
 /* ── 收尾 ──────────────────────────────────────────────────────── */
 // 清理尽力而为：本脚本 import 了 cutout-task，它传递 import 的 SQLite 会占着 verify.db，
 // Windows 上删不掉打开的文件 —— 残留不影响验证结论。

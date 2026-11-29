@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs';
+import { cutoutDirs } from './cutout-settings.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -190,8 +191,11 @@ export async function generateSwap({ baseName, patternName, prompt, ratio = '自
   return { ok: true, file, bytes, width: info.width, height: info.height, ms: Date.now() - t0 };
 }
 
-/** 抠图收件目录（与 cutout-task.mjs 的 DEFAULT_IN_DIR 同值；套完直接进抠图队列用） */
-export const CUTOUT_IN_DIR = process.env.CUTOUT_IN_DIR ? path.resolve(process.env.CUTOUT_IN_DIR) : path.resolve('data', 'cutout', 'in');
+/** 抠图收件目录 —— 跟随「⚙ 配置」里的当前生效值。
+ *  不能写死常量：改了收件目录后，套图产物会复制进旧目录，抠图列表看不到它。 */
+export function cutoutInDir() {
+  return process.env.CUTOUT_IN_DIR ? path.resolve(process.env.CUTOUT_IN_DIR) : cutoutDirs().inputDir;
+}
 
 /**
  * 把套图产物复制进抠图收件目录 —— 「套完直接抠」，不用手动下载再搬文件。
@@ -201,7 +205,8 @@ export const CUTOUT_IN_DIR = process.env.CUTOUT_IN_DIR ? path.resolve(process.en
 export function sendOutputsToCutout(files = []) {
   const list = (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list.length) throw new Error('没有要送入的产物');
-  fs.mkdirSync(CUTOUT_IN_DIR, { recursive: true });
+  const destDir = cutoutInDir();
+  fs.mkdirSync(destDir, { recursive: true });
   const copied = [];
   for (const f of list) {
     const src = swapOutputPath(f);
@@ -209,13 +214,13 @@ export function sendOutputsToCutout(files = []) {
     // 扩展名必须沿用源文件：套图产物现在可能是 JPEG，硬写成 .png 会让抠图按 PNG 解析而失败
     const ext = path.extname(String(f)) || '.png';
     const stem = path.basename(String(f), ext);
-    let dst = path.join(CUTOUT_IN_DIR, stem + ext);
+    let dst = path.join(destDir, stem + ext);
     let n = 1;
-    while (fs.existsSync(dst)) dst = path.join(CUTOUT_IN_DIR, `${stem}-${n++}.png`);
+    while (fs.existsSync(dst)) dst = path.join(destDir, `${stem}-${n++}.png`);
     fs.copyFileSync(src, dst);
     copied.push(path.basename(dst));
   }
-  return { ok: true, copied: copied.length, files: copied, dir: CUTOUT_IN_DIR };
+  return { ok: true, copied: copied.length, files: copied, dir: destDir };
 }
 
 /* ── 默认底图（预设）────────────────────────────────────────────────

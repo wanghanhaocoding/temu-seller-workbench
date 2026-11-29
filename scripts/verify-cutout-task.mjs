@@ -39,6 +39,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cutout-verify-'));
 process.env.TEMU_DB_PATH = path.join(TMP, 'verify.db');
 process.env.AI_CONFIG_PATH = path.join(TMP, 'ai-config.json');
 process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
+process.env.CUTOUT_SETTINGS_FILE = path.join(TMP, 'settings.json');
 // 死端口：让淘金出海的 CDP 探测必然失败 —— 验证脚本绝不能碰到真实窗口/真实接口
 process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
