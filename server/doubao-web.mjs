@@ -230,6 +230,21 @@ export async function openChat({ url = DOUBAO_CHAT_URL } = {}) {
   const { send, evaluate, close } = await connect();
   try {
     await send('Page.enable');
+    // 先把窗口提到前台，再导航。
+    //
+    // 为什么需要：这个入口的文案是「打开豆包窗口登录」，但 ensureDoubaoBrowser 在窗口
+    // 已经开着时只回 'reused'、不新开 —— 如果不再 bringToFront，窗口就留在后面（实测：
+    // 窗口是 normal 状态、只是被别的窗口遮住），使用者只看到前端一条提示、找不到窗口。
+    // 浏览器域的方法在页面 session 上可用（已实测 getWindowForTarget/setWindowBounds 都通）。
+    try {
+      await send('Page.bringToFront');
+      const w = await send('Browser.getWindowForTarget');
+      const windowId = w?.result?.windowId;
+      // 最小化时 bringToFront 不够，显式拉回 normal（已是最小化/全屏时这步才是关键）
+      if (windowId != null) {
+        await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      }
+    } catch { /* 提不到前台不影响导航与状态检测 */ }
     await send('Page.navigate', { url });
     await sleep(4000);
     const info = await evaluate(`(() => {
