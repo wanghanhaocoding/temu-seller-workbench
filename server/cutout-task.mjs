@@ -246,28 +246,6 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
   }
 }
 
-/**
- * 读已落盘的提示词（供复用）。拿不到可用提示词 → null（调用方回退到 Codex 反推）。
- *
- * 两个条件同时成立才复用：
- *   1) 文件存在、可读、去空白后非空；
- *   2) **每张输入图的 mtime 都不比提示词新** —— 图被换过（手动替换同名文件 / 新增或更换参考图）
- *      就说明提示词是按旧图写的，拿来套新图会错得很静默：出图成功了，但图案对不上。
- * 自动拉取用 skipExisting:true 不会覆盖同名图，但人能手动换文件，所以这里必须看 mtime。
- */
-function readReusablePrompt(promptFile, imagePaths) {
-  try {
-    const promptMs = fs.statSync(promptFile).mtimeMs;
-    for (const p of imagePaths) {
-      // 图比提示词新 / 图读不到 → 不复用（图读不到宁可让反推报错，也不拿旧描述硬套）
-      if (fs.statSync(p).mtimeMs > promptMs) return null;
-    }
-    return fs.readFileSync(promptFile, 'utf8').trim() || null;
-  } catch {
-    return null;
-  }
-}
-
 registerTask({
   id: CUTOUT_TASK_ID,
   label: '自动抠图',
@@ -392,31 +370,15 @@ registerTask({
     const imagePaths = [src, ...extraRefs];
     if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
 
-    // 提示词复用：**只在「产物不存在」时用**（首次出图，或产物被删了要重出）。
-    //
-    // 三个条件都满足才复用（详见 readReusablePrompt）：
-    //   · 不是演练 —— 演练的目的就是看提示词；
-    //   · 不是重抠 —— 重抠的原因通常就是提示词不准导致出图不对，复用等于同输入再跑一遍，
-    //     白等还白花额度；
-    //   · 输入图没比提示词新 —— 图被换过时旧描述已过期。
-    const promptFile = path.join(absPromptDir, `${basename}.prompt.txt`);
-    const reusePrompt = !dryRun && cfg.skipExisting !== 'redo';
-    let prompt = reusePrompt ? readReusablePrompt(promptFile, imagePaths) : null;
-    // 复用与否要带进 task_log：进度 note 任务结束就没了，排查「为什么这次快/慢」得看日志
-    const promptReused = !!prompt;
-    if (prompt) {
-      engine?.note?.(`复用已有提示词（跳过 Codex）：${basename}.prompt.txt`);
-    } else {
-      engine?.note?.(`Codex 正在看图：${item.label}`);
-      prompt = await askers.codex({
-        imagePath: src,
-        imagePaths,
-        ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
-        // 停止任务时不再继续上游重试（暂停不打断：当前这张按用户要求跑完）
-        shouldAbort: () => engine?.isRunning?.() === false,
-      });
-      engine?.note?.(null);
-    }
+    engine?.note?.(`Codex 正在看图：${item.label}`);
+    const prompt = await askers.codex({
+      imagePath: src,
+      imagePaths,
+      ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
+      // 停止任务时不再继续上游重试（暂停不打断：当前这张按用户要求跑完）
+      shouldAbort: () => engine?.isRunning?.() === false,
+    });
+    engine?.note?.(null);
     if (!prompt) return { ok: false, message: '提示词为空（Codex 没返回内容，重试一次）' };
 
     if (dryRun) {
@@ -458,8 +420,6 @@ registerTask({
     dropNobleed(absOut, basename);
     const size = bytes ? `${(bytes / 1048576).toFixed(1)}MB，` : '';
     const channel = cfg.provider === 'ark' ? `火山方舟 API（付费${r?.cost ? ` ${r.cost} 元` : ''}）` : '豆包网页版（免费通道）';
-    // 复用提示词时明确标出来：否则日志里的耗时看起来跟「反推+出图」一样短，看不出到底省没省
-    const reuseNote = promptReused ? ' ｜ 提示词复用（未调 Codex）' : '';
 
     // 产物自检：比例 / 透明通道 / 贴边 / 底色。不合格**不判失败**（图已出，重跑要花额度），
     // 只在消息里点名，并落 audit.json 供页面标红 +「只重抠不合格的」筛。
@@ -496,6 +456,6 @@ registerTask({
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${reuseNote}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
   },
 });

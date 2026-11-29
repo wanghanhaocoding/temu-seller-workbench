@@ -258,10 +258,7 @@ assertOk('2 项全成功且计数自洽', st.ok === 2 && st.ok + st.skipped + st
 
 /* ── T4 真执行：桩恰好 1 次 + 实参完整 ─────────────── */
 console.log('\n=== T4 真执行：桩恰好 1 次 ===');
-// T3 演练已经写了 a.prompt.txt。这里要测「首次真执行会调 Codex」，必须先清掉留档，
-// 否则会走「提示词复用」分支（复用分支由 T4b 专门覆盖）。
 calls = [];
-fs.rmSync(path.join(PROMPT_DIR, 'a.prompt.txt'), { force: true });
 resetCodexCalls();
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
@@ -285,92 +282,6 @@ assertOk('不是模板拼出来的（证明没有套模板那一步）',
   String(arg.prompt ?? '').slice(0, 80));
 assertOk('真执行消息标明真实通道（免费）', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /豆包网页版（免费通道）/.test(String(l.message))), String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(0, 60));
 assertOk('计数自洽', st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
-
-/* ── T4b 提示词复用：已落盘就不再调 Codex（提速核心）───────── */
-console.log('\n=== T4b 提示词复用（跳过 Codex）===');
-// 这个用例守住提速的前提：提示词已在 promptDir，就不该再去问 Codex（每张 40~90s、还花额度）。
-// 同时钉住反向约束：dryRun 仍必须真反推（演练的目的就是看提示词）。
-calls = [];
-resetCodexCalls();
-// c.png 临时创建，用完删：常驻会改变收件目录张数，把 T6 候选计数断言带偏。
-fs.writeFileSync(path.join(IN_DIR, 'c.png'), PNG_1PX);
-const REUSED_PROMPT = '复用桩：这是一段已经落盘的提示词，真执行时应直接发给豆包，不该再去问 Codex。';
-fs.mkdirSync(PROMPT_DIR, { recursive: true });
-fs.writeFileSync(path.join(PROMPT_DIR, 'c.prompt.txt'), REUSED_PROMPT);
-r = await startTask({
-  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['c.png']), options: { ...OPTS }, dryRun: false, ...FAST,
-});
-st = await waitDone();
-assertOk('复用：Codex 一次都没被调（省掉反推）', codexCalls.length === 0, `实际 ${codexCalls.length}`);
-assertOk('复用：出图通道被调 1 次', calls.length === 1, `实际 ${calls.length}`);
-assertOk('复用：发给豆包的就是落盘的那段提示词', String(calls[0]?.prompt ?? '') === REUSED_PROMPT, String(calls[0]?.prompt ?? '').slice(0, 60));
-assertOk('复用：任务成功', st.ok === 1, JSON.stringify({ ok: st.ok, failed: st.failed }));
-// 复用时也要把提示词补写进 outDir：状态接口的 prompt 字段、前端弹窗都靠它
-assertOk('复用：outDir 也落了一份提示词',
-  fs.existsSync(path.join(OUT_DIR, 'c.prompt.txt'))
-  && fs.readFileSync(path.join(OUT_DIR, 'c.prompt.txt'), 'utf8').trim() === REUSED_PROMPT);
-// 可观测性：日志里必须能看出「这次没调 Codex」，否则排查快慢只能猜
-assertOk('复用：task_log 里标明「提示词复用」',
-  listTaskLog({ limit: 30, taskType: 'cutout' }).some((l) => /提示词复用（未调 Codex）/.test(String(l.message))));
-// 反向约束：dryRun 不复用（否则「演练看提示词」会看到旧的那段，静默骗人）
-calls = [];
-resetCodexCalls();
-r = await startTask({
-  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['c.png']), options: { ...OPTS }, dryRun: true, ...FAST,
-});
-st = await waitDone();
-assertOk('复用：演练（dryRun）仍真反推 —— 不复用', codexCalls.length === 1, `实际 ${codexCalls.length}`);
-assertOk('复用：演练不调出图通道', calls.length === 0, `实际 ${calls.length}`);
-
-// 最关键的一条业务语义：**重抠必须重新反推**。
-// 重抠的理由通常就是「上一轮的提示词不准导致出图不对」；
-// 若拿来复用，等于拿同样的输入再跑一遍，结果大概率一样 —— 白等还白花额度。
-calls = [];
-resetCodexCalls();
-stubCodex('重抠桩：这次必须重新看图的描述。');
-r = await startTask({
-  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['c.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
-});
-st = await waitDone();
-assertOk('重抠（redo）：必须重新调 Codex，不复用旧提示词', codexCalls.length === 1, `实际 ${codexCalls.length}`);
-assertOk('重抠（redo）：发给豆包的是新反推的结果，不是旧的那段',
-  String(calls[0]?.prompt ?? '') === '重抠桩：这次必须重新看图的描述。'
-  && String(calls[0]?.prompt ?? '') !== REUSED_PROMPT,
-  String(calls[0]?.prompt ?? '').slice(0, 60));
-assertOk('重抠（redo）：提示词留档被新结果覆盖',
-  fs.readFileSync(path.join(PROMPT_DIR, 'c.prompt.txt'), 'utf8').trim() === '重抠桩：这次必须重新看图的描述。');
-
-// 图比提示词新 → 提示词已过期，不能复用。
-// 场景：同名原图被手动换过，或新增/更换了参考图；拿旧描述去套新图会错得很静默。
-calls = [];
-resetCodexCalls();
-stubCodex('过期桩：图换过了，必须重新看图。');
-const STALE_PROMPT = '旧提示词：按上一版图写的，不应该被用到。';
-fs.writeFileSync(path.join(PROMPT_DIR, 'c.prompt.txt'), STALE_PROMPT);
-// 把原图 mtime 推到提示词之后（+5s），模拟「图后来被换过」
-const future = new Date(Date.now() + 5000);
-fs.utimesSync(path.join(IN_DIR, 'c.png'), future, future);
-r = await startTask({
-  taskId: 'cutout', getClient: () => { throw new Error('unused'); },
-  items: itemsOf(['c.png']), options: { ...OPTS }, dryRun: false, ...FAST,
-});
-st = await waitDone();
-assertOk('图比提示词新：不复用，重新调 Codex', codexCalls.length === 1, `实际 ${codexCalls.length}`);
-assertOk('图比提示词新：发给豆包的是新反推结果，不是过期提示词',
-  String(calls[0]?.prompt ?? '') === '过期桩：图换过了，必须重新看图。'
-  && String(calls[0]?.prompt ?? '') !== STALE_PROMPT,
-  String(calls[0]?.prompt ?? '').slice(0, 50));
-// 把时间改回来，免得影响后面的用例
-fs.utimesSync(path.join(IN_DIR, 'c.png'), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
-stubCodex();
-stubCodex();
-
-// 清场：把临时图和提示词删干净，不影响后面的候选计数与重抠用例
-fs.rmSync(path.join(IN_DIR, 'c.png'), { force: true });
-fs.rmSync(path.join(PROMPT_DIR, 'c.prompt.txt'), { force: true });
 
 /* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
 console.log('\n=== T5 skipExisting ===');
@@ -994,10 +905,7 @@ console.log('\n=== T12 提示词链路（Codex 产出即提示词）===');
 // 守的是两条：① 发的就是 Codex 返回的那段；② 中间没有任何模板拼装。
 
 // ① 桩返回什么，发给豆包的就是什么（一个字符不改）
-// 必须先清提示词留档：这节测的是「反推链路」，而真执行现在会复用已落盘的提示词，
-// 不清就会直接拿到上一轮的旧提示词、Codex 一次都不调，断言会假红。
 calls = [];
-fs.rmSync(path.join(PROMPT_DIR, 'a.prompt.txt'), { force: true });
 stubCodex('桩描述A：竖版长方形盖毯，正面满幅奶牛花纹印花，四角方正。');
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
@@ -1012,10 +920,8 @@ assertOk('提示词留档落的也是同一段',
   fs.readFileSync(path.join(PROMPT_DIR, 'a.prompt.txt'), 'utf8').trim() === '桩描述A：竖版长方形盖毯，正面满幅奶牛花纹印花，四角方正。');
 
 // ② 换一段完全不同的桩，产物提示词也跟着整体换掉 → 证明没有套死的模板骨架
-// 同样要清留档，否则会复用①刚写进去的「桩描述A」。
 stubCodex('桩描述B：全铺满的平面图，无白边，只要正面。');
 calls = [];
-fs.rmSync(path.join(PROMPT_DIR, 'a.prompt.txt'), { force: true });
 r = await startTask({
   taskId: 'cutout', getClient: () => { throw new Error('unused'); },
   items: itemsOf(['a.png']), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
@@ -1031,15 +937,12 @@ assertOk('反推调用带了 imagePath（指向收件目录原图）', String(as
 assertOk('反推调用带了 ask（不是空话）', String(askArg.ask ?? '').length > 20, String(askArg.ask ?? '').slice(0, 40));
 assertOk('ask 里没有模板那套「商品居中/纯白背景」', !/商品居中/.test(String(askArg.ask ?? '')) && !/纯白背景/.test(String(askArg.ask ?? '')), '');
 
-// 源码级契约：runItem 里必须出现 `prompt = await askers.codex(`
+// 源码级契约：runItem 里必须直接出现 `const prompt = await askers.codex(`
 // —— 有这一步才说明「Codex 的返回值就是 prompt 变量本身」，而不是先赋给 detail 再加工。
-// 不要求前面是 `const`：真执行现在先尝试复用已落盘提示词（命中就不调 Codex），
-// 所以写法是 `let prompt = ...; if (!prompt) prompt = await askers.codex(...)`。
-// 关键仍然是「赋给的就是 prompt 本身」，而不是 detail/template 之类别的东西。
 const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
 assertOk('runItem 直接把反推结果当 prompt（无中间加工）',
-  /\bprompt = await askers\.codex\(/.test(runItemSrc) && !/const (detail|template|built) = await askers\.codex\(/.test(runItemSrc),
-  (runItemSrc.match(/prompt = await askers\.codex\(/) ?? [''])[0]);
+  /const prompt = await askers\.codex\(/.test(runItemSrc),
+  (runItemSrc.match(/const prompt = [^\n]*/) ?? [''])[0]);
 assertOk('runItem 里不再有模板拼装调用', !/buildCutoutPrompt/.test(runItemSrc), '');
 assertOk('runItem 里不再按 promptMode 分支', !/promptMode/.test(runItemSrc), '');
 assertOk('runItem 仍把品类拼进反推指令', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(runItemSrc), '');
@@ -1050,8 +953,6 @@ assertOk('runItem 仍把品类拼进反推指令', /composeCutoutAsk\(\s*\{\s*as
 
 /* ── T14 失败路径：Codex 返回空 → 该项失败且不调出图通道 ───────── */
 console.log('\n=== T14 失败路径（Codex 空返回 / 抛错）===');
-// 先清提示词留档：不清就会走「复用」分支，永远看不到 Codex 空返回的失败路径。
-fs.rmSync(path.join(PROMPT_DIR, 'a.prompt.txt'), { force: true });
 stubCodex('');
 calls = [];
 r = await startTask({
