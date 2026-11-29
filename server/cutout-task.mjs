@@ -211,8 +211,15 @@ export function resolveOptions(options = {}) {
     // 回填淘金：默认关闭。打开后每出一张图就往「图库 + 对应订单生产图」写一次，
     // 所以必须是使用者显式选择（不能因为配置残留就偷偷开）
     pushToTaojin: o.pushToTaojin === 'on',
+    // 批次级并发反推的并发度。Codex 反推 40~90s 是整条链路最大的一段，它本身按图独立，
+    // 串行跑等于把 40~90s 乘上张数。并发后反推总耗时约 1/N，豆包出图（37s/张）成为唯一瓶颈。
+    // 不能开太大：每个 codex 进程都要加载图片，且上游出现过 503，并发过高会加剧。
+    askConcurrency: Math.max(1, Math.min(32, Number(o.askConcurrency) || ASK_CONCURRENCY)),
   };
 }
+
+/** 批次级并发反推的默认并发度。实测单次 codex 40~90s；8 路能把 100 张的反推从 ~100 分钟压到 ~13 分钟 */
+export const ASK_CONCURRENCY = 8;
 
 /** 列出收件目录里的图片（只读，不递归、不跟随符号链接） */
 export function listImagesInDir(dir) {
@@ -244,6 +251,45 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
   for (const target of targets) {
     try { fs.writeFileSync(target, prompt); } catch { /* 留档失败不该让抠图算失败 */ }
   }
+}
+
+/**
+ * 解析一张图的「反推输入」：源图、参考图组、发给 Codex 的指令、品类。
+ *
+ * 从 runItem 里抽出来，是为了让批次级预取（beforeRun）和逐张执行走**同一份口径** ——
+ * 否则预取按一套参数反推、runItem 兜底又按另一套，同一张图会得到两种描述。
+ */
+function buildAskInput({ item, cfg }) {
+  const src = item.payload?.path ?? path.join(path.resolve(cfg.inputDir), item.payload?.file ?? String(item.key));
+  const basename = path.basename(src, path.extname(src));
+  // 品类专项要求：按订单规格认出品类别（收纳箱/地垫/毛巾…），把用户为这个类别单独写的
+  // 反推要求拼进去。不同品类的描述重点完全不同，通用指令只能给个平均水准。
+  // 识别不到（没配库/账本没这张图/规格没命中）→ null，行为与加这个功能之前一致。
+  // 人工逐张覆盖优先（页面下拉选的）—— 自动识别认不出或认错时，人能直接指定。
+  const autoCat = categoryForImage(basename, path.resolve(cfg.inputDir));
+  // ⚠ 覆盖表的键是**完整文件名**（如 SKC99101221525.jpg），与 ratios.json 同口径；
+  // 而 basename 是去掉扩展名的（prompt 留档命名用），src 是带目录的完整路径 ——
+  // 三者都不同。拿 src 或 basename 去查覆盖表会永远匹配不上（实测踩过：品类段拼不进去）。
+  const catName = categoryFor(path.basename(src), autoCat?.name ?? null);
+  const cat = catName ? (autoCat?.name === catName ? autoCat : loadCategories().find((c) => c.name === catName) ?? null) : null;
+  // 额外参考图：用户在页面上给这张首图补的其它角度/局部。反推与出图**用同一组**，
+  // 否则「反推时看得全、出图时又只有一张」，被遮挡的部分依旧补不回来。
+  const extraRefs = refPaths(basename);
+  const imagePaths = [src, ...extraRefs];
+  const ask = composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat });
+  return { src, basename, cat, catName, autoCat, extraRefs, imagePaths, ask };
+}
+
+/**
+ * 这张图本次会不会因为「产物已存在」被跳过（与 runItem 里的判定同口径）。
+ * 预取靠它跳过那些根本不会跑的图，不然白白花 Codex 额度。
+ * @returns {string|null} 命中的产物文件名；不会跳过 → null
+ */
+function existingOutputOf({ basename, cfg, dryRun }) {
+  if (dryRun || cfg.skipExisting === 'redo') return null;
+  const absOut = path.resolve(cfg.outDir);
+  if (!fs.existsSync(absOut)) return null;
+  return outputNameIn(fs.readdirSync(absOut), basename) ?? null;
 }
 
 registerTask({
@@ -327,58 +373,111 @@ registerTask({
     }));
   },
 
-  async runItem({ item, options, dryRun, engine }) {
+  /**
+   * 批次级预取：并发反推本批全部待处理图的提示词。
+   *
+   * 为什么值得：Codex 反推 40~90s（还会卡到 300s 超时）是整条链路最大的一段，而它按图独立、
+   * 天然可并发。串行跑等于把 40~90s 乘上张数；并发 N 路后那段约缩到 1/N，
+   * 豆包出图（37s/张）成为唯一瓶颈。
+   *
+   * 语义边界（重要）：这是**同一批次内**的预取，每次任务都会重新反推。
+   * 不做「复用上次落盘的提示词」—— 重抠的原因常常就是上一版提示词不准。
+   *
+   * 失败容忍：单张反推失败只跳过该张，由 runItem 兜底重试；绝不让预处理失败中止整批
+   * （引擎的 beforeRun 抛错会直接中止 batch）。
+   */
+  async beforeRun({ items, options, dryRun, engine }) {
+    if (dryRun) return null;                    // 演练本身就是逐张看提示词
     const cfg = resolveOptions(options);
-    const src = item.payload?.path ?? path.join(path.resolve(cfg.inputDir), item.payload?.file ?? String(item.key));
+    const todo = [];
+    for (const it of items) {
+      const input = buildAskInput({ item: it, cfg });
+      if (!fs.existsSync(input.src)) continue;  // 交给 runItem 报「输入图不存在」
+      if (existingOutputOf({ basename: input.basename, cfg, dryRun })) continue;  // 会被 skip，不白花额度
+      todo.push({ item: it, input });
+    }
+    if (!todo.length) return { prompts: new Map(), failed: 0, total: 0 };
+
+    const concurrency = Math.max(1, Math.min(cfg.askConcurrency, todo.length));
+    const prompts = new Map();
+    let done = 0;
+    let failed = 0;
+    const label = () => `预取提示词 ${done}/${todo.length}（并发 ${concurrency}）${failed ? `，失败 ${failed}` : ''}`;
+    engine?.note?.(label());
+
+    // 简单工作池：concurrency 个协程从同一个游标队列取任务
+    let cursor = 0;
+    const worker = async () => {
+      while (true) {
+        const i = cursor++;
+        if (i >= todo.length) return;
+        if (engine?.isRunning?.() === false) return;
+        const { item, input } = todo[i];
+        try {
+          const p = await askers.codex({
+            imagePath: input.src,
+            imagePaths: input.imagePaths,
+            ask: input.ask,
+            shouldAbort: () => engine?.isRunning?.() === false,
+          });
+          if (p) prompts.set(item.key, p); else failed++;
+        } catch {
+          failed++;   // 单张失败不中止整批：runItem 会兜底重试
+        }
+        done++;
+        engine?.note?.(label());
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    engine?.note?.(failed
+      ? `预取完成 ${prompts.size}/${todo.length}（${failed} 张失败，将在出图时逐张重试）`
+      : `预取完成 ${prompts.size}/${todo.length}`);
+    return { prompts, failed, total: todo.length };
+  },
+
+  async runItem({ item, options, dryRun, preloaded, engine }) {
+    const cfg = resolveOptions(options);
+    const input = buildAskInput({ item, cfg });
+    const { src, basename, cat, catName, autoCat, extraRefs, imagePaths, ask } = input;
     // 逐张出图比例：payload 里带了就用它的（页面上单独改过的那种），否则跟随任务配置的全局档。
     // 为什么值得逐张：一批图里各商品面板宽高比不同（有的 3:2、有的 2:3），全局一档注定有一部分被拉错。
     const ratio = item.payload?.ratio || cfg.ratio;
     if (!fs.existsSync(src)) return { ok: false, message: `输入图不存在：${rel(src)}` };
 
-    const basename = path.basename(src, path.extname(src));
     const absOut = path.resolve(cfg.outDir);
     const absPromptDir = path.resolve(cfg.promptDir);
-    // 品类专项要求：按订单规格认出品类别（收纳箱/地垫/毛巾…），把用户为这个类别单独写的
-    // 反推要求拼进去。不同品类的描述重点完全不同，通用指令只能给个平均水准。
-    // 识别不到（没配库/账本没这张图/规格没命中）→ null，行为与加这个功能之前一致。
-    // 人工逐张覆盖优先（页面下拉选的）—— 自动识别认不出或认错时，人能直接指定。
-    const autoCat = categoryForImage(basename, path.resolve(cfg.inputDir));
-    // ⚠ 覆盖表的键是**完整文件名**（如 SKC99101221525.jpg），与 ratios.json 同口径；
-    // 而上面的 basename 是去掉扩展名的（prompt 留档命名用），src 是带目录的完整路径 ——
-    // 三者都不同。拿 src 或 basename 去查覆盖表会永远匹配不上（实测踩过：品类段拼不进去）。
-    const catName = categoryFor(path.basename(src), autoCat?.name ?? null);
-    const cat = catName ? (autoCat?.name === catName ? autoCat : loadCategories().find((c) => c.name === catName) ?? null) : null;
     if (cat?.name) engine?.note?.(`品类：${cat.name}${catName === autoCat?.name ? '' : '（人工指定）'}`);
 
     // 1) 已有结果就跳过（不重复跑）—— 放在调 Codex **之前**：
     //    反推走真实订阅，每张都要花额度。此前这一步排在 askCodex 后面，
     //    于是「批量重抠」里已出图的那些图虽然记成 skipped，Codex 却已经白调过一次。
     //    演练（dryRun）不走这里：它的目的正是看提示词，必须真的反推。
-    const found = fs.existsSync(absOut) ? outputNameIn(fs.readdirSync(absOut), basename) : null;
-    const exist = found ? [found] : [];
-    if (!dryRun && cfg.skipExisting !== 'redo' && exist.length) {
-      return { skipped: true, message: `产物目录已有 ${exist[0]}，跳过（要重抠请把「已有同名结果时」改成「照样重抠」）` };
+    const found = existingOutputOf({ basename, cfg, dryRun });
+    if (found) {
+      return { skipped: true, message: `产物目录已有 ${found}，跳过（要重抠请把「已有同名结果」改成「照样重抠」）` };
     }
 
     // 2) 提示词：Codex 按「反推指令 + 品类段」看图产出，**返回值即最终提示词**。
     //    不套模板 —— 模板里写死的「商品居中/四边留白/纯白背景」会冲掉指令里要求的
     //    「铺满/全铺满/只要正面」（实测：同一张收纳箱，套模板出白底商品图）。
     //    出图比例不在这条链路上，由豆包那边的固定档位单独设（见下面 gen 的 ratio）。
-    // 额外参考图：用户在页面上给这张首图补的其它角度/局部。Codex 反推与豆包出图**用同一组**，
-    // 否则「反推时看得全、出图时又只有一张」，被遮挡的部分依旧补不回来。
-    const extraRefs = refPaths(basename);
-    const imagePaths = [src, ...extraRefs];
-    if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
-
-    engine?.note?.(`Codex 正在看图：${item.label}`);
-    const prompt = await askers.codex({
-      imagePath: src,
-      imagePaths,
-      ask: composeCutoutAsk({ ask: cfg.askPrompt, subject: cfg.subject, category: cat }),
-      // 停止任务时不再继续上游重试（暂停不打断：当前这张按用户要求跑完）
-      shouldAbort: () => engine?.isRunning?.() === false,
-    });
-    engine?.note?.(null);
+    // 优先用批次预取的结果（本次任务内刚并发反推的，不是跨次复用）；
+    // 没命中（预取失败 / 演练 / 被跳过）就逐张反推兜底。
+    let prompt = preloaded?.prompts?.get(item.key) ?? null;
+    if (prompt) {
+      engine?.note?.(`用预取提示词（跳过重复反推）：${item.label}`);
+    } else {
+      if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
+      engine?.note?.(`Codex 正在看图：${item.label}`);
+      prompt = await askers.codex({
+        imagePath: src,
+        imagePaths,
+        ask,
+        // 停止任务时不再继续上游重试（暂停不打断：当前这张按用户要求跑完）
+        shouldAbort: () => engine?.isRunning?.() === false,
+      });
+      engine?.note?.(null);
+    }
     if (!prompt) return { ok: false, message: '提示词为空（Codex 没返回内容，重试一次）' };
 
     if (dryRun) {

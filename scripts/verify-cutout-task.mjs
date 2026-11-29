@@ -97,9 +97,13 @@ const OPTS = {
 // 换下来的真实现仍在 askers.codex 里，页面/CLI 路径一个字节都没改。
 const CODEX_STUB_DETAIL = '桩描述：一只横宽竖高的长方体收纳箱，箱身挺括，顶盖闭合，正面有三层抽屉与黄铜把手。';
 let codexCalls = [];
+/** 替换反推桩。detail 可以是字符串（每次返回它）或函数（接收 args，返回本次描述）。 */
 function stubCodex(detail = CODEX_STUB_DETAIL) {
   codexCalls = [];
-  askers.codex = async (args) => { codexCalls.push(args); return detail; };
+  askers.codex = async (args) => {
+    codexCalls.push(args);
+    return typeof detail === 'function' ? await detail(args) : detail;
+  };
 }
 /** 只清计数、保留当前桩（换不换描述用 stubCodex，清计数用这个） */
 function resetCodexCalls() { codexCalls = []; }
@@ -282,6 +286,72 @@ assertOk('不是模板拼出来的（证明没有套模板那一步）',
   String(arg.prompt ?? '').slice(0, 80));
 assertOk('真执行消息标明真实通道（免费）', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /豆包网页版（免费通道）/.test(String(l.message))), String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(0, 60));
 assertOk('计数自洽', st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
+
+/* ── T4c 批次级并发预取：反推集中在 beforeRun，出图阶段不再调 Codex ──
+ * 这是「Codex 反推太慢」的核心优化：串行时 100 张 = 100 × (反推 + 出图)，
+ * 预取后变成 反推总耗时/N + 100 × 出图。
+ * 怎么区分「预取生效」和「逐张反推」：看**第一张出图那一刻** codex 已被调几次。
+ *   预取 → 全批都已反推（= 张数）；逐张 → 当时只反推了 1 张。
+ */
+console.log('\n=== T4c 批次级并发预取 ===');
+{
+  const PRE_NAMES = ['pre1.png', 'pre2.png', 'pre3.png'];
+  for (const n of PRE_NAMES) fs.writeFileSync(path.join(IN_DIR, n), PNG_1PX);
+  // 出图桩额外记录「此时已调了几次 codex」
+  let codexAtGen = [];
+  generators['doubao-web'] = async (args) => { codexAtGen.push(codexCalls.length); calls.push(args); return { bytes: 123 }; };
+  calls = [];
+  resetCodexCalls();
+  stubCodex((args) => `预取桩：${path.basename(String(args.imagePath ?? ''))}`);
+  // 用 redo 保证三张都真的跑（不会被 skip 滤掉）；并发度 3 让三张同时反推
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: itemsOf(PRE_NAMES),
+    options: { ...OPTS, skipExisting: 'redo', askConcurrency: 3 },
+    dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('预取：三张都成功出图', st.ok === 3, JSON.stringify({ ok: st.ok, failed: st.failed }));
+  assertOk('预取：反推总共只调 3 次（每张一次，不重复）', codexCalls.length === 3, `实际 ${codexCalls.length}`);
+  assertOk('预取：第一张出图时整批已反推完（=3，而不是逐张的 1）', codexAtGen[0] === 3, `第一张出图时 codex 调用数=${codexAtGen[0]}`);
+  assertOk('预取：三张出图都拿到提示词（提示词=本次预取产出）',
+    calls.length === 3 && calls.every((c) => /^预取桩：/.test(String(c.prompt ?? ''))),
+    calls.map((c) => String(c.prompt ?? '').slice(0, 12)).join(' | '));
+
+  // 演练不预取：它的目的就是逐张看提示词，且绝不碰产物目录
+  calls = [];
+  codexAtGen = [];
+  resetCodexCalls();
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: itemsOf(PRE_NAMES),
+    options: { ...OPTS, skipExisting: 'redo', askConcurrency: 3 },
+    dryRun: true, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('预取：演练（dryRun）仍逐张反推（不走预取）', codexCalls.length === 3, `实际 ${codexCalls.length}`);
+  assertOk('预取：演练不调出图通道', calls.length === 0, `实际 ${calls.length}`);
+
+  // 预取失败兜底：某张反推抛错时，runItem 会自己再试，不会整批失败
+  calls = [];
+  codexAtGen = [];
+  resetCodexCalls();
+  let n = 0;
+  askers.codex = async () => { n += 1; if (n <= 3) throw new Error('预取桩：模拟上游抖一下'); return `兜底桩：第 ${n} 次`; };
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: itemsOf(PRE_NAMES),
+    options: { ...OPTS, skipExisting: 'redo', askConcurrency: 3 },
+    dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('预取：反推失败不中止整批（runItem 兜底重试后仍出图）', st.ok === 3, JSON.stringify({ ok: st.ok, failed: st.failed }));
+  assertOk('预取：兜底真的重试了（调用数 = 预取 3 次 + 兜底 3 次）', n === 6, `实际 ${n}`);
+
+  stubCodex();
+  generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
+  for (const nm of PRE_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
+}
 
 /* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
 console.log('\n=== T5 skipExisting ===');
@@ -937,15 +1007,23 @@ assertOk('反推调用带了 imagePath（指向收件目录原图）', String(as
 assertOk('反推调用带了 ask（不是空话）', String(askArg.ask ?? '').length > 20, String(askArg.ask ?? '').slice(0, 40));
 assertOk('ask 里没有模板那套「商品居中/纯白背景」', !/商品居中/.test(String(askArg.ask ?? '')) && !/纯白背景/.test(String(askArg.ask ?? '')), '');
 
-// 源码级契约：runItem 里必须直接出现 `const prompt = await askers.codex(`
+// 源码级契约：runItem 里必须直接出现 `prompt = await askers.codex(`
 // —— 有这一步才说明「Codex 的返回值就是 prompt 变量本身」，而不是先赋给 detail 再加工。
+// 不要求前面是 `const`：批次预取命中时不再调 Codex，所以是
+// `let prompt = preloaded?...; if (!prompt) prompt = await askers.codex(...)`。
+// 关键仍然是「赋给的就是 prompt 本身」，而不是 detail/template 之类别的东西。
 const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
 assertOk('runItem 直接把反推结果当 prompt（无中间加工）',
-  /const prompt = await askers\.codex\(/.test(runItemSrc),
-  (runItemSrc.match(/const prompt = [^\n]*/) ?? [''])[0]);
+  /\bprompt = await askers\.codex\(/.test(runItemSrc) && !/const (detail|template|built) = await askers\.codex\(/.test(runItemSrc),
+  (runItemSrc.match(/prompt = await askers\.codex\(/) ?? [''])[0]);
 assertOk('runItem 里不再有模板拼装调用', !/buildCutoutPrompt/.test(runItemSrc), '');
 assertOk('runItem 里不再按 promptMode 分支', !/promptMode/.test(runItemSrc), '');
-assertOk('runItem 仍把品类拼进反推指令', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(runItemSrc), '');
+// 品类段拼进反推指令的活已抽到 buildAskInput（预取与逐张执行共用同一份口径），
+// 所以两处都要守：helper 里真的拼了品类 + runItem 真的调了 helper。
+const askInputSrc = taskSrc.slice(taskSrc.indexOf('function buildAskInput('), taskSrc.indexOf('async beforeRun('));
+assertOk('buildAskInput 把品类拼进反推指令',
+  /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(askInputSrc), '');
+assertOk('runItem 走 buildAskInput（不再自带一份反推参数）', /buildAskInput\(\{\s*item,\s*cfg\s*\}\)/.test(runItemSrc), '');
 
 // 服务端「自动抠图」定时触发已下线（2026-11-29，连同 server/cutout-auto.mjs 一起删）。
 // 原先这里守「那条路也走同一链路」，现在没有那条路了，相应断言一并删。
