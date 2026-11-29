@@ -23,36 +23,136 @@ import { spawn } from 'node:child_process';
 
 const CHROME = process.env.CHROME_PATH
   ?? 'C:/Users/wanghanhao/AppData/Local/Chromium/Application/chrome.exe';
-/** 独立 profile：绝不与 Temu 共用（9224 那套在 userData/7009） */
-export const DOUBAO_PROFILE = process.env.DOUBAO_PROFILE
-  ?? 'C:/Users/wanghanhao/.temu-manager/userData/doubao';
-export const DOUBAO_PORT = Number(process.env.DOUBAO_CDP_PORT ?? 9225);
+
+/* ── 账号（多窗口）────────────────────────────────────────────────────
+ *
+ * 为什么要多账号：Codex 反推与豆包出图是两个独立通道，豆包侧是唯一瓶颈（实测 37s/张）。
+ * 两个手机号 = 两个 profile + 两个 CDP 端口 = 两个窗口同时跑，吞吐才可能翻倍。
+ *
+ * ⚠ 兼容约定：所有对外函数不传 account 时一律用**第一个账号**，
+ * 所以 cutout-task / pattern-swap / api-server 那些旧调用零改动。
+ *
+ * 默认两个账号；要用更多或改路径 → 写 data/cutout/doubao-accounts.json：
+ *   [{ "id": "acc1", "label": "...", "profile": "...", "port": 9225 }, ...]
+ */
+const DEFAULT_ACCOUNTS = Object.freeze([
+  {
+    id: 'acc1',
+    label: '豆包账号 1',
+    // 独立 profile：绝不与 Temu 共用（9224 那套在 userData/7009）
+    profile: process.env.DOUBAO_PROFILE ?? 'C:/Users/wanghanhao/.temu-manager/userData/doubao',
+    port: Number(process.env.DOUBAO_CDP_PORT ?? 9225),
+  },
+  {
+    id: 'acc2',
+    label: '豆包账号 2',
+    // 第二个账号必须用**另一个 profile 目录**：共用 profile 会让第二个 Chromium 实例
+    // 复用第一个的进程（同一 user-data-dir 只能一个实例），看似开了两个窗口实际是一个。
+    profile: process.env.DOUBAO_PROFILE_2 ?? 'C:/Users/wanghanhao/.temu-manager/userData/doubao2',
+    port: Number(process.env.DOUBAO_CDP_PORT_2 ?? 9226),
+  },
+]);
+
+/** 账号配置文件（可选覆盖）。CUTOUT_DOUBAO_ACCOUNTS 可改路径（验证隔离用） */
+const ACCOUNTS_FILE = process.env.CUTOUT_DOUBAO_ACCOUNTS
+  ? path.resolve(process.env.CUTOUT_DOUBAO_ACCOUNTS)
+  : path.join(process.cwd(), 'data', 'cutout', 'doubao-accounts.json');
+
+/** 每账号一份运行时状态：host 缓存、锁链、忙碌标记。
+ *  之前这四个是模块级单例，导致「第二个窗口的请求会串到第一个」且锁也互相堵。 */
+const ACCOUNT_STATE = new Map();
+function stateOf(id) {
+  if (!ACCOUNT_STATE.has(id)) {
+    ACCOUNT_STATE.set(id, { host: null, tail: Promise.resolve(), busy: false });
+  }
+  return ACCOUNT_STATE.get(id);
+}
+
+/** 归一化一条账号配置：字段缺失/非法就回默认值，保证永远有一组可用账号 */
+function normalizeAccount(raw, fallback, idx) {
+  const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const port = Number(o.port);
+  return {
+    id: String(o.id ?? '').trim() || fallback.id,
+    label: String(o.label ?? '').trim() || fallback.label || `豆包账号 ${idx + 1}`,
+    profile: String(o.profile ?? '').trim() || fallback.profile,
+    port: Number.isFinite(port) && port > 0 && port < 65536 ? port : fallback.port,
+  };
+}
+
+let accountsCache = null;
+/** 账号列表（带缓存；文件缺失/损坏 → 默认两个，绝不抛） */
+export function listDoubaoAccounts() {
+  if (accountsCache) return accountsCache;
+  let raw = null;
+  try { raw = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8')); } catch { raw = null; }
+  const arr = Array.isArray(raw) ? raw : null;
+  if (!arr || !arr.length) {
+    accountsCache = DEFAULT_ACCOUNTS.map((a) => ({ ...a }));
+  } else {
+    // 至少保留一个；每条都过一遍归一化，避免一个坏条目把整体拖垮
+    accountsCache = arr.map((a, i) => normalizeAccount(a, DEFAULT_ACCOUNTS[i] ?? DEFAULT_ACCOUNTS[0], i));
+  }
+  // 端口去重：两个账号抢同一端口时第二个会连到同一个窗口，「看起来有两个其实是其一」
+  const seen = new Set();
+  for (const a of accountsCache) {
+    let p = a.port;
+    while (seen.has(p)) p += 1;
+    a.port = p;
+    seen.add(p);
+  }
+  return accountsCache;
+}
+
+/** 测试/配置热更用：清缓存下次重读文件 */
+export function resetDoubaoAccounts() { accountsCache = null; }
+
+/** 把 account（id 字符串 / 对象 / undefined）解析成账号定义。undefined → 第一个账号 */
+export function resolveDoubaoAccount(account) {
+  const list = listDoubaoAccounts();
+  if (account == null || account === '') return list[0];
+  if (typeof account === 'object' && account.port) return account;
+  const key = String(account).trim();
+  const hit = list.find((a) => a.id === key) ?? list.find((a) => String(a.port) === key);
+  if (!hit) throw new Error(`未知豆包账号：${key}（可用：${list.map((a) => a.id).join(', ')}）`);
+  return hit;
+}
+
+/** 默认账号（向后兼容：旧调用都落到它） */
+export const DOUBAO_ACCOUNT = DEFAULT_ACCOUNTS[0];
+/** @deprecated 保留导出给旧引用；多账号场景请用 resolveDoubaoAccount() */
+export const DOUBAO_PROFILE = DEFAULT_ACCOUNTS[0].profile;
+/** @deprecated 同上 */
+export const DOUBAO_PORT = DEFAULT_ACCOUNTS[0].port;
 
 /**
  * CDP 的 HTTP 端点。
  * 为什么不能写死 127.0.0.1：Chromium 的 --remote-debugging-port 在某些机器/版本上
  * 只绑定了 IPv6（实测：127.0.0.1 返回连接失败，localhost / [::1] 正常），
  * 写死 IPv4 就表现为「40 秒内未就绪」，而浏览器其实早就起来了。
- * 所以这里记住「上次成功的 host」，首次两种都试。
+ * 所以这里记住「上次成功的 host」，首次两种都试。（多账号下 host 缓存按账号分开存在 stateOf().host）
  */
-let cdpHost = null;
 const CDP_HOSTS = ['127.0.0.1', 'localhost'];
 
-/** 拼 CDP 地址（优先上次成功的 host） */
-function cdpBase() {
-  return `http://${cdpHost ?? CDP_HOSTS[0]}:${DOUBAO_PORT}`;
+/** 拼 CDP 地址（优先该账号上次成功的 host） */
+function cdpBase(account) {
+  const a = resolveDoubaoAccount(account);
+  const st = stateOf(a.id);
+  return `http://${st.host ?? CDP_HOSTS[0]}:${a.port}`;
 }
 
-/** 带 host 兜底的 CDP 请求：失败就换下一个候选 host，成功则记住它 */
-async function cdpFetch(pathname, { timeoutMs = 0, init = {} } = {}) {
-  const hosts = cdpHost ? [cdpHost, ...CDP_HOSTS.filter((h) => h !== cdpHost)] : CDP_HOSTS;
+/** 带 host 兜底的 CDP 请求：失败就换下一个候选 host，成功则记住它（按账号记） */
+async function cdpFetch(account, pathname, { timeoutMs = 0, init = {} } = {}) {
+  const a = resolveDoubaoAccount(account);
+  const st = stateOf(a.id);
+  const hosts = st.host ? [st.host, ...CDP_HOSTS.filter((h) => h !== st.host)] : CDP_HOSTS;
   let lastErr = null;
   for (const h of hosts) {
     try {
       const opts = { ...init };
       if (timeoutMs) opts.signal = AbortSignal.timeout(timeoutMs);
-      const res = await fetch(`http://${h}:${DOUBAO_PORT}${pathname}`, opts);
-      cdpHost = h;
+      const res = await fetch(`http://${h}:${a.port}${pathname}`, opts);
+      st.host = h;
       return res;
     } catch (e) {
       lastErr = e;
@@ -70,34 +170,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 为什么必须有：套图和抠图都会连同一个豆包窗口（9225）。两个都跑时，
  * 后启动的那个会 Page.navigate 把前一个的对话刷掉，结果图取不到、还会互相
  * 抢 Emulation.setFocusEmulationEnabled 的可见性，表现为「莫名超时」。
- * 所以进程内做单通道排队：同一时刻只允许一个 generateOne 操作窗口。
+ * 所以进程内做单通道排队：同一时刻只允许一个 generateOne 操作**同一个**窗口。
+ * 多账号下每个账号各一条链（stateOf().tail），两个窗口互不阻塞。
  * 只在本进程有效（api-server 是单进程，够用）；跨进程（如 CLI 与页面同时跑）不覆盖。
  */
-let doubaoTail = Promise.resolve();
 
-/** 排队执行一段需要独占豆包窗口的任务；返回该任务自身的结果/异常 */
-export function withDoubaoLock(task, { label = '任务' } = {}) {
-  const run = doubaoTail.then(async () => {
+/** 排队执行一段需要独占豆包窗口的任务；返回该任务自身的结果/异常。
+ *  @param {object} [opts] label 日志标签；account 指定窗口（不传 = 第一个账号） */
+export function withDoubaoLock(task, { label = '任务', account } = {}) {
+  const a = resolveDoubaoAccount(account);
+  const st = stateOf(a.id);
+  const run = st.tail.then(async () => {
     const startedAt = Date.now();
-    if (startedAt - lastReleaseAt > 50) {
+    if (startedAt - st.lastReleaseAt > 50) {
       console.log(`[doubao-lock] 取得窗口（${label}）`);
     }
     try {
       return await task();
     } finally {
-      lastReleaseAt = Date.now();
+      st.lastReleaseAt = Date.now();
     }
   });
   // 链尾吞掉异常：否则一次失败会让后续所有任务都拿不到锁
-  doubaoTail = run.then(() => {}, () => {});
+  st.tail = run.then(() => {}, () => {});
   return run;
 }
 
-let lastReleaseAt = 0;
-
-export async function cdpAlive() {
+export async function cdpAlive(account) {
   try {
-    await cdpFetch('/json/version', { timeoutMs: 1500 });
+    await cdpFetch(account, '/json/version', { timeoutMs: 1500 });
     return true;
   } catch {
     return false;
@@ -105,28 +206,34 @@ export async function cdpAlive() {
 }
 
 /**
- * 起豆包专用 Chromium（已有实例则复用）。
+ * 起豆包专用 Chromium（已有实例则复用）。多账号时按 account 起对应 profile/端口。
+ * @param {string|object} [account] 不传 = 第一个账号
  * @returns {Promise<'reused'|'started'>}
  */
-export async function ensureDoubaoBrowser() {
-  if (await cdpAlive()) return 'reused';
+export async function ensureDoubaoBrowser(account) {
+  const a = resolveDoubaoAccount(account);
+  if (await cdpAlive(a)) return 'reused';
   if (!fs.existsSync(CHROME)) throw new Error(`找不到 Chromium：${CHROME}`);
-  fs.mkdirSync(DOUBAO_PROFILE, { recursive: true });
+  fs.mkdirSync(a.profile, { recursive: true });
 
+  // 窗口位置错开：两个账号的窗口若都用 (200,80) 会完全重叠，人看不出开了两个
+  const idx = listDoubaoAccounts().findIndex((x) => x.id === a.id);
+  const left = 120 + Math.max(0, idx) * 60;
+  const top = 60 + Math.max(0, idx) * 50;
   spawn(CHROME, [
-    `--user-data-dir=${DOUBAO_PROFILE}`,
-    `--remote-debugging-port=${DOUBAO_PORT}`,
+    `--user-data-dir=${a.profile}`,
+    `--remote-debugging-port=${a.port}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
     '--window-size=1400,1000',
-    `--window-position=200,80`,
+    `--window-position=${left},${top}`,
     'about:blank',
   ], { detached: true, stdio: 'ignore' }).unref();
 
   for (let i = 0; i < 40; i++) {
     await sleep(1000);
-    if (await cdpAlive()) return 'started';
+    if (await cdpAlive(a)) return 'started';
   }
   throw new Error('豆包浏览器启动失败（40 秒内未就绪）');
 }
@@ -139,8 +246,8 @@ export async function ensureDoubaoBrowser() {
  * 实测遇到过：状态接口误报「未登录」，出图也会跑在错的标签上。
  * 所以：优先豆包页面，其次空白页（可以拿来开新对话），最后才退而取第一个。
  */
-async function pickTarget() {
-  const list = await (await cdpFetch('/json/list')).json();
+async function pickTarget(account) {
+  const list = await (await cdpFetch(account, '/json/list')).json();
   const pages = list.filter((t) => t.type === 'page');
   const chosen = pages.find((t) => String(t.url).includes('doubao.com'))
     ?? pages.find((t) => t.url === 'about:blank')
@@ -150,12 +257,12 @@ async function pickTarget() {
 }
 
 /** 关掉攒下来的空白标签（只关 about:blank，不碰豆包页面） */
-export async function closeBlankTabs() {
-  if (!(await cdpAlive())) return { closed: 0 };
-  const list = await (await cdpFetch('/json/list')).json();
+export async function closeBlankTabs(account) {
+  if (!(await cdpAlive(account))) return { closed: 0 };
+  const list = await (await cdpFetch(account, '/json/list')).json();
   const blanks = list.filter((t) => t.type === 'page' && t.url === 'about:blank');
   for (const t of blanks) {
-    await cdpFetch(`/json/close/${t.id}`);
+    await cdpFetch(account, `/json/close/${t.id}`);
   }
   return { closed: blanks.length };
 }
@@ -164,8 +271,8 @@ export async function closeBlankTabs() {
  * 连到**豆包页面**，返回最小 CDP 句柄。
  * evaluate 支持 awaitPromise —— 页面里 fetch 取值要靠它。
  */
-export async function connect() {
-  const target = await pickTarget();
+export async function connect(account) {
+  const target = await pickTarget(account);
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
@@ -210,9 +317,9 @@ export async function connect() {
 }
 
 /** 关掉我们起的那个窗口（用浏览器级 Browser.close，不是杀进程） */
-export async function closeDoubaoBrowser() {
-  if (!(await cdpAlive())) return { closed: false, reason: '豆包窗口本来就没开' };
-  const v = await (await cdpFetch('/json/version')).json();
+export async function closeDoubaoBrowser(account) {
+  if (!(await cdpAlive(account))) return { closed: false, reason: '豆包窗口本来就没开' };
+  const v = await (await cdpFetch(account, '/json/version')).json();
   const ws = new WebSocket(v.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
@@ -225,9 +332,9 @@ export async function closeDoubaoBrowser() {
  * 打开（或复用）豆包对话页，并回报登录态。
  * @returns {Promise<{browser:string,url:string,title:string,loggedIn:boolean,hint:string}>}
  */
-export async function openChat({ url = DOUBAO_CHAT_URL } = {}) {
-  const browser = await ensureDoubaoBrowser();
-  const { send, evaluate, close } = await connect();
+export async function openChat({ url = DOUBAO_CHAT_URL, account } = {}) {
+  const browser = await ensureDoubaoBrowser(account);
+  const { send, evaluate, close } = await connect(account);
   try {
     await send('Page.enable');
     // 先把窗口提到前台，再导航。
@@ -273,11 +380,12 @@ export async function openChat({ url = DOUBAO_CHAT_URL } = {}) {
 }
 
 /** 只读状态：窗口开没开、在哪一页。不开窗口、不导航 */
-export async function doubaoStatus() {
-  if (!(await cdpAlive())) {
-    return { open: false, profile: DOUBAO_PROFILE, port: DOUBAO_PORT, hint: '豆包窗口未打开' };
+export async function doubaoStatus(account) {
+  const a = resolveDoubaoAccount(account);
+  if (!(await cdpAlive(a))) {
+    return { open: false, account: a.id, profile: a.profile, port: a.port, hint: '豆包窗口未打开' };
   }
-  const { evaluate, close } = await connect();
+  const { evaluate, close } = await connect(a);
   try {
     const info = await evaluate(`(() => {
       const btns = [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean);
@@ -288,19 +396,19 @@ export async function doubaoStatus() {
       };
     })()`);
     return {
-      open: true, profile: DOUBAO_PROFILE, port: DOUBAO_PORT,
+      open: true, account: a.id, profile: a.profile, port: a.port,
       url: info?.url ?? '', title: info?.title ?? '', loggedIn: !!info?.loggedIn, hint: info?.text ?? '',
     };
   } catch (e) {
-    return { open: true, profile: DOUBAO_PROFILE, port: DOUBAO_PORT, error: String(e.message).slice(0, 200) };
+    return { open: true, account: a.id, profile: a.profile, port: a.port, error: String(e.message).slice(0, 200) };
   } finally {
     close();
   }
 }
 
 /** 截图（排障用：卡住时把现场留下，比「失败了」三个字有用） */
-export async function screenshot({ outFile } = {}) {
-  const { send, close } = await connect();
+export async function screenshot({ outFile, account } = {}) {
+  const { send, close } = await connect(account);
   try {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     if (!r.result?.data) throw new Error('截图失败');
@@ -749,13 +857,17 @@ async function fetchResultBytes({ send, url, timeoutMs = 60000 }) {
  * 包装层只做互斥，逻辑仍在 generateOneInner 里，签名与返回值不变。
  */
 export async function generateOne(opts = {}) {
+  const account = opts.account;
   return withDoubaoLock(() => generateOneInner(opts), {
-    label: '生成 ' + (opts.basename ?? path.basename(String(opts.imagePath ?? opts.imagePaths?.[0] ?? '图'))) ,
+    label: '生成 ' + (opts.basename ?? path.basename(String(opts.imagePath ?? opts.imagePaths?.[0] ?? '图'))),
+    // 锁按账号分：两个窗口各一条队列，互不阻塞（之前是全局一条，第二个窗口只会排队干等）
+    account,
   });
 }
 
 async function generateOneInner({
   imagePath, imagePaths, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
+  account,
 } = {}) {
   // 多张参考图：imagePaths 优先（第一张仍作为产物命名的主图）；单张调用照旧用 imagePath
   const imgs = (Array.isArray(imagePaths) && imagePaths.length ? imagePaths : [imagePath])
@@ -779,8 +891,8 @@ async function generateOneInner({
   const startedAt = Date.now();
   const name = basename ?? path.basename(imgs[0], path.extname(imgs[0]));
 
-  await ensureDoubaoBrowser();
-  const { send, evaluate, close } = await connect();
+  await ensureDoubaoBrowser(account);
+  const { send, evaluate, close } = await connect(account);
   try {
     await send('DOM.enable');
     await send('Page.enable');

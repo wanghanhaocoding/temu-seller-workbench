@@ -72,7 +72,7 @@ import { taojinStatus, importAuth } from './taojin-web.mjs';
 import { arkKeyStatus, saveArkKey, resolveOptions, DEFAULT_MODEL, SIZES } from './pod-image/config.mjs';
 import { askCodex, buildPrompt } from './pod-image/prompt.mjs';
 import { listItems as listWorkbenchItems, genPrompt as genWorkbenchPrompt, savePrompt as saveWorkbenchPrompt, attach as attachWorkbenchFile, unarchive as unarchiveWorkbenchFile, revealDir as revealWorkbenchDir, readWorkbenchImage, safeName, WorkbenchError } from './pod-workbench.mjs';
-import { doubaoStatus, openChat as openDoubaoChat } from './doubao-web.mjs';
+import { doubaoStatus, openChat as openDoubaoChat, listDoubaoAccounts } from './doubao-web.mjs';
 import {
   MAX_N as SN_MAX_N, MAX_REFS as SN_MAX_REFS, MAX_REF_BYTES, SENSENOVA_MODEL, SIZE_PRESETS as SN_SIZE_PRESETS,
   SensenovaError,
@@ -1162,9 +1162,26 @@ const routes = {
     return doubaoStatus();
   },
 
-  /** 打开/复用豆包窗口（首次登录用）。会在桌面弹一个 Chromium 窗口，不会自己关 */
-  async 'POST /api/pod-image/doubao/open'() {
-    return openDoubaoChat();
+  /** 打开/复用豆包窗口（首次登录用）。body.account 不传 = 第一个账号 */
+  async 'POST /api/pod-image/doubao/open'(url, params, body = {}) {
+    return openDoubaoChat({ account: body?.account });
+  },
+
+  /**
+   * 豆包多账号：列出全部账号 + 各自的窗口/登录态。
+   * 每个账号独自探测一次 CDP（不并发太久：每个 1.5s 超时），窗口没开也 200 回 `open:false`。
+   */
+  async 'GET /api/pod-image/doubao/accounts'() {
+    const accounts = listDoubaoAccounts();
+    const items = await Promise.all(accounts.map(async (a) => {
+      try {
+        const st = await doubaoStatus(a.id);
+        return { ...a, ...st, id: a.id, label: a.label };
+      } catch (e) {
+        return { ...a, open: false, loggedIn: false, error: String(e?.message ?? e).slice(0, 200) };
+      }
+    }));
+    return { accounts: items };
   },
 
   /* ── POD 出图工作台（手工出图这条主线）────────── */

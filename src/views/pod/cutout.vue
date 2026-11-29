@@ -22,19 +22,29 @@
       </a-space>
     </a-card>
 
-    <!-- 豆包登录状态条：只有一行状态，用紧凑条以免白占一整块地方 -->
+    <!-- 豆包登录状态条：多账号并排，每个账号各自显示窗口/登录态，各自可打开 -->
     <a-card size="small" class="mb strip" :body-style="{ padding: '6px 12px' }">
       <a-space wrap size="small" align="center">
         <span>豆包登录：</span>
-        <a-tag :color="doubao.loggedIn ? 'green' : 'orange'">
-          {{ doubao.loggedIn ? '已登录' : (doubao.open ? '窗口已开、未登录' : '未登录') }}
+        <a-tag
+          v-for="a in doubaoAccounts"
+          :key="a.id"
+          :color="a.loggedIn ? 'green' : (a.open ? 'orange' : 'default')"
+          :title="`${a.label} · 端口 ${a.port}${a.profile ? ' · ' + a.profile : ''}`"
+          style="cursor: pointer"
+          @click="openDoubaoAccount(a)"
+        >
+          {{ a.label }}：{{ a.loggedIn ? '已登录' : (a.open ? '窗口已开、未登录' : '未登录') }}
         </a-tag>
-        <a-button size="small" type="link" :loading="doubaoLoading" @click="loadDoubaoStatus">刷新状态</a-button>
-        <a-button v-if="!doubao.loggedIn" size="small" :loading="doubaoLoading" @click="openDoubao">
-          打开豆包窗口登录一次
-        </a-button>
-        <a-tooltip title="免费通道（豆包网页版），不需要密钥；登录只做一次，之后自动复用">
-          <span class="hint">免费通道 · 只需登录一次</span>
+        <a-button size="small" type="link" :loading="doubaoLoading" @click="loadDoubaoAccounts">刷新状态</a-button>
+        <a-button
+          v-if="!doubaoAccounts.some((a) => a.loggedIn)"
+          size="small"
+          :loading="doubaoLoading"
+          @click="openDoubaoAccount(doubaoAccounts[0])"
+        >打开豆包窗口登录</a-button>
+        <a-tooltip title="点账号标签可直接打开/切到那个窗口去登录；登录只做一次，之后自动复用">
+          <span class="hint">免费通道 · 两个账号可各开一个窗口</span>
         </a-tooltip>
       </a-space>
     </a-card>
@@ -569,7 +579,7 @@
 import { computed, h as hNode, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import {
-  fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, openDoubaoWindow,
+  fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, fetchDoubaoAccounts, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   saveCutoutPushSettings, runCutoutPush,
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio, saveCutoutBleed,
@@ -860,6 +870,9 @@ const rowSelection = computed(() => ({
 }));
 const task = ref(null);
 const doubao = reactive({ open: false, loggedIn: false });
+/** 豆包多账号列表（每个账号自己的窗口/登录态）。doubao.loggedIn = 任一账号已登录，
+ *  用来决定「能不能开始抠图」——当前任务都跑在第一个账号上。 */
+const doubaoAccounts = ref([]);
 const doubaoLoading = ref(false);
 /** 图源（淘金出海「待整理」）状态：登录态 / 自动拉取开关与间隔 / 上次结果 */
 const taojin = reactive({ open: false, loggedIn: false, hint: null });
@@ -1514,24 +1527,38 @@ function removeSelected() {
 async function loadDoubaoStatus() {
   doubaoLoading.value = true;
   try {
-    Object.assign(doubao, (await fetchDoubaoStatus()) ?? {});
+    const r = await fetchDoubaoAccounts();
+    doubaoAccounts.value = r?.accounts ?? [];
+    // 「至少一个账号已登录」= 可以开始抠图（任务目前都跑在第一个账号上）
+    doubao.loggedIn = doubaoAccounts.value.some((a) => a.loggedIn);
+    doubao.open = doubaoAccounts.value.some((a) => a.open);
   } catch (e) {
     message.error('读豆包状态失败：' + e.message);
   } finally {
     doubaoLoading.value = false;
   }
 }
-async function openDoubao() {
+
+/** 打开（或切到前台）某个账号的窗口，并把结果只回填到那个账号 */
+async function openDoubaoAccount(a) {
+  if (!a?.id) return;
   doubaoLoading.value = true;
   try {
-    Object.assign(doubao, (await openDoubaoWindow()) ?? {});
-    if (doubao.loggedIn) message.success('豆包已登录，可以直接抠图了');
-    else message.info('窗口已打开，请在里面登录豆包（扫码或手机号），登完点「刷新状态」');
+    const r = await openDoubaoWindow({ account: a.id });
+    const i = doubaoAccounts.value.findIndex((x) => x.id === a.id);
+    if (i >= 0) doubaoAccounts.value[i] = { ...doubaoAccounts.value[i], ...(r ?? {}), id: a.id };
+    doubao.loggedIn = doubaoAccounts.value.some((x) => x.loggedIn);
+    doubao.open = doubaoAccounts.value.some((x) => x.open);
+    if (r?.loggedIn) message.success(`${a.label} 已登录，可以直接抠图了`);
+    else message.info(`已打开 ${a.label} 窗口，请在里面登录（扫码或手机号），登完点「刷新状态」`);
   } catch (e) {
-    message.error('打开豆包窗口失败：' + e.message);
+    message.error(`打开 ${a.label} 窗口失败：` + e.message);
   } finally {
     doubaoLoading.value = false;
   }
+}
+async function openDoubao() {
+  return openDoubaoAccount(doubaoAccounts.value[0]);
 }
 
 /* ── 图源：淘金出海「待整理」拉取 ─────────────────── */

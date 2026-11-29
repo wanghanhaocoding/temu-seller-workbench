@@ -496,8 +496,13 @@ export function fetchDoubaoStatus() {
 }
 
 /** 打开/复用豆包窗口（首次登录用；会在桌面弹窗，且不会自己关） */
-export function openDoubaoWindow() {
-  return http.post('/api/pod-image/doubao/open', {}, { timeout: 120000 });
+export function openDoubaoWindow(body = {}) {
+  return http.post('/api/pod-image/doubao/open', body, { timeout: 120000 });
+}
+
+/** 豆包多账号：全部账号 + 各自窗口/登录态（每个账号一次 CDP 探测，未开也 200） */
+export function fetchDoubaoAccounts() {
+  return http.get('/api/pod-image/doubao/accounts', { timeout: 30000 });
 }
 
 /* ── POD 出图工作台（手工出图这条主线）────────── */
