@@ -38,6 +38,7 @@ import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
 import { auditOutput, recordAudit } from './cutout-audit.mjs';
+import { listDoubaoAccounts, doubaoStatus } from './doubao-web.mjs';
 import { finalizeOutput, outputFileFor, outputNameIn } from './cutout-output.mjs';
 import { applyBleed, dropNobleed, isBleedOn } from './cutout-bleed.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
@@ -105,6 +106,15 @@ export const askers = {
  * 从而断言「演练绝不调 generateOne」这类硬约束。
  * ark 是付费备选，惰性导入 + 用默认模型/尺寸，避免免费主路径背上它的依赖。
  */
+/**
+ * 账号可用性探测（窗口开着 + 已登录）。
+ * 单独抽成可替换对象，理由同 generators/askers：验证脚本要能伪造「两个账号都可用」，
+ * 否则只能连真实 CDP —— 那会让测试依赖使用者当天有没有开窗口、登没登录。
+ */
+export const accountProbe = {
+  status: (account) => doubaoStatus(account),
+};
+
 export const generators = {
   'doubao-web': (args) => generateOne(args),
   ark: async (args) => {
@@ -254,6 +264,25 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
 }
 
 /**
+ * 出图阶段的账号轮询游标。
+ *
+ * 分配口径：**严格轮询** —— 图1→账号1、图2→账号2、图3→账号1…
+ * 这是使用者能直接预期的顺序（不像「空闲优先」那样每次跑出来都不一样）。
+ * 只在本批次内有效，beforeRun 开头重置，所以每次点「开始抠图」都从账号1开始。
+ *
+ * 并发安全性：++ 是同步操作（JS 单线程），两个 runItem 几乎同时进来也不会拿到同一个号。
+ */
+let accountCursor = 0;
+
+/** 按轮询取下一个账号 id；可用列表为空 → undefined（调用方自然落到默认账号 acc1） */
+function pickAccountByRoundRobin(available) {
+  if (!Array.isArray(available) || !available.length) return undefined;
+  const a = available[accountCursor % available.length];
+  accountCursor += 1;
+  return a.id;
+}
+
+/**
  * 解析一张图的「反推输入」：源图、参考图组、发给 Codex 的指令、品类。
  *
  * 从 runItem 里抽出来，是为了让批次级预取（beforeRun）和逐张执行走**同一份口径** ——
@@ -297,6 +326,13 @@ registerTask({
   label: '自动抠图',
   dryRunSupported: true,
   needsTemu: false,
+  // 默认串行（concurrency:1）= 与多账号改造之前完全一致的行为。
+  //
+  // 并行实测**不可用**：豆包要求标签页 visible 才渲染回复，而 1920x1080 单屏放不下两个
+  // 1400 宽的窗口 —— 并排（各 ~950）时「图片生成」技能点开后比例按钮不出现，任务报
+  // 「切不到图像生成模式」；上下排列高度又不够。真实并发受物理屏幕限制，不是代码问题。
+  // 需要实验时显式设 DOUBAO_PARALLEL=1 再重启。
+  concurrency: process.env.DOUBAO_PARALLEL === '1' ? 2 : 1,
   maxReal: REAL_MAX,
   interfaceStatus: 'ready',
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
@@ -387,6 +423,8 @@ registerTask({
    * （引擎的 beforeRun 抛错会直接中止 batch）。
    */
   async beforeRun({ items, options, dryRun, engine }) {
+    // 每批次从账号1开始，保证「图1→账号1、图2→账号2」这类顺序可预期
+    accountCursor = 0;
     if (dryRun) return null;                    // 演练本身就是逐张看提示词
     const cfg = resolveOptions(options);
     const todo = [];
@@ -429,10 +467,19 @@ registerTask({
       }
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
+    // 探测哪些账号此刻真能用（窗口开着 + 已登录）。
+    // 不能只看账号列表：把任务派给没登录的窗口 = 那张图直接失败，还不如全给账号1。
+    const accounts = [];
+    for (const a of listDoubaoAccounts()) {
+      try {
+        const st = await accountProbe.status(a.id);
+        if (st.open && st.loggedIn) accounts.push({ id: a.id, label: a.label });
+      } catch { /* 探测失败当不可用 */ }
+    }
     engine?.note?.(failed
-      ? `预取完成 ${prompts.size}/${todo.length}（${failed} 张失败，将在出图时逐张重试）`
-      : `预取完成 ${prompts.size}/${todo.length}`);
-    return { prompts, failed, total: todo.length };
+      ? `预取完成 ${prompts.size}/${todo.length}（${failed} 张失败，将在出图时逐张重试）；可用豆包账号 ${accounts.length} 个`
+      : `预取完成 ${prompts.size}/${todo.length}；可用豆包账号 ${accounts.length} 个`);
+    return { prompts, failed, total: todo.length, accounts };
   },
 
   async runItem({ item, options, dryRun, preloaded, engine }) {
@@ -491,12 +538,21 @@ registerTask({
     const gen = generators[cfg.provider];
     if (typeof gen !== 'function') return { ok: false, message: `未注册的出图通道：${cfg.provider}` };
 
+    // 默认不轮询：全部走默认账号（acc1），行为与多账号改造之前一致。
+    // 只有显式 DOUBAO_PARALLEL=1 时才按轮询分给两个窗口（前提是屏幕放得下两个足够宽的窗口）。
+    const parallel = process.env.DOUBAO_PARALLEL === '1';
+    const accountId = parallel ? pickAccountByRoundRobin(preloaded?.accounts) : undefined;
+    const accountLabel = preloaded?.accounts?.find((a) => a.id === accountId)?.label ?? '默认账号';
+    engine?.note?.(`${item.label} → ${accountLabel}`);
+
     fs.mkdirSync(absOut, { recursive: true });
     const t0 = Date.now();
     const r = await gen({
       imagePath: src, imagePaths, prompt, outDir: absOut, basename,
       ratio,
-      onStep: (s) => engine?.note?.(`豆包：${s}`),
+      // 指定窗口：generateOne 的锁也是按账号分的，两个窗口互不阻塞
+      account: accountId,
+      onStep: (s) => engine?.note?.(`豆包（${accountLabel}）：${s}`),
     });
     const ms = r?.ms ?? (Date.now() - t0);
 

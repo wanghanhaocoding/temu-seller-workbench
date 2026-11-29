@@ -216,17 +216,33 @@ export async function ensureDoubaoBrowser(account) {
   if (!fs.existsSync(CHROME)) throw new Error(`找不到 Chromium：${CHROME}`);
   fs.mkdirSync(a.profile, { recursive: true });
 
-  // 窗口位置错开：两个账号的窗口若都用 (200,80) 会完全重叠，人看不出开了两个
-  const idx = listDoubaoAccounts().findIndex((x) => x.id === a.id);
-  const left = 120 + Math.max(0, idx) * 60;
-  const top = 60 + Math.max(0, idx) * 50;
+  // 窗口**并排**摆放，不是错开叠放。
+  //
+  // 为什么必须并排：豆包只有标签页 visible 时才会渲染回复。Chrome 把「被其它窗口完全遮挡」
+  // 的标签页判成 hidden → 挂起 rAF → 豆包的 React 不再提交渲染 → 回复和结果图永远不进 DOM。
+  // 实测：两个窗口叠着跑时，后面那个的提示词发出去了但**一直等不到回复**（卡到超时）。
+  // 并排各占半屏就都不算被遮挡，才能真并行。
+  const all = listDoubaoAccounts();
+  const idx = Math.max(0, all.findIndex((x) => x.id === a.id));
+  const slots = Math.max(1, all.length);
+  const screenW = Number(process.env.DOUBAO_SCREEN_W) || 1920;
+  const screenH = Number(process.env.DOUBAO_SCREEN_H) || 1080;
+  // 上下排列，不是左右：豆包的 UI 需要足够**宽度**（窄到 ~950 时「图片生成」技能点开后
+  // 比例按钮不出现，任务报「切不到图像生成模式」），而可见性只要求两个窗口不互相遮挡。
+  // 1920x1080 下：宽度给满 1400、高度各占一半，既够宽又不重叠。
+  const WIN_W = Math.min(1400, screenW - 20);
+  const slotH = Math.floor(screenH / slots);
+  const winW = WIN_W;
+  const winH = Math.max(380, slotH - 16);
+  const left = 0;
+  const top = idx * slotH;
   spawn(CHROME, [
     `--user-data-dir=${a.profile}`,
     `--remote-debugging-port=${a.port}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
-    '--window-size=1400,1000',
+    `--window-size=${winW},${winH}`,
     `--window-position=${left},${top}`,
     'about:blank',
   ], { detached: true, stdio: 'ignore' }).unref();
@@ -329,6 +345,54 @@ export async function closeDoubaoBrowser(account) {
 }
 
 /**
+ * 给该账号窗口的标题加前缀（如「[豆包账号 2]」），并在豆包改回原标题时自动补回。
+ *
+ * 为什么需要：两个窗口都是 Chromium 进程，任务栏图标一模一样、标题也都叫
+ * 「豆包 - 字节跳动旗下 AI 智能助手」，人根本分不出谁是谁。图标换不了
+ * （Windows 任务栏图标由 exe 决定，普通窗口不跟随 favicon），**标题是唯一可靠的区分**。
+ *
+ * 做法：注册成 "new document" 脚本，之后每次导航（含出图时的 Page.navigate）都会自动带上；
+ * 当前页再用 evaluate 立即执行一次（addScript 只对下次导航生效）。
+ * 幂等：window.__doubaoTitleTag 相同就直接返回，不会叠出多个 observer。
+ */
+async function ensureTitleTag(send, evaluate, account) {
+  const a = resolveDoubaoAccount(account);
+  const idx = listDoubaoAccounts().findIndex((x) => x.id === a.id);
+  const prefix = `[${a.label || `账号 ${idx + 1}`}] `;
+  const source = `(() => {
+    const PREFIX = ${JSON.stringify(prefix)};
+    const tag = () => {
+      const t = document.title || '';
+      if (t && !t.startsWith(PREFIX)) document.title = PREFIX + t;
+    };
+    if (window.__doubaoTitleTag === PREFIX) { tag(); return; }
+    window.__doubaoTitleTag = PREFIX;
+    const arm = () => {
+      tag();
+      const el = document.querySelector('title');
+      // 盯 <title> 的文本变化：豆包是 SPA，路由切换会重设标题
+      if (el && window.MutationObserver) {
+        new MutationObserver(tag).observe(el, { childList: true, characterData: true, subtree: true });
+      }
+      // head 被整个重建时 observer 会失效，用低频定时兜底（2s，代价可忽略）
+      setInterval(tag, 2000);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm);
+    else arm();
+  })();`;
+  const st = stateOf(a.id);
+  // 先移除上次注册的：多次点「打开」不该叠出多份脚本
+  if (st.titleScriptId) {
+    try { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: st.titleScriptId }); } catch { /* 已失效 */ }
+  }
+  try {
+    const r = await send('Page.addScriptToEvaluateOnNewDocument', { source });
+    st.titleScriptId = r?.result?.identifier ?? null;
+  } catch { st.titleScriptId = null; }
+  try { await evaluate(source); } catch { /* 当前页设不上不影响主流程 */ }
+}
+
+/**
  * 打开（或复用）豆包对话页，并回报登录态。
  * @returns {Promise<{browser:string,url:string,title:string,loggedIn:boolean,hint:string}>}
  */
@@ -352,8 +416,17 @@ export async function openChat({ url = DOUBAO_CHAT_URL, account } = {}) {
         await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
       }
     } catch { /* 提不到前台不影响导航与状态检测 */ }
+    // 先把标题前缀注册上（对下面这次导航以及之后的每次导航都生效）
+    await ensureTitleTag(send, evaluate, account);
     await send('Page.navigate', { url });
     await sleep(4000);
+    // 导航完成后立即再补一次：addScript 刚注册时，本次导航可能已经跑完了脚本注入时机
+    try {
+      const a = resolveDoubaoAccount(account);
+      const idx = listDoubaoAccounts().findIndex((x) => x.id === a.id);
+      const prefix = `[${a.label || `账号 ${idx + 1}`}] `;
+      await evaluate(`(() => { const t = document.title || ''; if (t && !t.startsWith(${JSON.stringify(prefix)})) document.title = ${JSON.stringify(prefix)} + t; })()`);
+    } catch { /* 标题设不上不影响主流程 */ }
     const info = await evaluate(`(() => {
       const btns = [...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(Boolean);
       const txt = (document.body ? document.body.innerText : '').replace(/\\s+/g,' ');

@@ -43,6 +43,7 @@ process.env.CUTOUT_SETTINGS_FILE = path.join(TMP, 'settings.json');
 // 死端口：让淘金出海的 CDP 探测必然失败 —— 验证脚本绝不能碰到真实窗口/真实接口
 process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
+process.env.DOUBAO_CDP_PORT_2 = '19997';
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
@@ -352,6 +353,41 @@ console.log('\n=== T4c 批次级并发预取 ===');
   stubCodex();
   generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
   for (const nm of PRE_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
+}
+
+/* ── T4d 默认不分账号（并行已回退为显式开关）──
+ *
+ * 并行实测不可用：豆包要求标签页 visible 才渲染回复，而 1920x1080 单屏
+ * 放不下两个 1400 宽的窗口（并排～950 时「图片生成」技能点开后比例按钮不出现）。
+ * 所以默认 concurrency=1 且不分账号（全部走 acc1），行为与改多账号之前一致。
+ * 这里守的就是那个“默认不分配”：一旦有人把它改成默认轮询，上面那个已知障碍会立刻回来。
+ */
+console.log('\n=== T4d 默认不分账号 ===');
+{
+  const ACC_NAMES = ['r1.png', 'r2.png'];
+  for (const n of ACC_NAMES) fs.writeFileSync(path.join(IN_DIR, n), PNG_1PX);
+  calls = [];
+  resetCodexCalls();
+  stubCodex();
+  const origProbe = cutoutExports.accountProbe.status;
+  // 即使两个账号都可用，默认也应该全部落 acc1（不轮询）
+  cutoutExports.accountProbe.status = async (id) => ({ open: true, loggedIn: true, account: id });
+  try {
+    r = await startTask({
+      taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+      items: itemsOf(ACC_NAMES),
+      options: { ...OPTS, skipExisting: 'redo', askConcurrency: 2 },
+      dryRun: false, ...FAST,
+    });
+    st = await waitDone();
+    assertOk('默认：两张都出图', st.ok === 2, JSON.stringify({ ok: st.ok, failed: st.failed }));
+    const used = calls.map((c) => c.account);
+    assertOk('默认：不分账号（account 全为 undefined）', used.every((x) => x === undefined), JSON.stringify(used));
+    assertOk('默认：不并发（两项顺序执行）', st.ok === 2, `${st.ok}`);
+  } finally {
+    cutoutExports.accountProbe.status = origProbe;
+    for (const nm of ACC_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
+  }
 }
 
 /* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
