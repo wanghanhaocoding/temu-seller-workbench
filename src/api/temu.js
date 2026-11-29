@@ -668,11 +668,6 @@ export function generateSwap(body) {
   return http.post('/api/pattern-swap/generate', body, { timeout: 15 * 60 * 1000 });
 }
 
-/** 把套图产物复制进抠图收件目录（套完直接抠） */
-export function sendSwapToCutout(files) {
-  return http.post('/api/pattern-swap/send-to-cutout', { files }, { timeout: 120000 });
-}
-
 /** 取套图产物（blob） */
 export function fetchSwapImage(file) {
   return http.get('/api/pattern-swap/image', { params: { file }, responseType: 'blob' });

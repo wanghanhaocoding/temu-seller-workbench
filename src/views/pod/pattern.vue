@@ -143,7 +143,6 @@
         >重试失败（{{ failedCount }}）
         </a-button>
         <a-button v-if="doneItems.length" @click="exportAllToDesktop">全部存桌面（{{ doneItems.length }}）</a-button>
-        <a-button v-if="doneItems.length" @click="sendAllToCutout">全部送入抠图（{{ doneItems.length }}）</a-button>
         <span v-if="err" class="fail">{{ err }}</span>
       </div>
     </a-card>
@@ -224,7 +223,6 @@
           <div class="res-actions">
             <a-button v-if="it.url" size="small" type="link" @click="exportOne(it)">存桌面</a-button>
             <a-button v-if="it.url" size="small" type="link" @click="download(it)">下载</a-button>
-            <a-button v-if="it.url" size="small" type="link" @click="sendOneToCutout(it)">送入抠图</a-button>
             <!-- 与自动抠图页的「对比」按钮同形态：没出图时禁用 + 提示，出图后并排看大图 -->
             <a-tooltip :title="it.url ? '图案 vs 结果 并排看大图' : '还没出图，先套一张'">
               <a-button size="small" type="link" :disabled="!it.url" @click="openCompare(it)">对比</a-button>
@@ -241,7 +239,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import {
-  uploadSwapImage, generateSwap, fetchSwapImage, sendSwapToCutout,
+  uploadSwapImage, generateSwap, fetchSwapImage,
   fetchSwapPresets, saveSwapPresetFromBase, deleteSwapPreset, fetchSwapPresetImage, updateSwapPresetMeta,
   exportSwapToDesktop,
   renameSwapPreset, moveSwapPreset,
@@ -699,24 +697,6 @@ function download(it) {
   a.click();
 }
 
-async function sendAllToCutout() {
-  const files = doneItems.value.map((i) => i.file).filter(Boolean);
-  await sendFiles(files);
-}
-
-async function sendOneToCutout(it) {
-  if (it.file) await sendFiles([it.file]);
-}
-
-async function sendFiles(files) {
-  if (!files.length) return;
-  try {
-    const r = await sendSwapToCutout(files);
-    message.success(`已送入抠图收件目录 ${r.copied} 张（去「自动抠图」页即可看到）`);
-  } catch (e) {
-    message.error('送入失败：' + (e?.message ?? e));
-  }
-}
 
 onMounted(() => {
   window.addEventListener('paste', onPaste);
