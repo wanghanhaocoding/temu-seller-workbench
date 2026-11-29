@@ -715,11 +715,6 @@ export function saveCutoutPullSettings(body) {
   return http.post('/api/cutout/pull/settings', body);
 }
 
-/** 自动抠图设置：服务端自动触发开关 + 每轮上限 */
-export function saveCutoutAutoSettings(body) {
-  return http.post('/api/cutout/auto/settings', body);
-}
-
 /** 自动回填淘金出海（生产图）开关 */
 export function saveCutoutPushSettings(body) {
   return http.post('/api/cutout/push/settings', body);

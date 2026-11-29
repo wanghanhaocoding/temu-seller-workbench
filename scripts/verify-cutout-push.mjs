@@ -33,7 +33,6 @@ process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
 process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');
-process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');

@@ -64,7 +64,6 @@ import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
-import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
 import { pushState, savePushConfig, sweepPush, skcFromOutFile } from './cutout-upload-bridge.mjs';
 import { startCompareInjector } from './taojin-compare.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
@@ -1238,11 +1237,6 @@ const routes = {
   /** 打开淘金出海窗口并停在订单页（登录一次用） */
   async 'POST /api/cutout/pull/open-login'() {
     return openTaojinOrders();
-  },
-
-  /** 自动抠图设置：服务端自动触发开关 + 每轮上限 */
-  async 'POST /api/cutout/auto/settings'(url, params, body = {}) {
-    return { config: saveAutoConfig({ enabled: body?.enabled, maxPerCycle: body?.maxPerCycle }) };
   },
 
   /** 自动回填淘金开关：打开后出图即回填 + 拉单后/每分钟补回填（同一单只绑一次，台账去重） */
@@ -3225,7 +3219,6 @@ function cutoutState() {
     },
     dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
     pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
-    auto: autoState(),                 // 服务端自动抠图（页面关着也会跑）的开关/上次结果
     push: pushState(),                 // 回填淘金出海生产图：开关/已回填单数/上次结果
     task: st.taskType === 'cutout' ? {
       running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
@@ -3821,7 +3814,12 @@ server.listen(PORT, HOST, () => {
   log.info(`日志：${LOG.dir} 级别=${LOG.level} HTTP访问日志=${LOG.http ? '开' : '关'} 保留=${LOG.keepDays}天`);
   // 自动抠图图源：服务端定时从淘金出海拉「待整理」订单图（关掉页面也在拉）
   startPullScheduler();
-  // 服务端自动抠图：收件目录有待处理的图就自动跑（先演练后真执行）
-  startAutoScheduler();
+  // 每分钟补一次回填：同 SKC 复用产物的新订单不会再抠，出图时回填覆盖不到，靠这里补。
+  // 只看「自动回填」开关（requireEnabled），没待补的单时不发任何请求。
+  // 原先这活挂在「服务端自动抠图」的定时器里；那个功能已下线（无 UI 入口、默认关、永远 skip），
+  // 但它兼着的回填补漏必须留着，所以搬到这里。
+  setInterval(() => {
+    sweepPush({ dryRun: false, requireEnabled: true, reason: 'schedule' }).catch(() => { /* 台账里已记录 */ });
+  }, 60 * 1000).unref?.();
   startCompareInjector();   // 淘金专用窗口：注入「推送前核对」面板（只读，不写淘金数据）
 });

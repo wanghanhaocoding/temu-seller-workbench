@@ -42,7 +42,6 @@ process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
 // 死端口：让淘金出海的 CDP 探测必然失败 —— 验证脚本绝不能碰到真实窗口/真实接口
 process.env.TAOJIN_CDP_PORT = '19999';
 process.env.DOUBAO_CDP_PORT = '19998';
-process.env.CUTOUT_AUTO_CONFIG = path.join(TMP, 'auto.json');
 process.env.CUTOUT_SKC_REGISTRY = path.join(TMP, 'skc.json');
 process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
@@ -432,34 +431,11 @@ const pullRes = await runPull({ reason: 'verify' });
 assertOk('淘金窗口没开时：返回可操作错误（不抛、不静默）', pullRes.ok === false && /窗口没开|未登录/.test(String(pullRes.error)), String(pullRes.error));
 assertOk('失败也记 lastAt/lastError（避免每秒重试轰炸）', !!pullState().lastAt && !!pullState().lastError);
 
-/* ── T10 服务端自动抠图：配置 + 决策 + 未登录跳过 + 冷却（死端口，不碰真窗口）── */
-console.log('=== T10 服务端自动抠图 ===');
-const autoMod = await import('../server/cutout-auto.mjs');
-const AUTO_IN = path.join(TMP, 'auto-in');
-const AUTO_OUT = path.join(TMP, 'auto-out');
-const AUTO_PROMPTS = path.join(TMP, 'auto-prompts');
-for (const d of [AUTO_IN, AUTO_OUT, AUTO_PROMPTS]) fs.mkdirSync(d, { recursive: true });
-for (const n of ['p1.png', 'p2.png', 'p3.png']) fs.writeFileSync(path.join(AUTO_IN, n), PNG_1PX);
-const autoDirs = { inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS };
-assertOk('默认：自动抠图关闭（不开就不会自己跑）+ 每轮 20 张', autoMod.loadAutoConfig().enabled === false && autoMod.loadAutoConfig().maxPerCycle === 20, JSON.stringify(autoMod.loadAutoConfig()));
-assertOk('待处理识别：无产物的图算待处理', autoMod.pendingImages(autoDirs).length === 3, String(autoMod.pendingImages(autoDirs).length));
-fs.writeFileSync(path.join(AUTO_OUT, 'p1.png'), PNG_1PX);
-assertOk('已有产物的图不再算待处理', autoMod.pendingImages(autoDirs).length === 2, String(autoMod.pendingImages(autoDirs).length));
-autoMod.saveAutoConfig({ enabled: false });
-assertOk('关掉后不触发（disabled）', autoMod.planAutoCut(autoDirs).reason === 'disabled');
-autoMod.saveAutoConfig({ enabled: true, maxPerCycle: 1 });
-const planA = autoMod.planAutoCut(autoDirs);
-assertOk('每轮上限生效（上限 1 张、待处理 2 张）', planA.action === 'run' && planA.items.length === 1 && planA.total === 2, JSON.stringify(planA).slice(0, 80));
-autoMod.saveAutoConfig({ maxPerCycle: 20 });
-const busyTask = startTask({ taskId: 'cutout', getClient: () => null, items: itemsOf(['a.png']), options: { ...OPTS }, dryRun: true, batchSize: 10, delayMs: 400, batchPauseMs: 10 });
-const busyPlan = autoMod.planAutoCut(autoDirs);
-assertOk('引擎有任务在跑 → 本轮不触发（task-busy）', busyPlan.action === 'skip' && busyPlan.reason === 'task-busy', busyPlan.reason);
-await busyTask; await waitDone();
-const autoRun = await autoMod.runAutoCut({ inputDir: AUTO_IN, outDir: AUTO_OUT, promptDir: AUTO_PROMPTS });
-assertOk('豆包未登录：整轮跳过并记原因（不把图跑成失败项）', autoRun.ok === false && /豆包未登录/.test(String(autoRun.error ?? '')), JSON.stringify(autoRun).slice(0, 90));
-assertOk('跳过也算跑过 → 进入冷却保护', autoMod.planAutoCut(autoDirs).reason === 'cooldown', autoMod.planAutoCut(autoDirs).reason);
-const autoSnap = autoMod.autoState();
-assertOk('状态快照含开关/上限/上次结果/冷却/上限闸', typeof autoSnap.enabled === 'boolean' && autoSnap.maxPerCycle > 0 && !!autoSnap.lastRunAt && autoSnap.cooldownMs > 0 && autoSnap.maxPerCycleLimit === 200, JSON.stringify(autoSnap).slice(0, 110));
+/* ── T10 已下线：服务端「自动抠图」定时触发 ──
+ * 那个功能没有 UI 入口、默认关、永远 skip，已于 2026-11-29 连同 server/cutout-auto.mjs 一起删除。
+ * 但它原先兼着的「每分钟补回填」（sweepPush）必须留着，现挂在 api-server 启动后的 setInterval 上。
+ * 回填链路的专项断言在 scripts/verify-cutout-push.mjs。
+ */
 
 /* ── T8 /api/cutout/state（临时 cwd 起 api-server）─── */
 console.log('\n=== T8 GET /api/cutout/state（临时 api-server）===');
@@ -1068,10 +1044,9 @@ assertOk('runItem 里不再有模板拼装调用', !/buildCutoutPrompt/.test(run
 assertOk('runItem 里不再按 promptMode 分支', !/promptMode/.test(runItemSrc), '');
 assertOk('runItem 仍把品类拼进反推指令', /composeCutoutAsk\(\s*\{\s*ask:\s*cfg\.askPrompt[^}]*category:\s*cat/.test(runItemSrc), '');
 
-// 服务端自动抠图那条路也必须是同一条链路（不再跟着预设开关切）
-const autoSrc = fs.readFileSync(path.join(ROOT, 'server', 'cutout-auto.mjs'), 'utf8');
-assertOk('服务端自动抠图不再按开关切口径', !/loadPreset|promptMode/.test(autoSrc), '');
-assertOk('服务端自动抠图直接复用同一份 options', /startTask\(\s*\{\s*taskId: 'cutout'[\s\S]{0,200}options,\s*dryRun: false\s*\}/.test(autoSrc), '');
+// 服务端「自动抠图」定时触发已下线（2026-11-29，连同 server/cutout-auto.mjs 一起删）。
+// 原先这里守「那条路也走同一链路」，现在没有那条路了，相应断言一并删。
+// 回填链路的专项断言在 scripts/verify-cutout-push.mjs。
 
 /* ── T14 失败路径：Codex 返回空 → 该项失败且不调出图通道 ───────── */
 console.log('\n=== T14 失败路径（Codex 空返回 / 抛错）===');
