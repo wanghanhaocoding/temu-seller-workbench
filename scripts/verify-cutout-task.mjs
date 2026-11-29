@@ -563,7 +563,7 @@ try {
   fs.rmSync(skcIn, { recursive: true, force: true });
   fs.rmSync(skcOut, { recursive: true, force: true });
 
-  // ── 产物格式（cutout-output.mjs）：PNG → JPG95、清旧格式、两种都能自检 ──
+  // ── 产物格式（cutout-output.mjs）：默认 PNG、显式开启才转 JPG95、清旧格式 ──
   {
     const out = await import('../server/cutout-output.mjs');
     const audit = await import('../server/cutout-audit.mjs');
@@ -571,20 +571,25 @@ try {
     fs.writeFileSync(path.join(d, 'x.png'), PNG_1PX);
     fs.writeFileSync(path.join(d, 'y.png'), PNG_1PX);
     fs.writeFileSync(path.join(d, 'y.jpg'), 'OLD');   // 旧产物：重抠后必须被新图替换
+    // 默认（不设环境变量）保持 PNG —— 2026-11-29 改回：产物要归档到自己云盘，图库基础容量也够用
     const rx = await out.finalizeOutput(path.join(d, 'x.png'));
     const sharpOk = !/sharp/.test(rx.note);
+    assertOk('产物格式：默认保持 PNG（不转 JPG）', !rx.converted && fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rx));
     if (sharpOk) {
-      assertOk('产物格式：PNG 转成 <主干>.jpg、原 PNG 删掉', rx.converted && rx.file.endsWith('x.jpg') && !fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rx));
-      const head = fs.readFileSync(rx.file).subarray(0, 2);
+      // 显式开启才转
+      process.env.CUTOUT_OUTPUT_JPEG = 'on';
+      const rj = await out.finalizeOutput(path.join(d, 'x.png'));
+      assertOk('产物格式：CUTOUT_OUTPUT_JPEG=on → 转成 <主干>.jpg、原 PNG 删掉', rj.converted && rj.file.endsWith('x.jpg') && !fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rj));
+      const head = fs.readFileSync(rj.file).subarray(0, 2);
       assertOk('产物格式：落盘的是真 JPEG（魔数 FFD8）', head[0] === 0xff && head[1] === 0xd8, head.toString('hex'));
-      const ry = await out.finalizeOutput(path.join(d, 'y.png'));
-      assertOk('产物格式：重抠覆盖同主干旧 .jpg', ry.converted && fs.readFileSync(path.join(d, 'y.jpg')).toString() !== 'OLD' && !fs.existsSync(path.join(d, 'y.png')), JSON.stringify(ry));
-      const au = await audit.auditOutput(rx.file, { ratio: null });
+      const au = await audit.auditOutput(rj.file, { ratio: null });
       assertOk('产物格式：JPG 产物能自检解码', au.width === 1 && au.height === 1 && !au.issues.some((x) => x.code === 'decode'), JSON.stringify(au));
-    } else {
-      assertOk('产物格式：没装 sharp → 保留原 PNG', !rx.converted && fs.existsSync(path.join(d, 'x.png')), JSON.stringify(rx));
+      delete process.env.CUTOUT_OUTPUT_JPEG;
     }
-    assertOk('产物格式：找产物 .jpg 优先于 .png', out.outputNameIn(['a.png', 'a.jpg'], 'a') === 'a.jpg' && out.outputNameIn(['a.png'], 'a') === 'a.png' && out.outputNameIn(['a.webp'], 'a') === null);
+    assertOk('产物格式：找产物 .jpg 优先于 .png（历史 JPG 产物兼容）', out.outputNameIn(['a.png', 'a.jpg'], 'a') === 'a.jpg' && out.outputNameIn(['a.png'], 'a') === 'a.png' && out.outputNameIn(['a.webp'], 'a') === null);
+    // 旧产物清运：默认 PNG 时，同主干的旧 .jpg 也要被清掉，不能留着盖住新图
+    const ry = await out.finalizeOutput(path.join(d, 'y.png'));
+    assertOk('产物格式：重抠清掉同主干旧 .jpg', !fs.existsSync(path.join(d, 'y.jpg')) && fs.existsSync(path.join(d, 'y.png')), JSON.stringify(ry));
     process.env.CUTOUT_OUTPUT_JPEG = 'off';
     fs.writeFileSync(path.join(d, 'z.png'), PNG_1PX);
     const rz = await out.finalizeOutput(path.join(d, 'z.png'));
@@ -637,6 +642,93 @@ try {
     }
     bl.setBleedFlag('M.jpg', false);
     assertOk('加宽：取消勾选后开关清除', !bl.isBleedOn('M.jpg'));
+
+    // ── 镜像补边（代替原来复制最外圈像素的 copy）：纯色图看不出区别，所以用渐变色验证 ──
+    // 渐变色上下左右对称时，镜像过的样子与复制完全相同，所以刻意用「左黑右白」的非对称图。
+    if (sharp) {
+      // 用独立目录：同一个 outD 里还残留着上面测过的 M.jpg，outputFileFor 会 .jpg 优先，
+      // 拿到旧的 120×80 而不是这里的渐变 PNG。
+      const gD = path.join(d, 'grad-out');
+      const gIn = path.join(d, 'grad-in');
+      fs.mkdirSync(gD); fs.mkdirSync(gIn);
+      // 200×200，从左到右 0→255 横向渐变（非对称，镜像与复制能区分）
+      const gradBuf = Buffer.alloc(200 * 200 * 3);
+      for (let y = 0; y < 200; y++) {
+        for (let x = 0; x < 200; x++) {
+          const i = (y * 200 + x) * 3;
+          const v = Math.round((x / 199) * 255);
+          gradBuf[i] = v; gradBuf[i + 1] = v; gradBuf[i + 2] = v;
+        }
+      }
+      await sharp(gradBuf, { raw: { width: 200, height: 200, channels: 3 } }).png().toFile(path.join(gD, 'G.png'));
+      fs.writeFileSync(path.join(gIn, 'index.json'), JSON.stringify({ images: [
+        { file: 'G.png', orders: [{ orderNo: 'A', spec: '40cmX60cm' }] },
+      ] }));
+      bl.setBleedFlag('G.png', true);
+      const rg = await bl.applyBleed({ outDir: gD, inDir: gIn, name: 'G.png' });
+      assertOk('加宽(镜像)：渐变图加宽成功', rg.ok, rg.message);
+      const px1 = rg.px?.x ?? 3;
+      const py1 = rg.px?.y ?? 3;
+      const gm = await sharp(path.join(gD, 'G.png')).raw().toBuffer({ resolveWithObject: true });
+      // 方图不是正方形像素换算：200/60×1=3 → x，200/40×1=5 → y（bleedPx 逐轴各算各的）
+      assertOk('加宽(镜像)：尺寸 = 原图 + 左右各 x / 上下各 y',
+        gm.info.width === 200 + 2 * px1 && gm.info.height === 200 + 2 * py1,
+        `${gm.info.width}×${gm.info.height} vs 期望 ${200 + 2 * px1}×${200 + 2 * py1}（px=${px1},${py1}）`);
+      const row = 100;
+      const atX = (x) => gm.data[(row * gm.info.width + x) * 3];
+      const outermost = atX(0);
+      const justInside = atX(px1);
+      const secondInside = atX(px1 + 1);
+      assertOk('加宽(镜像)：补出去的是镜像而非复制（最外侧≠原图首列）',
+        outermost !== justInside && Math.abs(outermost - secondInside) <= Math.abs(outermost - justInside) + 2,
+        `最外侧=${outermost} 原图首列=${justInside} 原图次列=${secondInside}`);
+      // 原图区域必须原封不动。注意：输出是 RGBA（4 通道，画布 create 默认带 alpha），
+      // 所以不能拿 3 通道的 gradBuf 直接按字节比，要按通道数抽 RGB 比。
+      const ex = await sharp(path.join(gD, 'G.png')).extract({ left: px1, top: py1, width: 200, height: 200 }).raw().toBuffer({ resolveWithObject: true });
+      assertOk('加宽(镜像)：提取的原图区域尺寸正确', ex.info.width === 200 && ex.info.height === 200, JSON.stringify(ex.info));
+      let gdiff = 0;
+      const chn = ex.info.channels || 4;
+      for (let p = 0; p < 200 * 200; p++) {
+        for (let c = 0; c < 3; c++) {
+          if (gradBuf[p * 3 + c] !== ex.data[p * chn + c]) gdiff++;
+        }
+      }
+      assertOk('加宽(镜像)：原图像素一个不动', gdiff === 0, '差异字节 ' + gdiff);
+      bl.setBleedFlag('G.png', false);
+      bl.removeBleed({ outDir: gD, name: 'G.png' });
+      fs.rmSync(gD, { recursive: true, force: true });
+      fs.rmSync(gIn, { recursive: true, force: true });
+
+      // 镜像条带超过图宽/高一半时必须夹住，且回报的尺寸要与实际落盘一致
+      // （回归：曾经按换算值报，声称 180×120 实际只落 120×80）
+      const cD = path.join(d, 'clamp-out'), cIn = path.join(d, 'clamp-in');
+      fs.mkdirSync(cD); fs.mkdirSync(cIn);
+      await sharp({ create: { width: 60, height: 40, channels: 3, background: '#c00000' } }).png().toFile(path.join(cD, 'C.png'));
+      fs.writeFileSync(path.join(cIn, 'index.json'), JSON.stringify({ images: [
+        { file: 'C.png', orders: [{ orderNo: 'Z', spec: '1cmX1cm' }] },
+      ] }));
+      const rc = await bl.applyBleed({ outDir: cD, inDir: cIn, name: 'C.png' });
+      const mc = await sharp(path.join(cD, 'C.png')).metadata();
+      assertOk('加宽(镜像)：条带被夹后，回报的 after 与实际尺寸一致',
+        rc.ok && rc.after.replace('×', 'x') === mc.width + 'x' + mc.height,
+        `声称 ${rc.after} 实际 ${mc.width}×${mc.height}`);
+      assertOk('加宽(镜像)：夹住时 clamped=true 且消息里提醒（不静默少加）',
+        rc.clamped === true && /实际比.*少/.test(rc.message), rc.message);
+      fs.rmSync(cD, { recursive: true, force: true });
+      fs.rmSync(cIn, { recursive: true, force: true });
+    }
+
+    // ── 尺寸误判（dimsOfImage 只信 spec，不再拿标题兑尺寸）──
+    {
+      // 实测坑：这条标题会被共享解析器 parseDimsCm 拿两个数字当尺寸对，算出 {long:254, short:2.5}
+      // （254 = 100×2.54 被当英寸），拿这种尺寸 bleedPx 会得出「上下各补 512px」，图直接变形
+      fs.writeFileSync(path.join(inD, 'index.json'), JSON.stringify({ images: [
+        { file: 'T.jpg', orders: [{ orderNo: 'C', title: '1 件猫咪趣味文字 "What Happens In The Catio" 地垫 - 100% 聚酯纤维可机洗矩形大号门垫' }] },
+        { file: 'S.jpg', orders: [{ orderNo: 'D', spec: '40cmX60cm' }] },
+      ] }));
+      assertOk('加宽：spec 缺失时不拿标题兑尺寸（防 254×2.5cm 误判）', bl.orderDimsCm(inD, 'T.jpg') === null, JSON.stringify(bl.orderDimsCm(inD, 'T.jpg')));
+      assertOk('加宽：有 spec 时照常读出', JSON.stringify(bl.orderDimsCm(inD, 'S.jpg')) === JSON.stringify({ long: 60, short: 40, text: '40cmX60cm' }));
+    }
     fs.rmSync(d, { recursive: true, force: true });
   }
 

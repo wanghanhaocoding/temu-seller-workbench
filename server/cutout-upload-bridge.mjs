@@ -402,15 +402,18 @@ function outFileFor(outAbs, skc) {
  * 只算不写：哪些 SKC 已有产物、且有还没回填的待整理订单。
  * @param {Set<string>|string[]} [opts.only] 只算这些 orderId:productSkuId
  */
-export function planSweep({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, maxSkc = SWEEP_MAX_SKC, only } = {}) {
+export function planSweep({ inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, maxSkc = SWEEP_MAX_SKC, only, onlySkcs } = {}) {
   const orders = readOrders(inputDir) ?? [];
   const pulledAtMs = snapshotPulledAt(inputDir);
   const ledger = loadLedger();
   const onlySet = toSet(only);
+  const skcSet = toSet(onlySkcs);
   const outAbs = path.resolve(outDir);
   const skcs = [...new Set(orders.filter(isPending).map((o) => String(o?.skcId ?? '').trim()).filter(Boolean))];
   const plan = [];
   for (const skc of skcs) {
+    // 只回填页面勾选的那几张图（onlySkcs 为空 = 不过滤，维持原行为）
+    if (skcSet && !skcSet.has(skc)) continue;
     const outFile = outFileFor(outAbs, skc);
     if (!outFile) continue;
     const targets = ordersForSkc(skc, { orders })
@@ -448,15 +451,16 @@ export function pruneLedger({ inputDir = DEFAULT_IN_DIR } = {}) {
  * @param {boolean} [opts.dryRun=true]
  * @param {boolean} [opts.requireEnabled=false] 定时/拉单后触发时为 true：开关关着就不动
  * @param {string[]} [opts.only] 只绑这些 orderId:productSkuId（页面确认过的清单）
+ * @param {string[]} [opts.onlySkcs] 只回填这些 SKC（页面勾选的那几张图；不传 = 全部）
  */
 export async function sweepPush({
-  inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, dryRun = true, reason = 'manual', requireEnabled = false, only,
+  inputDir = DEFAULT_IN_DIR, outDir = DEFAULT_OUT_DIR, dryRun = true, reason = 'manual', requireEnabled = false, only, onlySkcs,
 } = {}) {
   if (requireEnabled && !isPushEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
   if (loadLedger().corrupt) return { ok: false, error: CORRUPT_MSG };
   if (!dryRun) { try { pruneLedger({ inputDir }); } catch { /* 清理失败不影响回填 */ } }
   const onlySet = toSet(only);
-  const { orders, plan, pulledAtMs } = planSweep({ inputDir, outDir, only: onlySet });
+  const { orders, plan, pulledAtMs } = planSweep({ inputDir, outDir, only: onlySet, onlySkcs });
   const orderCount = plan.reduce((n, p) => n + p.targets.length, 0);
   const brief = plan.map((p) => ({
     skc: p.skc,

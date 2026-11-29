@@ -2,12 +2,14 @@
  * 抠图产物的文件格式（单一来源）
  *
  * 为什么要它：产物原来固定是 `<主干>.png`（豆包给的 2K PNG 一张 3~6MB），判「已完成」/缩略图/跳过/自检/回填
- * 各处都手写 `${stem}.png`。老板 2026-11-28 要求产物直接存 JPG 95，于是：
- *   · 出图后当场转 JPG（质量 95、4:4:4 不降色度、mozjpeg、透明处铺白 —— 与 taojin-upload.mjs 上传前的转法一致），
- *     落成 `<主干>.jpg`，转成功后删掉原 PNG；
- *   · 所有「找产物」的地方都走这里：`.jpg` 优先、`.png` 兼容（历史产物不用重抠）。
+ * 各处都手写 `${stem}.png`。2026-11-28 曾改为默认转 JPG95 省空间，2026-11-29 又改回默认 PNG：
+ *   · 产物要归档到自己的云盘（百度/123 云盘）长期留存，PNG 无损更合适；
+ *   · 淘金图库基础 10GB 够用（实测 598 张 PNG ≈ 2.6GB），不需要为省空间牺牲画质。
+ *   · 想省空间时 `CUTOUT_OUTPUT_JPEG=on` 显式开启：质量 95、4:4:4 不降色度、mozjpeg、透明处铺白，
+ *     落成 `<主干>.jpg`，转成功后删掉原 PNG。
+ *   · 所有「找产物」的地方都走这里：`.jpg` 优先、`.png` 兼容（历史 JPG 产物不用重抠）。
  *
- * 降级：sharp 没装 / 转码失败 → 保留原图（不影响出图和回填）；`CUTOUT_OUTPUT_JPEG=off` 可整体关掉（仍存 PNG）。
+ * 降级：sharp 没装 / 转码失败 → 保留原图（不影响出图和回填）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +24,8 @@ export const OUTPUT_EXTS = Object.freeze(['.jpg', '.png']);
 /** 出图通道可能落出的其他格式（豆包按魔数定扩展名，可能给 .webp），收尾时一并清掉旧的 */
 const SIBLING_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
 
-const jpegEnabled = () => process.env.CUTOUT_OUTPUT_JPEG !== 'off';
+/** 默认保持 PNG（无损）；`CUTOUT_OUTPUT_JPEG=on` 才转 JPG95 */
+const jpegEnabled = () => process.env.CUTOUT_OUTPUT_JPEG === 'on';
 
 /** 是不是产物文件名（只看扩展名） */
 export function isOutputName(name) {

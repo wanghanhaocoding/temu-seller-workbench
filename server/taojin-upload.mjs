@@ -9,14 +9,20 @@ import crypto from 'node:crypto';
 import { callApi } from './taojin-web.mjs';
 
 /*
- * 上传前转 JPG（省淘金图库空间：实测 PNG 3.4MB/张 → JPG95 约 1MB/张，分辨率不变）。
+ * 上传前的格式处理。
+ *
+ * 2026-11-28 曾默认转 JPG95 省淘金图库空间（实测 PNG 3.4MB/张 → JPG95 约 1MB/张，分辨率不变），
+ * 2026-11-29 改回默认原样传：产物要归档到自己的云盘长期留存，且图库基础 10GB 实测够用
+ * （598 张 PNG ≈ 2.6GB），不需要为省空间在上传侧再压一次。
+ *
  * sharp 是可选依赖（同 pattern-swap.mjs）：没装、转码失败、转完反而更大 → 一律原样传，不影响回填。
- * TAOJIN_UPLOAD_JPEG=off 可整体关掉。只转内存里的副本，本机原图不动。
+ * `TAOJIN_UPLOAD_JPEG=on` 可显式开启（只转内存里的副本，本机原图不动）。
  */
 let sharpLib = null;
 try { sharpLib = (await import('sharp')).default; } catch { /* 没装就原样传 */ }
 export const UPLOAD_JPEG_QUALITY = 95;
-const UPLOAD_JPEG_DEFAULT = process.env.TAOJIN_UPLOAD_JPEG !== 'off';
+/** 默认原样传（不转 JPG）；`TAOJIN_UPLOAD_JPEG=on` 才转 */
+const UPLOAD_JPEG_DEFAULT = process.env.TAOJIN_UPLOAD_JPEG === 'on';
 
 const EXT_TO_CONTENT_TYPE = new Map([
   ['.png', 'image/png'],

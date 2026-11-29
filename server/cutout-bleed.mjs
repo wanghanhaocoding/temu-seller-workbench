@@ -78,11 +78,14 @@ export function orderDimsMap(inAbs) {
 }
 
 function dimsOfImage(im) {
-  const texts = [
-    ...(im?.orders ?? []).map((o) => o?.spec),
-    ...(im?.orders ?? []).map((o) => o?.title ?? o?.productName),
-  ].filter((t) => typeof t === 'string' && t.trim());
-  for (const t of texts) {
+  // 只信 spec（订单规格字段）。
+  //
+  // 不能保底到标题：「1 件猫咪趣味文字 ... 100% 聚酯纤维可机洗矩形大号门」这种标题会被
+  // 共享解析器 parseDimsCm 拿任意两个数字当成尺寸对，算出 {long:254, short:2.5}（254 = 100×2.54，
+  // 被当成英寸；2.5 是另一个数字）。拿这种尺寸去 bleedPx 会得出「上下各补 512px」，图直接变形。
+  // 加宽是给印刷留出血，宁可读不出就不加，也不能拿错尺寸乱扩。
+  const specs = (im?.orders ?? []).map((o) => o?.spec).filter((t) => typeof t === 'string' && t.trim());
+  for (const t of specs) {
     const d = dimsCm(t);
     if (d?.long && d?.short) return { long: d.long, short: d.short, text: t.trim() };
   }
@@ -119,9 +122,82 @@ export function dropNobleed(outDir, stem) {
 /* ── 加宽 / 还原 ────────────────────────────────────── */
 
 async function encodeLike(img, ext) {
+  // 转 JPG 必须先 flatten：JPEG 不支持 alpha，直接编会把透明像素按原始 RGB 落成黑块。
+  // 与 cutout-output.mjs 的 finalizeOutput 同口径（铺白），否则同一张图走加宽/不走加宽会出两种底色。
   return ext === '.png'
     ? img.png().toBuffer()
-    : img.jpeg({ quality: OUTPUT_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
+    : img.flatten({ background: '#ffffff' })
+      .jpeg({ quality: OUTPUT_JPEG_QUALITY, chromaSubsampling: '4:4:4', mozjpeg: true }).toBuffer();
+}
+
+/**
+ * 四边镜像补边（代替 `extendWith:'copy'`）。
+ *
+ * 为什么不用 copy：copy 把最外圈像素原样往外铺，遇到做旧/锈蚀/渐变的边框会变成
+ * 一条纯色平带，跟纹理拼在一起很违和（实测 WHAT HAPPENS IN THE CATIO 这类图）。
+ * 镜像反射把边缘区域翻转铺出去，纹理连续、没有硬切边。
+ *
+ * 做法：把「贴着边的那一条」整体镜像到外面，**原图像素一个不动**。
+ *   · 左/右：取挨着该边的 lx 列翻转 → 铺到外侧
+ *   · 上/下：取挨着该边的 ry 行翻转 → 铺到外侧
+ *   · 四个角：左/右条带的对应角区再上下翻转一次，保证角上也连续
+ *
+ * 为什么用 raw 手工拼而不是反复 extract：extract 每次都从原 buffer 重新解码整图，
+ * 1920×1280 的 PNG 解一次就是 7.3MB，拼一整圈要解 8 次——纯浪费。这里只解码一次。
+ *
+ * 不用 AI 扩图的原因：项目已接的三个通道（SenseNova /images/edits、火山方舟
+ * /images/generations、豆包网页版）都没有 mask 参数，做不了「只补空白、原图不动」
+ * 的真扩图；没有 mask 只能整图重绘，而这批图全是文字（CATIO、TATTOO STUDIOO 等），
+ * 重绘会把字母画错，印刷品直接报废。
+ *
+ * @returns {Promise<{buffer:Buffer, px:{x:number,y:number}}>} px = **实际用了**的像素数
+ */
+async function mirrorExpand(buf, px) {
+  const { x: bx, y: by } = px;
+  if (bx <= 0 && by <= 0) return { buffer: buf, px: { x: 0, y: 0 } };
+
+  const { data, info } = await sharpLib(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width, H = info.height, ch = info.channels;
+
+  // 镜像条带不能比图本身还宽/高，否则会与自己重叠。超出就截到一半，并把实际值返回出去
+  // （否则调用方按原 px 算出的 after 尺寸与实际落盘尺寸不符）。
+  const lx = Math.min(bx, Math.floor(W / 2));
+  const ry = Math.min(by, Math.floor(H / 2));
+  const OW = W + 2 * lx, OH = H + 2 * ry;
+  const out = Buffer.alloc(OW * OH * ch);
+
+  // 取原图某像素（越界就夹住，避免边缘外取到脏数据）
+  const src = (x, y) => {
+    const sx = x < 0 ? 0 : x >= W ? W - 1 : x;
+    const sy = y < 0 ? 0 : y >= H ? H - 1 : y;
+    return (sy * W + sx) * ch;
+  };
+
+  // 逐像素填：把输出坐标映射回「镜像后」的源坐标
+  for (let oy = 0; oy < OH; oy++) {
+    // 纵向：上方 ry 行镜像，中间原图，下方 ry 行镜像
+    let sy;
+    let flipY = false;
+    if (oy < ry) { sy = ry - 1 - oy; flipY = true; }
+    else if (oy < ry + H) { sy = oy - ry; }
+    else { sy = H - 1 - (oy - ry - H); flipY = true; }
+    if (flipY && sy < 0) sy = 0;
+    for (let ox = 0; ox < OW; ox++) {
+      let sx;
+      if (ox < lx) { sx = lx - 1 - ox; }
+      else if (ox < lx + W) { sx = ox - lx; }
+      else { sx = W - 1 - (ox - lx - W); }
+      if (sx < 0) sx = 0;
+      const s = src(sx, sy);
+      const o = (oy * OW + ox) * ch;
+      for (let c = 0; c < ch; c++) out[o + c] = data[s + c];
+    }
+  }
+
+  return {
+    buffer: await sharpLib(out, { raw: { width: OW, height: OH, channels: ch } }).png().toBuffer(),
+    px: { x: lx, y: ry },
+  };
 }
 
 /**
@@ -146,21 +222,23 @@ export async function applyBleed({ outDir, inDir, name }) {
   }
   const buf = fs.readFileSync(orig);
   const meta = await sharpLib(buf).metadata();
-  const px = bleedPx(meta.width, meta.height, dims);
-  const out = await encodeLike(
-    sharpLib(buf).extend({ top: px.y, bottom: px.y, left: px.x, right: px.x, extendWith: 'copy' }),
-    path.extname(orig).toLowerCase(),
-  );
+  const want = bleedPx(meta.width, meta.height, dims);
+  const { buffer: expanded, px } = await mirrorExpand(buf, want);
+  const out = await encodeLike(sharpLib(expanded), path.extname(orig).toLowerCase());
   // 产物扩展名跟原图走（原图是 .jpg 就写 .jpg）；与当前产物扩展名不同时清掉旧的那份
   const dst = path.join(path.resolve(outDir), path.basename(orig));
   const tmp = dst + '.tmp';
   fs.writeFileSync(tmp, out);
   fs.renameSync(tmp, dst);
   if (path.resolve(cur) !== path.resolve(dst) && fs.existsSync(cur)) fs.rmSync(cur, { force: true });
+  // px 用 mirrorExpand 回报的**实际值**：条带被夹到图宽/高一半时，实际加的比换算值少，
+  // 按换算值报尺寸会与实际落盘大小不符（会骗到页面和自检）。
+  const clamped = px.x < want.x || px.y < want.y;
   return {
-    ok: true, file: dst, px, dims,
+    ok: true, file: dst, px, dims, clamped,
     before: `${meta.width}×${meta.height}`, after: `${meta.width + 2 * px.x}×${meta.height + 2 * px.y}`,
-    message: `已加宽 ${BLEED_CM}cm（按 ${dims.long}×${dims.short}cm：左右各 ${px.x}px、上下各 ${px.y}px，${meta.width}×${meta.height} → ${meta.width + 2 * px.x}×${meta.height + 2 * px.y}）`,
+    message: `已加宽 ${BLEED_CM}cm（按 ${dims.long}×${dims.short}cm：左右各 ${px.x}px、上下各 ${px.y}px，${meta.width}×${meta.height} → ${meta.width + 2 * px.x}×${meta.height + 2 * px.y}）`
+      + (clamped ? `；注意：图太小，镜像条带已截到图的一半，实际比 ${BLEED_CM}cm 少` : ''),
   };
 }
 

@@ -72,11 +72,12 @@
       <a-space wrap style="margin-top: 8px">
         <span>回填订单：</span>
         <a-switch :checked="push.enabled" :disabled="push.corrupt" checked-children="自动回填" un-checked-children="不回填" @change="onPushEnabledChange" />
-        <a-button size="small" :loading="pushing" :disabled="pushing || push.running || !taojin.loggedIn" @click="runPush">立即补回填</a-button>
+        <a-button size="small" :loading="pushing" :disabled="pushing || push.running || !taojin.loggedIn" @click="runPush()">立即补回填</a-button>
+        <a-button size="small" type="primary" :loading="pushing" :disabled="pushing || push.running || !taojin.loggedIn || !selectedNames.length" @click="runPushSelected">只回填勾选的 {{ selectedNames.length }} 张</a-button>
         <a-tag v-if="push.boundCount" color="green">已回填 {{ push.boundCount }} 单</a-tag>
         <a-tag v-if="push.failedCount" color="red">失败待重试 {{ push.failedCount }} 单</a-tag>
         <a-tag v-if="push.gaveUpCount">失败已放弃 {{ push.gaveUpCount }} 单（需人工处理）</a-tag>
-        <span class="hint">出图后自动上传图库并绑到同 SKC 的「待整理」订单生产图；同 SKC 复用产物的新订单每分钟补一次；同一单只绑一次</span>
+        <span class="hint">出图后自动上传图库并绑到同 SKC 的「待整理」订单生产图；同 SKC 复用产物的新订单每分钟补一次；同一单只绑一次。<b>「只回填勾选的」按表格勾选范围生效，不影响上面的自动回填开关</b></span>
       </a-space>
       <div v-if="push.lastError || push.lastSummary || push.running" class="hint" style="margin-top: 6px">
         <template v-if="push.running">正在回填…</template>
@@ -1499,12 +1500,20 @@ async function onPushEnabledChange(v) {
   }
 }
 
-async function runPush() {
+/**
+ * 补回填。传 names（表格勾选的产物文件名）时只回填那几张图；不传 = 全部待整理。
+ * 文件名→SKC 的归一**只在后端做**（skcFromOutFile），前端不重复实现，避免两处口径跑偏。
+ * 手动按钮本来就不看「自动回填」开关，所以勾选回填也不会动到那个开关。
+ */
+async function runPush(names) {
   pushing.value = true;
+  const picked = Array.isArray(names) && names.length > 0;
   try {
-    const plan = await runCutoutPush({ dryRun: true });
+    const dry = { dryRun: true };
+    if (picked) dry.skcs = names;
+    const plan = await runCutoutPush(dry);
     if (!plan?.orders) {
-      message.info('没有需要回填的订单（产物已有的待整理订单都绑过了）');
+      message.info(picked ? '勾选的图没有待回填的订单（都已绑过，或不在「待整理」）' : '没有需要回填的订单（产物已有的待整理订单都绑过了）');
       return;
     }
     const ok = await new Promise((resolve) => Modal.confirm({
@@ -1522,7 +1531,10 @@ async function runPush() {
     if (!ok) return;
     // 只绑确认框里列出的这几单：确认期间新拉到/新出图的单不会被顺带绑上
     const only = (plan.plan || []).flatMap((p) => p.keys || []);
-    const r = await runCutoutPush({ dryRun: false, only });
+    const real = { dryRun: false, only };
+    // 勾选回填：再把 SKC 范围带上，双保险，绝不让范围外的单被顺带绑上
+    if (picked) real.skcs = names;
+    const r = await runCutoutPush(real);
     if (r?.state) Object.assign(push, r.state);
     if (r?.ok) message.success(r.summary || '回填完成');
     else message.warning('回填未全部成功：' + (r?.error ?? '未知原因'));
@@ -1531,6 +1543,12 @@ async function runPush() {
   } finally {
     pushing.value = false;
   }
+}
+
+/** 只回填表格里勾选的那几张图（同 SKC 的「待整理」订单） */
+async function runPushSelected() {
+  if (!selectedNames.value.length) { message.info('先在下面的表格里勾选要回填的图'); return; }
+  await runPush([...selectedNames.value]);
 }
 
 function copyText(text) {

@@ -65,7 +65,7 @@ import { loadCategoryOverrides, saveCategory } from './cutout-category-override.
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { autoState, saveAutoConfig, startAutoScheduler } from './cutout-auto.mjs';
-import { pushState, savePushConfig, sweepPush } from './cutout-upload-bridge.mjs';
+import { pushState, savePushConfig, sweepPush, skcFromOutFile } from './cutout-upload-bridge.mjs';
 import { startCompareInjector } from './taojin-compare.mjs';
 import { loadCategories, saveCategories, categoryMapFor } from './cutout-categories.mjs';
 import { taojinStatus, importAuth } from './taojin-web.mjs';
@@ -1254,8 +1254,13 @@ const routes = {
   async 'POST /api/cutout/push/run'(url, params, body = {}) {
     // only：页面确认框里列出的那几单（orderId:productSkuId）。真写时只绑它们，确认后新冒出来的单不会被顺带绑上
     const only = Array.isArray(body?.only) ? body.only.slice(0, 500).map(String) : undefined;
+    // skcs：页面表格里勾选的那几张图（文件名 → SKC 主干，与后端 skcFromOutFile 同口径）。不传 = 全部
+    const onlySkcs = Array.isArray(body?.skcs)
+      ? [...new Set(body.skcs.slice(0, 500).map((s) => skcFromOutFile(String(s))))].filter(Boolean)
+      : undefined;
     if (body?.dryRun !== true && only && !only.length) throw new ApiError(400, '确认清单为空');
-    const r = await sweepPush({ dryRun: body?.dryRun === true, reason: 'manual', only });
+    if (body?.dryRun !== true && onlySkcs && !onlySkcs.length) throw new ApiError(400, '勾选的图没有对应产物');
+    const r = await sweepPush({ dryRun: body?.dryRun === true, reason: 'manual', only, onlySkcs });
     return { ...r, state: pushState() };
   },
 
