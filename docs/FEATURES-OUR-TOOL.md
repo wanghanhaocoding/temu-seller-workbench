@@ -421,6 +421,8 @@
 | POST | `/api/cutout/categories` | 整份替换品类库（编辑器提交整个列表，后端统一归一化校验；有一条不合法就整体报错、什么都不写，不做半保存） |
 | POST | `/api/cutout/probe` | 免费探针（独立诊断，不再接进抠图任务）：用收件目录的一张图跑一次 Codex 反推 + 豆包网页版生成 + alpha 校验，写 `data/evidence/` 下的 cutout-probe.json 并回结论（body.image 只接受收件目录内已有文件名）。用途：验证豆包能不能出透明底 —— 实测结论是不可用（返回无 alpha 通道），故抠图任务不再有背景参数 |
 | GET | `/api/cutout/state` | 自动抠图监控状态（收件目录待抠图列表 + 四态计数 + 任务进度；`?thumb=<图片名>` 回产物 PNG 二进制，basename 收口 + 白名单防穿越） |
+| GET | `/api/cutout/settings` | 抠图配置：三个目录（收件/产物/提示词留档）+ 反推并发数。**服务端为真相源**（落 `data/cutout/settings.json`）—— 状态列表、拉取、缩略图、ref、自检、加宽、抠图任务全读这一份，所以改一处就处处生效。同时回 `resolved`（绝对路径）、`defaults`、`limits`（并发数 1~32）供页面展示与校验 |
+| POST | `/api/cutout/settings` | 保存抠图配置（局部更新，只改传进来的字段）。空串/非法值回退到当前值不写坏配置；并发数夹到 1~32；原子写。回 `moved` 列出变了的目录 —— 旧目录里的文件不会自动搬，页面据此提醒 |
 | GET | `/api/suit/state` | 套图产物列表 + 按素材组分组 + 四态计数 + 模板登记 + 任务进度（扫 `data/suit/{in,out,prompts,templates}` 得出；`?thumb=<图片名>` 回产物 PNG 二进制、`?src=<图片名>` 回输入图，basename 收口 + 白名单防穿越） |
 | POST | `/api/pod-workbench/prompt` | 生成/取回某张图的提示词（body `{base, regenerate, ratio, subject}`；默认命中缓存即返回） |
 | POST | `/api/pod-workbench/prompt/save` | 手工改过的提示词存回缓存（body `{base, text}`） |

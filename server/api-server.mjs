@@ -41,7 +41,8 @@ import {
 } from './task-runner.mjs';
 import { publishStatesFromLog, PUBLISH_TASK_TYPE } from './publish-status.mjs';
 import './tasks-all.mjs'; // 任务注册总入口（所有任务定义的唯一注册点）
-import { DEFAULT_IN_DIR as CUTOUT_IN_DIR, DEFAULT_OUT_DIR as CUTOUT_OUT_DIR, DEFAULT_PROMPT_DIR as CUTOUT_PROMPT_DIR, IMAGE_EXTS as CUTOUT_IMAGE_EXTS } from './cutout-task.mjs';
+import { IMAGE_EXTS as CUTOUT_IMAGE_EXTS } from './cutout-task.mjs';
+import { cutoutDirs, loadCutoutSettings, saveCutoutSettings, SETTINGS_DEFAULTS, ASK_CONCURRENCY_MIN, ASK_CONCURRENCY_MAX } from './cutout-settings.mjs';
 import { outputNameIn as cutoutOutputNameIn, outputCandidates as cutoutOutputCandidates, contentTypeOf as cutoutContentTypeOf } from './cutout-output.mjs';
 import { DEFAULT_IN_DIR as SUIT_IN_DIR, DEFAULT_OUT_DIR as SUIT_OUT_DIR, DEFAULT_PROMPT_DIR as SUIT_PROMPT_DIR, DEFAULT_SCENE_TEMPLATE_DIR as SUIT_TEMPLATE_DIR, IMAGE_EXTS as SUIT_IMAGE_EXTS } from './suit-image-task.mjs';
 import { sceneTemplateState } from './suit-image/scene-templates.mjs';
@@ -1217,7 +1218,7 @@ const routes = {
   /** 拉取状态 + 淘金出海登录态（含 CDP 探测；单独一个端点，不拖慢常规巡检） */
   async 'GET /api/cutout/pull/status'() {
     // skc：SKC 登记表摘要（收录多少 / 其中多少个已出图）。现查磁盘，不信任表里存的状态。
-    return { ...pullState(), taojin: await taojinStatus(), skc: skcRegistrySummary(CUTOUT_OUT_DIR) };
+    return { ...pullState(), taojin: await taojinStatus(), skc: skcRegistrySummary(cutoutDirs().outDir) };
   },
 
   /** 拉取设置：自动拉取开关 + 间隔（5/15/30/60 分钟） */
@@ -1265,6 +1266,45 @@ const routes = {
    * 每次现算不缓存 —— 他可能刚把图拖进收件目录、或删了个文件。
    * 只回计数与 basename，绝不回绝对路径（沿用既有 R-05 口径）。
    */
+  /**
+   * 抠图配置（目录 + 反推并发数）。改完立即对所有入口生效：
+   * 状态列表、拉取、缩略图、ref、自检、加宽、抠图任务都读这一份。
+   *
+   * 为什么不放前端 localStorage：目录得服务端也用（扫目录、开文件夹、读缩略图），
+   * 只存浏览器里就会出现「页面改了、列表还是旧目录」的割裂。
+   */
+  async 'GET /api/cutout/settings'() {
+    const s = loadCutoutSettings();
+    return {
+      settings: s,
+      // 已 resolve 的绝对路径：页面要展示「实际生效在哪」，也要能用「打开文件夹」直接去
+      resolved: cutoutDirs(),
+      defaults: SETTINGS_DEFAULTS,
+      limits: { askConcurrencyMin: ASK_CONCURRENCY_MIN, askConcurrencyMax: ASK_CONCURRENCY_MAX },
+    };
+  },
+
+  /**
+   * 保存抠图配置（局部更新）。body: { inputDir?, outDir?, promptDir?, askConcurrency? }
+   * 只改传进来的字段；空串/非法值由 saveCutoutSettings 回退到当前值（不写坏配置）。
+   */
+  async 'POST /api/cutout/settings'(url, params, body = {}) {
+    const before = loadCutoutSettings();
+    const after = saveCutoutSettings({
+      inputDir: body?.inputDir,
+      outDir: body?.outDir,
+      promptDir: body?.promptDir,
+      askConcurrency: body?.askConcurrency,
+    });
+    // 目录变了就把新旧都回给页面：旧目录里的数据不会自动搬，得让人知道
+    const moved = ['inputDir', 'outDir', 'promptDir'].filter((k) => before[k] !== after[k]);
+    return {
+      settings: after,
+      resolved: cutoutDirs(),
+      moved: moved.map((k) => ({ key: k, from: before[k], to: after[k] })),
+    };
+  },
+
   async 'GET /api/cutout/state'() {
     return cutoutState();
   },
@@ -1280,7 +1320,7 @@ const routes = {
    */
   async 'POST /api/cutout/audit'() {
     // 产物主干 → 收件目录里的原文件名（ratios.json 按**完整文件名**存）
-    const inAbs = path.resolve(CUTOUT_IN_DIR);
+    const inAbs = cutoutDirs().inputDir;
     const byStem = new Map();
     if (fs.existsSync(inAbs)) {
       for (const f of fs.readdirSync(inAbs)) {
@@ -1288,7 +1328,7 @@ const routes = {
         byStem.set(path.basename(f, path.extname(f)), f);
       }
     }
-    const r = await auditDir(CUTOUT_OUT_DIR, (stem) => {
+    const r = await auditDir(cutoutDirs().outDir, (stem) => {
       const name = byStem.get(stem);
       return name ? ratioFor(name, CUTOUT_DEFAULT_RATIO) : CUTOUT_DEFAULT_RATIO;
     });
@@ -1305,8 +1345,8 @@ const routes = {
     const on = body?.on === true;
     setBleedFlag(name, on);
     const r = on
-      ? await applyBleed({ outDir: CUTOUT_OUT_DIR, inDir: CUTOUT_IN_DIR, name })
-      : removeBleed({ outDir: CUTOUT_OUT_DIR, name });
+      ? await applyBleed({ outDir: cutoutDirs().outDir, inDir: cutoutDirs().inputDir, name })
+      : removeBleed({ outDir: cutoutDirs().outDir, name });
     // 产物没出来时开关照样记下（抠完自动加），不算失败
     return { ok: true, name, on, applied: !!r.ok, message: r.message };
   },
@@ -1523,9 +1563,9 @@ const routes = {
   async 'POST /api/cutout/open-folder'(url, params, body = {}) {
     const kind = String(body?.kind ?? '');
     const target = {
-      input: CUTOUT_IN_DIR,
-      out: CUTOUT_OUT_DIR,
-      prompt: CUTOUT_PROMPT_DIR,
+      input: cutoutDirs().inputDir,
+      out: cutoutDirs().outDir,
+      prompt: cutoutDirs().promptDir,
     }[kind];
     if (!target) throw new ApiError(400, 'kind 只接受 input / out / prompt');
     return openFolderInExplorer(target);
@@ -1554,7 +1594,7 @@ const routes = {
     let imagePath;
     if (body?.image) {
       const name = path.basename(String(body.image));
-      const inAbs = path.resolve(CUTOUT_IN_DIR);
+      const inAbs = cutoutDirs().inputDir;
       const listed = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
       if (!listed.includes(name) || !CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) {
         throw new ApiError(400, `收件目录里没有这张图：${name}`);
@@ -3102,9 +3142,7 @@ function cutoutPromptOf(promptAbs, stem) {
 
 /** 收件目录列表 + 四态 + 计数 + 任务进度。空目录/目录不存在一律 200 + 空列表 */
 function cutoutState() {
-  const inAbs = path.resolve(CUTOUT_IN_DIR);
-  const outAbs = path.resolve(CUTOUT_OUT_DIR);
-  const promptAbs = path.resolve(CUTOUT_PROMPT_DIR);
+  const { inputDir: inAbs, outDir: outAbs, promptDir: promptAbs } = cutoutDirs();
   const entries = fs.existsSync(inAbs)
     ? fs.readdirSync(inAbs, { withFileTypes: true })
       .filter((e) => e.isFile() && CUTOUT_IMAGE_EXTS.has(path.extname(e.name).toLowerCase()))
@@ -3196,7 +3234,7 @@ function cutoutState() {
       // 加宽 1cm：开关 / 产物是否已是加宽版 / 订单尺寸（读不出尺寸时页面提示没法加）
       bleed: {
         on: bleedFlags[e.name] === true,
-        applied: !!nobleedFileFor(CUTOUT_OUT_DIR, stem),
+        applied: !!nobleedFileFor(cutoutDirs().outDir, stem),
         cm: BLEED_CM,
         dims: (() => { const d = bleedDims.get(e.name); return d ? { long: d.long, short: d.short } : null; })(),
       },
@@ -3217,7 +3255,7 @@ function cutoutState() {
       done: items.filter((i) => i.status === 'done').length,
       failed: items.filter((i) => i.status === 'failed').length,
     },
-    dirs: { inputDir: CUTOUT_IN_DIR, outDir: CUTOUT_OUT_DIR, promptDir: CUTOUT_PROMPT_DIR },
+    dirs: loadCutoutSettings(),
     pull: pullState(),                 // 图源：淘金出海「待整理」拉取开关/间隔/上次结果
     push: pushState(),                 // 回填淘金出海生产图：开关/已回填单数/上次结果
     task: st.taskType === 'cutout' ? {
@@ -3379,9 +3417,7 @@ function suitState() {
  * 删完同步剔掉 index.json 里的对应条目，否则图源账本会和收件目录对不上。
  */
 function removeCutoutItems(names) {
-  const inAbs = path.resolve(CUTOUT_IN_DIR);
-  const outAbs = path.resolve(CUTOUT_OUT_DIR);
-  const promptAbs = path.resolve(CUTOUT_PROMPT_DIR);
+  const { inputDir: inAbs, outDir: outAbs, promptDir: promptAbs } = cutoutDirs();
   const inList = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
   const outList = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   const promptList = fs.existsSync(promptAbs) ? fs.readdirSync(promptAbs) : [];
@@ -3423,7 +3459,7 @@ function removeCutoutItems(names) {
 /** 从 data/cutout/in/index.json 的 images 里剔掉已删除的图；文件不存在/解析失败就不动 */
 function prunePullIndex(goneNames) {
   if (!goneNames || !goneNames.size) return 0;
-  const idxFile = path.join(path.resolve(CUTOUT_IN_DIR), 'index.json');
+  const idxFile = path.join(cutoutDirs().inputDir, 'index.json');
   try {
     if (!fs.existsSync(idxFile)) return 0;
     const raw = JSON.parse(fs.readFileSync(idxFile, 'utf8'));
@@ -3444,7 +3480,7 @@ function prunePullIndex(goneNames) {
 function streamCutoutSource(res, url, cors) {
   try {
     const name = path.basename(url.searchParams.get('src') ?? '');
-    const inAbs = path.resolve(CUTOUT_IN_DIR);
+    const inAbs = cutoutDirs().inputDir;
     const whitelist = fs.existsSync(inAbs) ? fs.readdirSync(inAbs) : [];
     if (!whitelist.includes(name)) throw new Error(`原图不存在：${name}`);
     if (!CUTOUT_IMAGE_EXTS.has(path.extname(name).toLowerCase())) throw new Error('不是图片');
@@ -3462,7 +3498,7 @@ function streamCutoutThumb(res, url, cors) {
   try {
     const name = path.basename(url.searchParams.get('thumb') ?? '');
     const stem = path.basename(name, path.extname(name));
-    const outAbs = path.resolve(CUTOUT_OUT_DIR);
+    const outAbs = cutoutDirs().outDir;
     const whitelist = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
     const file = cutoutOutputNameIn(whitelist, stem);
     if (!file) throw new Error(`产物不存在：${stem}.jpg / ${stem}.png`);

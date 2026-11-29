@@ -547,6 +547,16 @@ export function fetchCutoutState() {
   return http.get('/api/cutout/state');
 }
 
+/** 抠图配置（三个目录 + 反推并发数）。服务端为真相源：状态列表、拉取、缩略图都读它 */
+export function fetchCutoutSettings() {
+  return http.get('/api/cutout/settings');
+}
+
+/** 保存抠图配置（局部更新）。只传要改的字段 */
+export function saveCutoutSettings(body) {
+  return http.post('/api/cutout/settings', body);
+}
+
 /** 取抠图产物缩略图（blob：`<img>` 带不了 X-API-Token 头，转 object URL 再预览） */
 export function fetchCutoutThumb(name) {
   return http.get('/api/cutout/state', { params: { thumb: name }, responseType: 'blob' });
