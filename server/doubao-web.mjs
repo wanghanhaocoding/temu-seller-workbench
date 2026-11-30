@@ -359,14 +359,21 @@ const WIDE_VIEWPORT = { width: Number(process.env.DOUBAO_VIEWPORT_W) || 1400, he
 
 async function applyWideViewport(send) {
   try {
-    await send('Emulation.setDeviceMetricsOverride', {
+    const r = await send('Emulation.setDeviceMetricsOverride', {
       width: WIDE_VIEWPORT.width,
       height: WIDE_VIEWPORT.height,
       deviceScaleFactor: 1,
       mobile: false,
       fitWindow: true,   // 关键：1400 的布局缩进 950 的窗口，否则右侧会被裁掉
     });
-  } catch { /* 撑不开就退回物理尺寸，任务按原逻辑跑 */ }
+    // 失败要能看见：不报的话，后续会以「切不到图像生成模式」的名义失败，
+    // 那个错误点完全指不到「视口没撑开」这个真实原因，排查会走大弯路。
+    if (r?.error) console.warn(`[doubao] 撑宽视口失败：${r.error.message}`);
+    return !r?.error;
+  } catch (e) {
+    console.warn(`[doubao] 撑宽视口异常：${e.message}`);
+    return false;
+  }
 }
 
 /**
