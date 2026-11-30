@@ -540,12 +540,13 @@
     const wrapper = e.target.closest('.product-carousel-list .image-item .image-wrapper');
     if (!wrapper) return;
     if (downPos && Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 5) return; // 拖动排序，不算点击
+    const s = scan();
+    const pos = locate(s, wrapper.closest('.image-item'));
+    // add-image 加号不在 scan 结果里；先放行，避免吞掉页面原生的“添加图片”点击。
+    if (!pos) return;
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-    const s = scan();
-    const pos = locate(s, wrapper.closest('.image-item'));
-    if (!pos) return;
     if (e.shiftKey) {
       // Shift+点 = 全标该商品所有图：不用先把鼠标移到面板上点按钮
       markAllOfProduct(pos.bi, s);
