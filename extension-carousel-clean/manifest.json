@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "轮播图快删",
+  "short_name": "轮播图快删",
+  "version": "0.1.0",
+  "description": "淘金出海采集箱「批量编辑 → 轮播图」：悬停看大图、点图标记、一键删除已标记的图。只替你点页面上的删除按钮，保存仍由你点「确定」。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "轮播图快删：打开淘金采集箱 → 批量编辑 → 轮播图 时自动生效",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://taojinchuhai.com/*", "https://*.taojinchuhai.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

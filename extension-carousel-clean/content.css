@@ -1,0 +1,46 @@
+/* 轮播图快删 · 标记样式（只用 data-cqc-* 属性，不改页面自己的 class） */
+.product-carousel-list .image-item .image-wrapper { position: relative; cursor: pointer; }
+.product-carousel-list .image-item[data-cqc-marked="1"] .image-wrapper { outline: 3px solid #ff1f1f; outline-offset: -3px; }
+.product-carousel-list .image-item[data-cqc-marked="1"] .image-wrapper::after {
+  content: "删"; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: rgba(255, 0, 0, 0.38); color: #fff; font: bold 24px/1 "Microsoft YaHei", sans-serif;
+  display: flex; align-items: center; justify-content: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.product-carousel-list .image-item[data-cqc-cursor="1"] .image-wrapper { box-shadow: 0 0 0 2px #1677ff; }
+.product-carousel-header[data-cqc-after]:not([data-cqc-after=""])::after {
+  content: attr(data-cqc-after); margin-left: 10px; white-space: nowrap;
+  font-weight: bold; color: #389e0d;
+}
+.product-carousel-header[data-cqc-over="1"]::after { color: #cf1322; }
+
+#cqc-panel {
+  position: fixed; top: 12px; right: 12px; z-index: 10050; width: 270px;
+  background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  padding: 10px 12px; font: 13px/1.5 "Microsoft YaHei", sans-serif; color: #222;
+}
+#cqc-panel .cqc-title { font-weight: bold; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+#cqc-panel .cqc-toggle { font-weight: normal; font-size: 12px; cursor: pointer; }
+#cqc-panel .cqc-stats { margin: 6px 0; }
+#cqc-panel .cqc-red { color: #cf1322; }
+#cqc-panel .cqc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+#cqc-panel button {
+  border: 1px solid #d9d9d9; background: #fafafa; border-radius: 4px; padding: 3px 8px;
+  font-size: 12px; cursor: pointer;
+}
+#cqc-panel button:hover:not(:disabled) { border-color: #1677ff; color: #1677ff; }
+#cqc-panel button:disabled { opacity: 0.45; cursor: not-allowed; }
+#cqc-panel button.cqc-danger { background: #ff4d4f; border-color: #ff4d4f; color: #fff; width: 100%; padding: 5px 8px; font-size: 13px; }
+#cqc-panel button.cqc-danger:hover:not(:disabled) { background: #ff7875; color: #fff; }
+#cqc-panel .cqc-status { margin-top: 6px; color: #d46b08; min-height: 0; }
+#cqc-panel .cqc-status:empty { display: none; }
+#cqc-panel .cqc-help { margin-top: 6px; color: #888; font-size: 11px; }
+#cqc-panel.cqc-off .cqc-stats, #cqc-panel.cqc-off .cqc-btns, #cqc-panel.cqc-off .cqc-help { opacity: 0.4; }
+
+#cqc-preview {
+  position: fixed; z-index: 10040; display: none; pointer-events: none;
+  background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); padding: 6px;
+}
+#cqc-preview img { display: block; object-fit: contain; background: #f5f5f5; border-radius: 4px; }
+#cqc-preview .cqc-preview-label { font: 12px/1.6 "Microsoft YaHei", sans-serif; color: #555; text-align: center; padding-top: 4px; }
+#cqc-preview.cqc-preview-marked { border: 3px solid #ff1f1f; }
+#cqc-preview.cqc-preview-marked .cqc-preview-label { color: #cf1322; font-weight: bold; }
