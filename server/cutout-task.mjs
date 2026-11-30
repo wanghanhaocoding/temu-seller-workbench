@@ -326,13 +326,13 @@ registerTask({
   label: '自动抠图',
   dryRunSupported: true,
   needsTemu: false,
-  // 默认串行（concurrency:1）= 与多账号改造之前完全一致的行为。
+  // 默认并行（两个豆包窗口各跑一张）。只登录了 1 个账号时会退化成串行 ——
+  // 两张都排到同一个账号的锁上（withDoubaoLock 按账号排队），不会出错。
   //
-  // 并行实测**不可用**：豆包要求标签页 visible 才渲染回复，而 1920x1080 单屏放不下两个
-  // 1400 宽的窗口 —— 并排（各 ~950）时「图片生成」技能点开后比例按钮不出现，任务报
-  // 「切不到图像生成模式」；上下排列高度又不够。真实并发受物理屏幕限制，不是代码问题。
-  // 需要实验时显式设 DOUBAO_PARALLEL=1 再重启。
-  concurrency: process.env.DOUBAO_PARALLEL === '1' ? 2 : 1,
+  // 之前卡住的「窄窗口 UI 折叠」已由 applyWideViewport 解决：物理窗口各占半屏保证可见，
+  // 逻辑视口用 deviceMetrics 撑到 1400 保证豆包 UI 不折叠。实测两张同时出图成功。
+  // 需要退回串行时设 DOUBAO_PARALLEL=0 再重启。
+  concurrency: process.env.DOUBAO_PARALLEL === '0' ? 1 : 2,
   maxReal: REAL_MAX,
   interfaceStatus: 'ready',
   // 豆包/ark 的失败多是「额度、限流、DOM 变更」这类不可自愈原因；重试会成倍烧额度，
@@ -538,9 +538,9 @@ registerTask({
     const gen = generators[cfg.provider];
     if (typeof gen !== 'function') return { ok: false, message: `未注册的出图通道：${cfg.provider}` };
 
-    // 默认不轮询：全部走默认账号（acc1），行为与多账号改造之前一致。
-    // 只有显式 DOUBAO_PARALLEL=1 时才按轮询分给两个窗口（前提是屏幕放得下两个足够宽的窗口）。
-    const parallel = process.env.DOUBAO_PARALLEL === '1';
+    // 默认按轮询分给两个窗口：图1→账号1、图2→账号2、图3→账号1…
+    // 设 DOUBAO_PARALLEL=0 可退回「全部走 acc1」。
+    const parallel = process.env.DOUBAO_PARALLEL !== '0';
     const accountId = parallel ? pickAccountByRoundRobin(preloaded?.accounts) : undefined;
     const accountLabel = preloaded?.accounts?.find((a) => a.id === accountId)?.label ?? '默认账号';
     engine?.note?.(`${item.label} → ${accountLabel}`);

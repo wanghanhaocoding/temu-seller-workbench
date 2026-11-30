@@ -227,15 +227,15 @@ export async function ensureDoubaoBrowser(account) {
   const slots = Math.max(1, all.length);
   const screenW = Number(process.env.DOUBAO_SCREEN_W) || 1920;
   const screenH = Number(process.env.DOUBAO_SCREEN_H) || 1080;
-  // 上下排列，不是左右：豆包的 UI 需要足够**宽度**（窄到 ~950 时「图片生成」技能点开后
-  // 比例按钮不出现，任务报「切不到图像生成模式」），而可见性只要求两个窗口不互相遮挡。
-  // 1920x1080 下：宽度给满 1400、高度各占一半，既够宽又不重叠。
-  const WIN_W = Math.min(1400, screenW - 20);
-  const slotH = Math.floor(screenH / slots);
-  const winW = WIN_W;
-  const winH = Math.max(380, slotH - 16);
-  const left = 0;
-  const top = idx * slotH;
+  // 左右并排，各占半屏 —— 保证两个窗口都不被遮挡（被遮挡的标签页会判 hidden，豆包不渲染）。
+  // 物理窗口只有半屏宽，但页面的**逻辑视口**会在 connect 后被撑到 1400（见 applyWideViewport），
+  // 靠 deviceMetrics + fitWindow 把 1400 宽的布局缩进 950 的窗口里 ——
+  // 这样既满足「可见」，又满足「UI 够宽」。
+  const slotW = Math.floor(screenW / slots);
+  const winW = Math.max(600, slotW - 10);
+  const winH = Math.max(600, screenH - 60);
+  const left = idx * slotW;
+  const top = 0;
   spawn(CHROME, [
     `--user-data-dir=${a.profile}`,
     `--remote-debugging-port=${a.port}`,
@@ -345,6 +345,31 @@ export async function closeDoubaoBrowser(account) {
 }
 
 /**
+ * 让页面的**逻辑视口**比物理窗口宽。
+ *
+ * 为什么需要：豆包的 UI 在物理宽度 ~950 时会折叠 —— 「图片生成」技能点开后比例按钮不出现，
+ * 抠图直接报「切不到图像生成模式」。但两个窗口要并行又必须各占半屏（被遮挡的标签页会被判
+ * hidden，豆包不渲染回复）。
+ *
+ * 解法：用 deviceMetrics 把布局视口撑到 1400，再 fitWindow 缩放进物理窗口。
+ * 这样「可见」与「UI 够宽」同时成立。实测 deviceMetrics 确实能改变豆包的布局
+ * （reload 后按钮数随 width 变化），不是纯视觉缩放。
+ */
+const WIDE_VIEWPORT = { width: Number(process.env.DOUBAO_VIEWPORT_W) || 1400, height: Number(process.env.DOUBAO_VIEWPORT_H) || 900 };
+
+async function applyWideViewport(send) {
+  try {
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: WIDE_VIEWPORT.width,
+      height: WIDE_VIEWPORT.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+      fitWindow: true,   // 关键：1400 的布局缩进 950 的窗口，否则右侧会被裁掉
+    });
+  } catch { /* 撑不开就退回物理尺寸，任务按原逻辑跑 */ }
+}
+
+/**
  * 给该账号窗口的标题加前缀（如「[豆包账号 2]」），并在豆包改回原标题时自动补回。
  *
  * 为什么需要：两个窗口都是 Chromium 进程，任务栏图标一模一样、标题也都叫
@@ -416,7 +441,9 @@ export async function openChat({ url = DOUBAO_CHAT_URL, account } = {}) {
         await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
       }
     } catch { /* 提不到前台不影响导航与状态检测 */ }
-    // 先把标题前缀注册上（对下面这次导航以及之后的每次导航都生效）
+    // 先把逻辑视口撑宽：窗口只有半屏宽，但豆包 UI 需要 1400 宽才不会折叠
+    await applyWideViewport(send);
+    // 再把标题前缀注册上（对下面这次导航以及之后的每次导航都生效）
     await ensureTitleTag(send, evaluate, account);
     await send('Page.navigate', { url });
     await sleep(4000);
@@ -974,6 +1001,8 @@ async function generateOneInner({
     // 等多久都等不到（实测：hidden 时结果图永不出现；翻成 visible 后 5s 内就出现）。
     // ⚠ bringToFront 只能短暂生效（窗口马上又被挡住），焦点模拟才是稳定的那条。
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // 逻辑视口撑到 1400（物理窗口只有半屏宽，不撑宽的话豆包 UI 会折叠到点不出比例按钮）
+    await applyWideViewport(send);
 
     step('新建对话');
     await send('Page.navigate', { url: DOUBAO_CHAT_URL });

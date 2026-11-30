@@ -355,22 +355,20 @@ console.log('\n=== T4c 批次级并发预取 ===');
   for (const nm of PRE_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
 }
 
-/* ── T4d 默认不分账号（并行已回退为显式开关）──
+/* ── T4d 默认并行 + 账号轮询（图1→账号1、图2→账号2…）──
  *
- * 并行实测不可用：豆包要求标签页 visible 才渲染回复，而 1920x1080 单屏
- * 放不下两个 1400 宽的窗口（并排～950 时「图片生成」技能点开后比例按钮不出现）。
- * 所以默认 concurrency=1 且不分账号（全部走 acc1），行为与改多账号之前一致。
- * 这里守的就是那个“默认不分配”：一旦有人把它改成默认轮询，上面那个已知障碍会立刻回来。
+ * 并行曾因“窄窗口时豆包 UI 折叠”而不可用；现由 applyWideViewport
+ * （deviceMetrics 把逻辑视口撑到 1400 + fitWindow）解决，实测两张同时出图成功。
+ * 账号探测换成桩：否则只能连真实 CDP，测试会依赖“今天有没有开窗口”。
  */
-console.log('\n=== T4d 默认不分账号 ===');
+console.log('\n=== T4d 默认并行 + 账号轮询 ===');
 {
-  const ACC_NAMES = ['r1.png', 'r2.png'];
+  const ACC_NAMES = ['r1.png', 'r2.png', 'r3.png', 'r4.png'];
   for (const n of ACC_NAMES) fs.writeFileSync(path.join(IN_DIR, n), PNG_1PX);
   calls = [];
   resetCodexCalls();
   stubCodex();
   const origProbe = cutoutExports.accountProbe.status;
-  // 即使两个账号都可用，默认也应该全部落 acc1（不轮询）
   cutoutExports.accountProbe.status = async (id) => ({ open: true, loggedIn: true, account: id });
   try {
     r = await startTask({
@@ -380,10 +378,39 @@ console.log('\n=== T4d 默认不分账号 ===');
       dryRun: false, ...FAST,
     });
     st = await waitDone();
-    assertOk('默认：两张都出图', st.ok === 2, JSON.stringify({ ok: st.ok, failed: st.failed }));
-    const used = calls.map((c) => c.account);
-    assertOk('默认：不分账号（account 全为 undefined）', used.every((x) => x === undefined), JSON.stringify(used));
-    assertOk('默认：不并发（两项顺序执行）', st.ok === 2, `${st.ok}`);
+    assertOk('轮询：四张都出图', st.ok === 4, JSON.stringify({ ok: st.ok, failed: st.failed }));
+    const used = calls.map((c) => c.account).filter(Boolean);
+    assertOk('轮询：两个账号都被用到', [...new Set(used)].length === 2, JSON.stringify(used));
+    const a1 = used.filter((x) => x === 'acc1').length;
+    const a2 = used.filter((x) => x === 'acc2').length;
+    assertOk('轮询：两账号各接 2 张（不一边倒）', a1 === 2 && a2 === 2, `acc1=${a1} acc2=${a2}`);
+
+    // 只有一个账号可用 → 全部落它身上（不会派给没登录的窗口）
+    calls = [];
+    resetCodexCalls();
+    cutoutExports.accountProbe.status = async (id) => ({ open: id === 'acc1', loggedIn: id === 'acc1', account: id });
+    r = await startTask({
+      taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+      items: itemsOf(ACC_NAMES.slice(0, 2)),
+      options: { ...OPTS, skipExisting: 'redo', askConcurrency: 2 },
+      dryRun: false, ...FAST,
+    });
+    st = await waitDone();
+    const used2 = calls.map((c) => c.account).filter(Boolean);
+    assertOk('只有一个账号可用：全部落它身上', used2.length === 2 && used2.every((x) => x === 'acc1'), JSON.stringify(used2));
+
+    // 一个都不可用 → account 为 undefined（回退默认账号）
+    calls = [];
+    resetCodexCalls();
+    cutoutExports.accountProbe.status = async () => ({ open: false, loggedIn: false });
+    r = await startTask({
+      taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+      items: itemsOf(ACC_NAMES.slice(0, 1)),
+      options: { ...OPTS, skipExisting: 'redo', askConcurrency: 2 },
+      dryRun: false, ...FAST,
+    });
+    st = await waitDone();
+    assertOk('无可用账号：回退默认账号', calls.length === 1 && calls[0].account === undefined, String(calls[0]?.account));
   } finally {
     cutoutExports.accountProbe.status = origProbe;
     for (const nm of ACC_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
