@@ -220,8 +220,21 @@
     ensureUi();
     clearTimeout(previewTimer);
     const img = preview.querySelector('img');
-    const src = it.url || it.thumb;
-    const fallback = it.thumb && it.thumb !== src ? it.thumb : '';
+    const thumb = it.thumb || it.url;
+    let src = it.url || thumb;
+    if (thumb) {
+      try {
+        const u = new URL(thumb, location.href);
+        if (u.hostname === 'kwcdn.com' || u.hostname.endsWith('.kwcdn.com')) {
+          u.search = '';
+          u.hash = '';
+          src = `${u.toString()}?imageView2/2/w/800/h/800/q/70/format/avif`;
+        }
+      } catch {
+        src = it.url || thumb;
+      }
+    }
+    const fallback = thumb && thumb !== src ? thumb : (it.url && it.url !== src ? it.url : '');
     const useFallback = () => {
       if (!fallback || img.getAttribute('src') === fallback) return;
       img.setAttribute('src', fallback);
@@ -236,7 +249,7 @@
       if (fallback) {
         previewTimer = setTimeout(() => {
           if (!img.complete || !img.naturalWidth) useFallback();
-        }, 1500);
+        }, 1200);
       }
     } else {
       img.removeAttribute('src');
