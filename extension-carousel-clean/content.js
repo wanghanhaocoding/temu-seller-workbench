@@ -126,6 +126,7 @@
 
   let panel = null;
   let preview = null;
+  let previewTimer = 0;
 
   function ensureUi() {
     if (panel) return;
@@ -217,14 +218,26 @@
     const it = b && b.items[pos.idx];
     if (!it) return;
     ensureUi();
+    clearTimeout(previewTimer);
     const img = preview.querySelector('img');
     const src = it.url || it.thumb;
+    const fallback = it.thumb && it.thumb !== src ? it.thumb : '';
+    const useFallback = () => {
+      if (!fallback || img.getAttribute('src') === fallback) return;
+      img.setAttribute('src', fallback);
+    };
+    img.onload = () => { clearTimeout(previewTimer); };
     img.onerror = () => {
-      const fallback = it.thumb && it.thumb !== src ? it.thumb : '';
-      if (fallback && img.getAttribute('src') !== fallback) img.setAttribute('src', fallback);
+      clearTimeout(previewTimer);
+      useFallback();
     };
     if (src) {
       if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+      if (fallback) {
+        previewTimer = setTimeout(() => {
+          if (!img.complete || !img.naturalWidth) useFallback();
+        }, 1500);
+      }
     } else {
       img.removeAttribute('src');
     }
