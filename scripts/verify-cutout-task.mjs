@@ -49,6 +49,8 @@ process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
 // 自检落盘也必须隔离：出图后的 recordAudit 与 auditDir 都会写它，不隔离就会改写/清空真实 data/cutout/audit.json
 process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');
+// 自检的最小分辨率阈值：测试样图只有 120x80，用生产阈值 800 会误判 lowres
+process.env.CUTOUT_MIN_SHORT_SIDE = '1';
 process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
 process.env.CUTOUT_CATEGORIES_CONFIG = path.join(TMP, 'categories.json');
 process.env.CUTOUT_PRESET_CONFIG = path.join(TMP, 'preset.json');

@@ -31,6 +31,9 @@ const ALPHA_OPAQUE = 32;
 const WHITE_TOL = 12;
 /** 空白图判据：采样像素里「接近纯白」的比例超过这个值 → 认为是空壳 */
 const BLANK_RATIO = 0.995;
+/** 最短边下限（px）。正常产物是 1280~1920，豆包偶发会返回 384x256 这种低清预览图；
+ *  它的**比例是对的**，只查比例会放过去，但拿去印刷会糊。 */
+const MIN_SHORT_SIDE = Number(process.env.CUTOUT_MIN_SHORT_SIDE) || 800;
 
 const parseRatio = (r) => {
   const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(r ?? '').trim());
@@ -76,6 +79,16 @@ export async function auditOutput(file, { ratio } = {}) {
         message: `比例不符：期望 ${ratio}（${want.toFixed(3)}），实际 ${w}×${h}（${got.toFixed(3)}）`,
       });
     }
+  }
+
+  // ② 最小分辨率。豆包偶发返回低清预览图（实测 384x256），比例可能完全正确，
+  //    只查比例会静默放过 —— 这种图回填淘金、工厂印出来就是糊的。
+  const shortSide = Math.min(w, h);
+  if (shortSide < MIN_SHORT_SIDE) {
+    issues.push({
+      code: 'lowres',
+      message: `分辨率过低：${w}×${h}，最短边 ${shortSide}px 小于 ${MIN_SHORT_SIDE}px（印刷会糊，建议重抠）`,
+    });
   }
 
   // ② 空白图 + 边框参考信息（一次遍历，隔行采样控制在几千个点，2K 图也瞬间）
