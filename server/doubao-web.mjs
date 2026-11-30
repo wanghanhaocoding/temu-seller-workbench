@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { profileHolderPids } from './browser-instance.mjs';
 
 const CHROME = process.env.CHROME_PATH
   ?? 'C:/Users/wanghanhao/AppData/Local/Chromium/Application/chrome.exe';
@@ -49,7 +50,7 @@ const DEFAULT_ACCOUNTS = Object.freeze([
     // 第二个账号必须用**另一个 profile 目录**：共用 profile 会让第二个 Chromium 实例
     // 复用第一个的进程（同一 user-data-dir 只能一个实例），看似开了两个窗口实际是一个。
     profile: process.env.DOUBAO_PROFILE_2 ?? 'C:/Users/wanghanhao/.temu-manager/userData/doubao2',
-    port: Number(process.env.DOUBAO_CDP_PORT_2 ?? 9226),
+    port: Number(process.env.DOUBAO_CDP_PORT_2 ?? 9227),
   },
 ]);
 
@@ -205,6 +206,21 @@ export async function cdpAlive(account) {
   }
 }
 
+/** 按账号与真实屏幕尺寸计算窗口位置；窄屏改为级联，避免第二个窗口被放到屏幕外。 */
+function doubaoWindowGeometry(account, screenW, screenH) {
+  const all = listDoubaoAccounts();
+  const idx = Math.max(0, all.findIndex((x) => x.id === account.id));
+  const slots = Math.max(1, all.length);
+  const sideBySide = screenW >= 1600;
+  const slotW = Math.floor(screenW / (sideBySide ? slots : 1));
+  return {
+    left: sideBySide ? idx * slotW : idx * 40,
+    top: sideBySide ? 0 : idx * 40,
+    width: Math.min(Math.max(0, screenW - 20), Math.max(600, slotW - 10)),
+    height: Math.min(Math.max(0, screenH - 20), Math.max(600, screenH - 60)),
+  };
+}
+
 /**
  * 起豆包专用 Chromium（已有实例则复用）。多账号时按 account 起对应 profile/端口。
  * @param {string|object} [account] 不传 = 第一个账号
@@ -212,7 +228,13 @@ export async function cdpAlive(account) {
  */
 export async function ensureDoubaoBrowser(account) {
   const a = resolveDoubaoAccount(account);
-  if (await cdpAlive(a)) return 'reused';
+  if (await cdpAlive(a)) {
+    // 端口活着不代表这个窗口就是豆包：淘金出海等其它浏览器也可能占用同一端口。
+    // 只有目标 profile 确实有主进程时才能复用，否则会把别人的窗口当成豆包，
+    // 状态误报「未登录」，后续 Page.navigate 还会直接破坏对方页面。
+    if (profileHolderPids(a.profile).length) return 'reused';
+    throw new Error(`豆包端口 ${a.port} 已被其它浏览器实例占用，但目标 profile 未运行（${a.profile}）；拒绝复用。请关闭占用该端口的窗口，或为豆包账号配置独立端口。`);
+  }
   if (!fs.existsSync(CHROME)) throw new Error(`找不到 Chromium：${CHROME}`);
   fs.mkdirSync(a.profile, { recursive: true });
 
@@ -222,28 +244,18 @@ export async function ensureDoubaoBrowser(account) {
   // 的标签页判成 hidden → 挂起 rAF → 豆包的 React 不再提交渲染 → 回复和结果图永远不进 DOM。
   // 实测：两个窗口叠着跑时，后面那个的提示词发出去了但**一直等不到回复**（卡到超时）。
   // 并排各占半屏就都不算被遮挡，才能真并行。
-  const all = listDoubaoAccounts();
-  const idx = Math.max(0, all.findIndex((x) => x.id === a.id));
-  const slots = Math.max(1, all.length);
   const screenW = Number(process.env.DOUBAO_SCREEN_W) || 1920;
   const screenH = Number(process.env.DOUBAO_SCREEN_H) || 1080;
-  // 左右并排，各占半屏 —— 保证两个窗口都不被遮挡（被遮挡的标签页会判 hidden，豆包不渲染）。
-  // 物理窗口只有半屏宽，但页面的**逻辑视口**会在 connect 后被撑到 1400（见 applyWideViewport），
-  // 靠 deviceMetrics + fitWindow 把 1400 宽的布局缩进 950 的窗口里 ——
-  // 这样既满足「可见」，又满足「UI 够宽」。
-  const slotW = Math.floor(screenW / slots);
-  const winW = Math.max(600, slotW - 10);
-  const winH = Math.max(600, screenH - 60);
-  const left = idx * slotW;
-  const top = 0;
+  // 初始位置先用配置/默认屏幕；openChat 连接后会按页面回报的真实屏幕尺寸再校正一次。
+  const geometry = doubaoWindowGeometry(a, screenW, screenH);
   spawn(CHROME, [
     `--user-data-dir=${a.profile}`,
     `--remote-debugging-port=${a.port}`,
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
-    `--window-size=${winW},${winH}`,
-    `--window-position=${left},${top}`,
+    `--window-size=${geometry.width},${geometry.height}`,
+    `--window-position=${geometry.left},${geometry.top}`,
     'about:blank',
   ], { detached: true, stdio: 'ignore' }).unref();
 
@@ -443,9 +455,15 @@ export async function openChat({ url = DOUBAO_CHAT_URL, account } = {}) {
       await send('Page.bringToFront');
       const w = await send('Browser.getWindowForTarget');
       const windowId = w?.result?.windowId;
-      // 最小化时 bringToFront 不够，显式拉回 normal（已是最小化/全屏时这步才是关键）
+      // 最小化时只设 windowState 有时不会恢复位置；用真实屏幕尺寸一次性写完整 Bounds。
       if (windowId != null) {
-        await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+        const screen = await evaluate('({ w: screen.availWidth || screen.width, h: screen.availHeight || screen.height })');
+        const geometry = doubaoWindowGeometry(
+          resolveDoubaoAccount(account),
+          Number(screen?.w) || Number(process.env.DOUBAO_SCREEN_W) || 1920,
+          Number(screen?.h) || Number(process.env.DOUBAO_SCREEN_H) || 1080,
+        );
+        await send('Browser.setWindowBounds', { windowId, bounds: { ...geometry, windowState: 'normal' } });
       }
     } catch { /* 提不到前台不影响导航与状态检测 */ }
     // 先把逻辑视口撑宽：窗口只有半屏宽，但豆包 UI 需要 1400 宽才不会折叠
