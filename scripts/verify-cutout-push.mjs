@@ -28,6 +28,7 @@ process.env.CUTOUT_TAOJIN_PUSH = path.join(TMP, 'taojin-push.json');
 // 死端口：淘金 CDP 探测必然失败 —— 验证脚本绝不能碰到真实窗口/真实接口
 process.env.TAOJIN_CDP_PORT = '19997';
 process.env.DOUBAO_CDP_PORT = '19996';
+process.env.DOUBAO_CDP_PORT_2 = '19995';
 // 桥模块会传递导入这几个，顺手隔离，避免误写真实 data/
 process.env.CUTOUT_PULL_CONFIG = path.join(TMP, 'pull.json');
 process.env.CUTOUT_SETTINGS_FILE = path.join(TMP, 'settings.json');
