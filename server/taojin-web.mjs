@@ -220,9 +220,12 @@ export async function taojinStatus() {
  * 同源请求、不带 CORS，Node 侧只拿到响应文本 —— **token 不进 Node**。
  *
  * 两种方法都需要（实测的，不是猜的）：
- *   · POST /order/temu/page、/order/temu/status-summary
+ *   · POST /merchant/order/temu/page、/merchant/order/temu/status-summary
  *   · GET  /common/file/view-url?sceneCode=&objectKey=   ← 对象键换可访问 URL；
  *         用 POST 打它会回 `code=405`（方法不对），所以 GET 分支是必需的
+ *
+ * 401 与 403 必须分开看：401 = 登录态没了（该重新登录）；403 = token 被认了但
+ * 这个路径不让看 —— 实测 2026-12-01 订单接口迁到 /merchant 前缀后，旧路径就是 403。
  *
  * @param {'GET'|'POST'} [opts.method] GET 时 body 当 query 参数用（值为 undefined 的会丢掉）
  * @returns {Promise<any>} 解出来的 `data` 字段（信封 {code,msg,data} 的 data）
@@ -264,8 +267,12 @@ export async function callApi(path, body, { timeoutMs = 60000, method = 'POST' }
     const raw = await c.evaluate(expr, { awaitPromise: true });
     const r = JSON.parse(raw ?? '{}');
     if (r.error) throw new Error(r.error);
-    if (r.httpStatus === 401 || r.httpStatus === 403) {
-      throw new Error(`登录态无效（HTTP ${r.httpStatus}）：在窗口里重新登录淘金出海`);
+    if (r.httpStatus === 401) {
+      throw new Error('登录态无效（HTTP 401）：在窗口里重新登录淘金出海');
+    }
+    if (r.httpStatus === 403) {
+      // token 有效但路径被据：多半是接口前缀变了（例如迁到 /merchant），不是掉登录
+      throw new Error(`无权限访问（HTTP 403）：登录态有效但接口被拒，通常是接口路径已变（看到的是 ${path}）`);
     }
     let env = null;
     try {

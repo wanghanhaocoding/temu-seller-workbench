@@ -128,7 +128,7 @@
   async function fetchRows(status = PUSH_STATUS) {
     const orders = [];
     for (let p = 1; p <= MAX_PAGES; p++) {
-      const d = await api('/order/temu/page', { body: { pageNo: p, pageSize: PAGE_SIZE, orderStatus: status } });
+      const d = await api('/merchant/order/temu/page', { body: { pageNo: p, pageSize: PAGE_SIZE, orderStatus: status } });
       const l = listOf(d);
       orders.push(...l);
       if (l.length < PAGE_SIZE) break;

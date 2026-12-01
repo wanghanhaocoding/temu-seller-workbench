@@ -3,10 +3,14 @@
  *
  * 契约**从前端静态资源反推**得到（不用登录、不用抓包），已核到源码级：
  *
- *   列表   POST /api/order/temu/page           体 {orderStatus, pageNo, pageSize, ...筛选}
- *   计数   POST /api/order/temu/status-summary
- *   手工单 POST /api/merchant/order/manual
+ *   列表   POST /api/merchant/order/temu/page           体 {orderStatus, pageNo, pageSize, ...筛选}
+ *   计数   POST /api/merchant/order/temu/status-summary
+ *   手工单 POST /api/merchant/order/manual/page
  *   同步   POST /api/order/temu/sync/purchase-orders   ← 页面上那个「订单同步」按钮
+ *
+ * ⚠ 2026-12-01 实测：订单列表/状态汇总已迁到 `/merchant/order/temu/*`。旧路径
+ * `/order/temu/page` 不再返回 401，而是 **403「无权限访问」**（token 仍然有效），
+ * 很容易被误判成掉登录 —— 改路径前先确认到底是 401 还是 403。
  *
  * 鉴权 `Authorization: Bearer <accessToken>`，baseURL `/api`，信封 `{code,msg,data}`。
  * **实际的 HTTP 请求由 taojin-web.mjs 在页面里发**（同源 + 页面自己的 token），
@@ -84,7 +88,7 @@ export async function fetchOrderPage(q = {}) {
   if (q.createTimeEnd) body.createTimeEnd = q.createTimeEnd;
   if (q.goodsId != null) body.goodsId = q.goodsId;
 
-  return normalizePage(await callApi('/order/temu/page', body));
+  return normalizePage(await callApi('/merchant/order/temu/page', body));
 }
 
 /** 左侧各状态的件数/件量（页面左导航那些数字） */
@@ -101,12 +105,12 @@ export async function fetchStatusSummary(q = {}) {
   const body = {};
   if (q.createTimeStart) body.createTimeStart = q.createTimeStart;
   if (q.createTimeEnd) body.createTimeEnd = q.createTimeEnd;
-  return callApi('/order/temu/status-summary', body);
+  return callApi('/merchant/order/temu/status-summary', body);
 }
 
 /** 手工订单（页面另一个页签） */
 export async function fetchManualOrderPage(q = {}) {
-  return normalizePage(await callApi('/merchant/order/manual', {
+  return normalizePage(await callApi('/merchant/order/manual/page', {
     pageNo: Math.max(1, Number(q.pageNo) || 1),
     pageSize: Math.min(200, Math.max(1, Number(q.pageSize) || 20)),
   }));
