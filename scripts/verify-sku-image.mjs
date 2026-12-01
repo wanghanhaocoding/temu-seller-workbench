@@ -149,5 +149,17 @@ ok('有手动填 URL 的出口（最后一道保障）', /手动填图片 URL/.t
 ok('扫描前会滚一遍触发懒加载', /scrollThrough/.test(fillSrc));
 ok('只认 img.kwcdn.com（界面图标在 bstatic）', /img\\.kwcdn\\.com/.test(fillSrc) && !/bstatic[^\n]*PRODUCT_IMG_RE/.test(fillSrc));
 
+// ── 预检：先查「能不能填」，不盲点 ───────────────────────
+console.log('— 回填前预检（只读）—');
+ok('扫描后自动预检', /if \(state\.rows\.length\) await preflight\(\)/.test(fillSrc));
+ok('逐行查「素材中心 / × / 行内按钮」', /function rowAffordance/.test(fillSrc) && /hasDelete/.test(fillSrc));
+ok('收集页面上的小按钮文字（看有没有批量填写/上传）', /function pageAffordances/.test(fillSrc));
+ok('没有上传入口时拒绝回填（不盲填）', /withTrigger === 0/.test(fillSrc));
+ok('预检结果进诊断', /preflight: state\.preflight/.test(fillSrc));
+// 预检不得带副作用：preflight 函数体里不应该出现 .click(
+const preflightBody = (fillSrc.match(/async function preflight\(\)[\s\S]*?\n  \}/) || [''])[0];
+ok('预检函数体里没有 .click( （只读）', !!preflightBody && !/\.click\(/.test(preflightBody));
+ok('预检逐行 hover 唤醒入口（不只第一行）', /for \(const row of state\.rows\)/.test(preflightBody) && /mouseover/.test(preflightBody));
+
 console.log(`\n${fail ? `验证失败：${fail} 项不通过（通过 ${pass}）` : `全部验证通过：${pass}/${pass}`}`);
 process.exit(fail ? 1 : 0);

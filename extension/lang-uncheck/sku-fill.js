@@ -554,6 +554,7 @@
       } else if (!state.order.length) {
         log('⚠️ 没扫到轮播图：把 URL 粘到「手动填图片 URL」里，或先滚一下页面再扫。');
       }
+      if (state.rows.length) await preflight();
       render();
     } catch (e) {
       log('扫描失败：' + e.message);
@@ -593,10 +594,10 @@
 
   /** 这一格已有旧图时先点 ×（paste.js 的要求：有图的格子必须先删）。
    *  判「有没有图」用**当前实时 DOM**，不用扫描时的快照——回填重跑时旧值会过期。 */
-  async function clearSlot(row) {
-    const box = row.slot || (row.el && row.el.parentElement);
-    if (!boxHasImage(box)) return;
-    const cands = [...box.querySelectorAll('*')].filter((el) => {
+  /** 这一格里的 × / 删除控件（clearSlot 与预检共用） */
+  function findDeleteControl(box) {
+    if (!box) return null;
+    return [...box.querySelectorAll('*')].find((el) => {
       const t = norm(el.textContent);
       const label = `${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('title') || ''}`;
       const isX = t === '×' || t === 'x' || t === '✕';
@@ -604,11 +605,82 @@
       if (!isX && !isDel) return false;
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.width <= 48 && r.height <= 48;
-    });
-    if (!cands.length) throw new Error('这一格已有图，但没找到 × 删除按钮');
-    cands[0].click();
+    }) || null;
+  }
+
+  async function clearSlot(row) {
+    const box = row.slot || (row.el && row.el.parentElement);
+    if (!boxHasImage(box)) return;
+    const del = findDeleteControl(box);
+    if (!del) throw new Error('这一格已有图，但没找到 × 删除按钮');
+    del.click();
     log(`  已点 × 清掉旧图（${row.size}）`);
     await sleep(500);
+  }
+
+  // ── 预检：不动任何东西，先把「能不能填」查清 ──────────────────
+  //
+  // 为什么需要：我不知道「预览图」格子到底走不走「素材中心」（截图里只有 图+×+AI制图）。
+  // 与其让你点一次回填然后失败，不如先把每行的**可操作入口**摊出来：
+  //   · 素材中心触发器有几个（paste.js 的上传路径靠它）
+  //   · 有没有 × 可以清旧图
+  //   · 这一行里有哪些按钮文字 / icon label
+  // 全程只读 + 一次 mouseover（只为唤醒 hover 才渲染的按钮），不点任何按钮。
+  function rowAffordance(row) {
+    const box = row.slot || (row.el && row.el.parentElement);
+    const api = window.__temuPasteApi;
+    const triggers = api && box ? api.triggers(box).length : (box && hasMaterialTrigger(box) ? 1 : 0);
+    const texts = box ? [...new Set([...box.querySelectorAll('button,a,span,div')]
+      .map((el) => norm(el.textContent))
+      .filter((t) => t && t.length <= 8))].slice(0, 8) : [];
+    const labels = box ? [...new Set([...box.querySelectorAll('[aria-label],[title]')]
+      .map((el) => el.getAttribute('aria-label') || el.getAttribute('title'))
+      .filter(Boolean))].slice(0, 6) : [];
+    return {
+      size: row.size,
+      hasImage: boxHasImage(box),
+      triggers,
+      hasDelete: !!findDeleteControl(box),
+      texts,
+      labels,
+    };
+  }
+
+  /** 页面上所有可见的小按钮文字（帮我看清到底有「批量填写 / 上传 / 替换」哪些入口） */
+  function pageAffordances() {
+    const out = new Set();
+    for (const el of document.querySelectorAll('button,a,[role=button],[class*=btn],[class*=Btn]')) {
+      if (isPanel(el) || !visible(el)) continue;
+      const t = norm(el.textContent);
+      if (t && t.length <= 10) out.add(t);
+    }
+    return [...out].slice(0, 80);
+  }
+
+  async function preflight() {
+    // 逐行 mouseover：素材中心/上传图标很多是 hover 才渲染的（paste.js 的 triggers 也是这种情况）。
+    // 之前只 hover 第一行 → 其余行一律报「0 个入口」，会误判成「这条路走不通」。
+    const rows = [];
+    for (const row of state.rows) {
+      const box = row.slot || (row.el && row.el.parentElement);
+      if (box) {
+        try { box.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch { /* 忽略 */ }
+        await sleep(120);
+      }
+      rows.push(rowAffordance(row));
+    }
+    const withTrigger = rows.filter((r) => r.triggers > 0).length;
+    state.preflight = { rows, pageButtons: pageAffordances(), withTrigger };
+
+    log(`预检：${rows.length} 行中 ${withTrigger} 行有「素材中心」入口`);
+    for (const r of rows) {
+      log(`  ${r.size}：${r.hasImage ? '已有图' : '空'} · 素材中心 ${r.triggers} · × ${r.hasDelete ? '有' : '没找到'}`
+        + (r.texts.length ? ` · 行内文字[${r.texts.join('/')}]` : ''));
+    }
+    if (!withTrigger) {
+      log('⚠️ 逐行 hover 后仍没有「素材中心」入口 → 预览图这几格可能不是走素材中心。点「示范」手动传一格 + 「诊断」，我按真实入口改。');
+    }
+    return state.preflight;
   }
 
   async function fillAll() {
@@ -630,6 +702,10 @@
     }
     const api = window.__temuPasteApi;
     if (!api) { log('✗ paste.js 未加载，无法回填（扩展请重载）'); return; }
+    if (state.preflight && state.preflight.withTrigger === 0) {
+      log('✗ 一行都没有「素材中心」入口，逐格回填用不了 → 点「示范」手动传一格，再点「诊断」把 JSON 发我，我把路径改对。');
+      return;
+    }
     if (plan.missing.length) {
       log(`⚠️ 有尺码没有对应图：${plan.missing.join(' / ')}（不会自动补）`);
     }
@@ -644,6 +720,12 @@
           const imgNo = state.order.indexOf(step.url) + 1;
           log(`▶ ${step.size} ← 第 ${imgNo} 张${step.reused ? '（复用）' : ''}`);
           await clearSlot(row);
+          // 触发器可能 hover 才渲染：先唤醒再定位（paste.js 的 triggers 也一样依赖它）
+          const rowBox = row.slot || (row.el && row.el.parentElement);
+          if (rowBox) {
+            try { rowBox.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); } catch { /* 忽略 */ }
+            await sleep(150);
+          }
           // 删图会让页面重建这一格的节点，slot 可能已失效，重新定位一次
           let slot = row.slot;
           if (api.slotFrom && row.el && row.el.isConnected) slot = api.slotFrom(row.el) || slot;
@@ -759,6 +841,7 @@
       rowStrategy: state.rowStrategy || null,
       imgCounts: state.imgCounts || null,
       imgOrder: state.order.slice(0, 60),
+      preflight: state.preflight || null,
       learned: state.learn || null,
       captures: state.captures || [],
       rowLabelCandidates: [...new Set([...document.querySelectorAll('div,span,td')]
