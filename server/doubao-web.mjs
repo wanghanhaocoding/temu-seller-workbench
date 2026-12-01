@@ -576,8 +576,48 @@ export const EXTRA_RATIOS = Object.freeze(['1:2']);
 export const SUPPORTED_RATIOS = Object.freeze([...DOUBAO_RATIOS, ...EXTRA_RATIOS]);
 
 /** 把比例段缀到提示词末尾：已是比例段就替换，否则去掉尾部标点再补「，比例」 */
+/**
+ * 抹掉提示词里 Codex 自己写进去的**画布比例值**，只保留系统指定的那一个。
+ *
+ * 为什么必须做：反推指令要求「覆盖整体构图」，Codex 就会顺势把比例也写进描述
+ * （实测：「宽高比例约为 0.77:1」「纵向约 4:5 比例」）。这些值和系统末尾拼的比例
+ * 直接矛盾，而豆包实测会跟 Codex 那句 —— 于是要 2:3 的图出成 1408×1760(0.800)。
+ *
+ * 只删**数字比例值**，不碰「按原图比例完整保留」「大小比例保持原样」这类描述：
+ * 那些是说「别改动原有构图」，不是指定画布比例，删了会让指令失去约束力。
+ *
+ * 匹配范围（都要命中）：
+ *   · 数字比例     0.77:1 / 4:5 / 3:2 / 16:9
+ *   · 带小数       0.667:1
+ *   · 前后包裹词   「约为」「约」「是」「为」「宽高比例」「长宽比」「比例」等
+ * 把整句里从比例词到数字的那一段抹掉，句子里剩下的文字保留。
+ */
+const RATIO_VALUE_RE = /(?:宽高比例|长宽比|宽高比|纵横比|比例)?\s*(?:约|大约|大致|为|是|等于|按)?\s*\d+(?:\.\d+)?\s*[:：]\s*\d+(?:\.\d+)?/g;
+/** 删掉数字比例后可能残留的破句尾巴：「宽高比例约」「比例约」「纵横比为」…… */
+const RATIO_TAIL_RE = /(?:宽高比例|长宽比|宽高比|纵横比|比例)\s*(?:约|大约|大致|为|是|等于|按|就是)?\s*(?=[,，。；！？]|$)/g;
+
+export function stripRatioValues(prompt) {
+  const text = String(prompt ?? '');
+  if (!text) return text;
+  // 全角数字先归一成半角：Codex 偶尔写「４：５」，而下面的正则只认 \d。
+  // 不归一就会漏掉，漏掉的那个比例会和系统末尾拼的比例同时出现在提示词里。
+  // 等长替换（只动数字字形，不动其它字符）。
+  const norm = text.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  // 只处理含 "N:N" 的片段；纯文字的「保持原图比例」不受影响
+  return norm
+    .replace(RATIO_VALUE_RE, '')
+    .replace(RATIO_TAIL_RE, '')
+    // 收尾：把删剩的标点空壳一次理干净。
+    //   前面两条正则的前缀是可选的，会把紧邻的逗号一起吃掉，留下「，。」「，，「」这类残渣，
+    //   所以这里用「任意空白 + 标点 + 任意空白」的重复来兜，而不是逐类 replace（顺序敏感，容易漏）。
+    .replace(/[\s]*[,，。；！？][\s]*([,，。；！？])[\s]*/g, '$1')
+    .replace(/[\s]*[,，][\s]*$/g, '')
+    .replace(/[\s]+([,，。；！？])/g, '$1')
+    .trim();
+}
+
 export function withRatioTail(prompt, ratio) {
-  const text = String(prompt ?? '').trim();
+  const text = stripRatioValues(String(prompt ?? '')).trim();
   if (!ratio) return text;
   const at = text.lastIndexOf('，');
   if (at >= 0 && /^[\d.]+:[\d.]+[,，。.\s]*$/.test(text.slice(at + 1))) {
@@ -1009,7 +1049,7 @@ async function generateOneInner({
   //   · 选择器=自动 + 提示词末尾「，比例」→ 2:3=1280x1920 / 9:16=1152x2048 / 3:2=1920x1280 /
   //     1:1=1536x1536 / 1:2=1088x2176，五种全对。
   // 所以只走一条路：选择器自动 + 提示词补比例。别再点选择器 —— 它既不可靠，还会和提示词打架。
-  const pickerRatio = '自动';
+  const pickerRatio = ratio;
   const promptText = ratio && ratio !== '自动' ? withRatioTail(prompt, ratio) : String(prompt);
 
   const step = (s) => { try { onStep?.(s); } catch { /* 进度回调不该影响主流程 */ } };

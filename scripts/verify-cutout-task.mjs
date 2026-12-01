@@ -80,6 +80,7 @@ const {
 // 整个脚本会在第一条断言前就崩掉（实测踩过：退出码 1 且日志只剩 16 行）。
 const cutoutExports = await import('../server/cutout-task.mjs');
 const gone = (name) => cutoutExports[name] === undefined;
+const dw = await import('../server/doubao-web.mjs');
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
 
 const IN_DIR = path.join(TMP, 'in');
@@ -875,6 +876,40 @@ try {
   assertOk('比例：无覆盖时跟随全局默认', ratioMod.ratioFor('a.jpg', '3:2') === '3:2');
   assertOk('比例：设 2:3 生效', ratioMod.saveRatio('a.jpg', '2:3').ratio === '2:3' && ratioMod.ratioFor('a.jpg', '3:2') === '2:3');
   assertOk('比例：非法档位被拒（不静默接受）', (() => { try { ratioMod.saveRatio('a.jpg', '5:7'); return 'no-throw'; } catch (e) { return /不支持的比例/.test(e.message) ? 'rejected' : 'wrong-error'; } })() === 'rejected');
+
+/* ── 删除 Codex 写进去的画布比例值 ────────────────────────────────────────────
+ * 实测故障：Codex 按「覆盖整体构图」的指令把比例也写进描述（「宽高比例约为 0.77:1」「纵向约 4:5」），
+ * 而系统末尾拼的比例被覆盖，豆包跟了 Codex 那句 → 要 2:3 的图出成 1408×1760(0.800)。
+ * 所以在拼接前先把数字比例值擦掉。
+ */
+console.log('\n=== 描述里的数字比例值要被擦掉 ===');
+{
+  const cases = [
+    // [输入, 是否该剪]
+    ['宽高比例约为 0.77:1', true],
+    ['制作一张纵向约 4:5 比例的满版矩形印刷平面图', true],
+    ['画布宽高比为 3:2，图案朝上', true],
+    ['画面为横向 16:9 构图', true],
+    // 全角数字：Codex 偶尔写全角，不归一就会漏网（漏的那个会和末尾拼的比例同时存在）
+    ['宽高比例为 ４：５，满版竖向矩形', true],
+    ['按原图比例完整保留', false],
+    ['位置、颜色、大小比例和字形风格均保持原样', false],
+    ['不改变任何主要元素的位置、形状、比例、色彩和原有布局', false],
+    ['保持参考图中印花本身宽高比例的完整满版平面印刷图', false],
+    ['无任何比例描述的一段话', false],
+  ];
+  for (const [t, shouldStrip] of cases) {
+    const r = dw.stripRatioValues(t);
+    const hasNum = /\d+(?:\.\d+)?\s*[:：]\s*\d+(?:\.\d+)?/.test(r);
+    const keptRatioWord = /比例/.test(r);
+    const ok = shouldStrip ? !hasNum : keptRatioWord;
+    assertOk((shouldStrip ? '擦掉数字比例' : '保留「保持原样」') + '：' + t.slice(0, 22), ok, '-> ' + r.slice(0, 40));
+  }
+  // 末尾拼接仍然生效（删除不该影响结尾拼比例）
+  assertOk('擦除后末尾仍拼上目标比例', dw.withRatioTail('宽高比例约为 0.77:1。', '2:3').endsWith('，2:3'), dw.withRatioTail('宽高比例约为 0.77:1。', '2:3'));
+  // 已经拼过一次的，不会双拼
+  assertOk('已拼过比例的不重复拼', dw.withRatioTail('某描述，2:3', '2:3') === '某描述，2:3', dw.withRatioTail('某描述，2:3', '2:3'));
+}
   assertOk('比例：非法档位被拒后原值不动', ratioMod.ratioFor('a.jpg', '3:2') === '2:3');
   assertOk('比例：只认豆包那 8 档', ratioMod.saveRatio('a.jpg', '16:9').ratio === '16:9');
   assertOk('比例：清空覆盖 → 回到跟随全局', ratioMod.saveRatio('a.jpg', null).ratio === null && ratioMod.ratioFor('a.jpg', '3:2') === '3:2');
