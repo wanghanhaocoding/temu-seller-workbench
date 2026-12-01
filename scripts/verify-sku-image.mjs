@@ -107,8 +107,7 @@ ok('空/非法计划 → 无步骤', map.buildFillSteps(null).length === 0 && ma
 
 // ── 扩展清单一致性 ──────────────────────────────────────────────
 console.log('— manifest 与文件一致性 —');
-const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));
-const scripts = manifest.content_scripts || [];
+const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8'));const scripts = manifest.content_scripts || [];
 const allJs = scripts.flatMap((s) => s.js || []);
 
 for (const f of ['content.js', 'paste.js', 'sku-snapshot.js', 'sku-map.js', 'sku-fill.js']) {
@@ -166,6 +165,16 @@ const preflightBody = (fillSrc.match(/async function preflight\(\)[\s\S]*?\n  \}
 ok('预检函数体里没有 .click( （只读）', !!preflightBody && !/\.click\(/.test(preflightBody));
 ok('预检逐行 hover 唤醒入口（不只第一行）', /for \(const row of state\.rows\)/.test(preflightBody) && /mouseover/.test(preflightBody));
 ok('预检会摊出每行「可点元素」（没有素材中心时靠它定位入口）', /clickables/.test(fillSrc) && /可点：/.test(fillSrc));
+
+// ── 版本号：让人一眼确认「刷新扩展真的生效了」────────────────
+console.log('— 版本一致性 —');
+const panelVer = (fillSrc.match(/PANEL_VERSION = '([^']+)'/) || [])[1];
+ok('面板显示版本号', !!panelVer, String(panelVer));
+ok('面板版本 = manifest 版本（刷新旧版一眼能看出来）', panelVer === manifest.version, `面板 ${panelVer} / 清单 ${manifest.version}`);
+
+// 快照器要能把「结构轮廓」导出（图片与表格拿不到按钮，靠它定位真实入口）
+const snapSrc = fs.readFileSync(path.join(EXT_DIR, 'sku-snapshot.js'), 'utf8');
+ok('快照包含结构轮廓（含按钮/class/尺寸）', /collectOutline/.test(snapSrc) && /outline: collectOutline\(\)/.test(snapSrc));
 
 console.log(`\n${fail ? `验证失败：${fail} 项不通过（通过 ${pass}）` : `全部验证通过：${pass}/${pass}`}`);
 process.exit(fail ? 1 : 0);

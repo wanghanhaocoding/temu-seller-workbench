@@ -100,6 +100,53 @@
     }));
   }
 
+  /**
+   * 结构轮廓：把主内容区的元素树压平成「tag / class / 文字 / 尺寸」清单。
+   *
+   * 为什么需要：images/tables 拿不到「按钮」——而「预览图这格到底怎么换图」恰恰取决于
+   * 它是按钮、图标、还是可点的缩略图。有了轮廓，不用反复让我猜，也不用你贴日志。
+   * 只收「有信息量」的节点（有直接文字 / 是按钮或图 / class 像图或按钮容器），并限量。
+   */
+  function collectOutline(limit = 1500) {
+    const out = [];
+    const TAG_OK = /^(DIV|SPAN|BUTTON|A|IMG|TD|TH|LABEL|P|LI|I|SVG|INPUT)$/;
+    const CLS_HINT = /img|pic|thumb|photo|cover|banner|preview|upload|btn|button|icon|material|sku|mat/i;
+    const walk = (el, depth) => {
+      if (out.length >= limit || depth > 14 || !el || el.nodeType !== 1) return;
+      const tag = el.tagName;
+      if (!TAG_OK.test(tag)) {
+        for (const c of el.children) walk(c, depth);
+        return;
+      }
+      const ownText = [...el.childNodes]
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const cls = String(el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '');
+      const interesting = !!ownText || tag === 'BUTTON' || tag === 'IMG' || tag === 'INPUT' || CLS_HINT.test(cls);
+      if (interesting) {
+        const r = el.getBoundingClientRect();
+        out.push({
+          d: depth,
+          tag,
+          cls: cls.slice(0, 90),
+          text: (ownText || '').slice(0, 30),
+          aria: el.getAttribute('aria-label') || el.getAttribute('title') || '',
+          src: tag === 'IMG' ? (el.currentSrc || el.src || '').split('?')[0] : '',
+          box: `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.left)},${Math.round(r.top)}`,
+          n: el.children.length,
+        });
+      }
+      if (out.length >= limit) return;
+      for (const c of el.children) walk(c, depth + 1);
+    };
+    const root = document.querySelector('main') || document.body;
+    walk(root, 0);
+    return out;
+  }
+
   function collectGlobals() {
     const names = [
       '__INITIAL_PROPS__', '__INITIAL_STATE__', '__PRELOADED_STATE__',
@@ -128,6 +175,7 @@
       viewport: { width: innerWidth, height: innerHeight },
       images: collectImages(),
       tables: collectTables(),
+      outline: collectOutline(),
       globals: collectGlobals(),
       text: mainText(),
     };
@@ -165,7 +213,7 @@
       const snapshot = buildSnapshot();
       const name = download(snapshot);
       log(`已导出 ${name}`);
-      log(`图片 ${snapshot.images.length} 张 · 表格 ${snapshot.tables.length} 个`);
+      log(`图片 ${snapshot.images.length} 张 · 表格 ${snapshot.tables.length} 个 · 结构 ${snapshot.outline.length} 节点`);
       log('把这个文件路径发我即可。');
     } catch (e) {
       log(`失败：${e && e.message}`);

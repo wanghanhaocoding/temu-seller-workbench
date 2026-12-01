@@ -25,6 +25,8 @@
   const PANEL_ID = 'sku-fill-panel';
   const MAX_LOG = 80;
   const CAROUSEL_TAB = '轮播图';
+  // 显示在面板标题上：确认「刷新扩展后真的用上了新代码」（与 manifest.version 一致，门禁会验）
+  const PANEL_VERSION = '0.4.1';
   const SIZE_TAB = '预览图';
 
   const state = {
@@ -1053,7 +1055,7 @@
     head.className = 'sf-head';
     const title = document.createElement('span');
     const pid = (location.search.match(/productId=(\d+)/) || [])[1];
-    title.textContent = `SKU 图回填${pid ? ' · ' + pid : ''}`;
+    title.textContent = `SKU 图回填 v${PANEL_VERSION}${pid ? ' · ' + pid : ''}`;
     const toggle = document.createElement('button');
     toggle.textContent = '—';
     head.appendChild(title);
