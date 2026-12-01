@@ -3279,6 +3279,7 @@ function cutoutState() {
       running: st.running, status: st.status, batchId: st.batchId, dryRun: st.dryRun,
       total: st.total, done: st.done, ok: st.ok, skipped: st.skipped, failed: st.failed,
       startedAt: st.startedAt, finishedAt: st.finishedAt,
+      pauseRequested: st.pauseRequested, current: st.current, note: st.note,
     } : null,
     checkedAt: new Date().toISOString(),
   };
