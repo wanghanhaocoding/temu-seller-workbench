@@ -200,36 +200,179 @@
     return tab;
   }
 
-  // ── 扫描 ────────────────────────────────────────────────────────
+  // ── 图源：三个来源合并，解决「图没显示就扫不出」 ──────────────────
+  //
+  // BUG 背景（2026-11-30 截图复现）：发起图片更新页的格子大面积是**空的**（只有 × 占位），
+  // 图的 DOM 节点根本不存在 → 按 DOM 扫只能得到 1 张，映射就成了「3 个尺码共用 1 张图」。
+  // 但「格子空」不等于「图不存在」：图片可能已经从网络加载过、只是节点被回收
+  // （虚拟滚动 / 切 tab / 懒加载重渲染）。所以候选池必须是多来源：
+  //   ① 手动粘贴（最直白：你手上就有图，直接给我 URL）
+  //   ② DOM 里真渲染的（保留页面顺序，排序体验好）
+  //   ③ Performance 资源记录里加载过的（节点没了但请求发生过）
+  // 三个来源去重后合并，并在面板上分开报数，不让人误以为「就这么多」。
+
+  const PRODUCT_IMG_RE = /https?:\/\/img\.kwcdn\.com\/[^\s"'()\\]+/g;
+
+  /** 从一段文本/属性值里抠出商品图 URL（去查询串） */
+  function urlsIn(text) {
+    const out = [];
+    PRODUCT_IMG_RE.lastIndex = 0;
+    let m;
+    while ((m = PRODUCT_IMG_RE.exec(String(text || ''))) !== null) out.push(m[0].split('?')[0]);
+    return out;
+  }
+
   /**
-   * 页面上的商品图。
+   * DOM 里现在带的商品图 URL——**不只 `<img>`**。
    *
-   * 两个关键点都是从真实数据里核出来的，别改回去：
-   *   · 只认 **`img.kwcdn.com`（商品 CDN）**：界面图标在 `bstatic.kwcdn.com`，不去这层会把
-   *     logo/角标当轮播图。
-   *   · 用 **`naturalWidth >= 60`** 而不是「≥300」：详情页轮播图格子里的 img 带缩略参数
-   *     （`?imageMogr2/thumbnail/x100`），naturalSize 就是缩略后的尺寸（列表页实测 58×60）。
-   *     拿 `≥300` 会把真正的轮播图全部滤掉。
-   *   · 回填用去查询串的 URL（裸路径即原图，实测可行）。
+   * 2026-11-30 用户反馈的实际情形：格子里「其实是有图的，只是没显示出来」。
+   * 这种情况下 `<img>` 根本不存在，图片只存在于：
+   *   · inline `style="background-image:url(...)"` / CSS 背景
+   *   · `src` / `srcset` / `poster` / `data-*` 属性里
+   *   · 虽然坏了没渲染、但属性还在的 img
+   * 所以这里做**一遍 DOM 遍历，把任何位置的 kwcdn 商品图 URL 都抠出来**，并保留 DOM 顺序。
+   * 只认 `img.kwcdn.com`（界面图标在 `bstatic.kwcdn.com`，不区分会把 logo 当商品图）。
    */
-  function contentImages() {
+  function domImages() {
     const out = [];
     const seen = new Set();
-    for (const img of document.images) {
-      if (isPanel(img)) continue;
-      if (img.closest('[class*=modal],[class*=Modal],[class*=drawer]')) continue;
-      const src = img.currentSrc || img.src || '';
-      if (!/^https?:\/\/img\.kwcdn\.com\//.test(src)) continue;
-      if (img.naturalWidth < 60 || img.naturalHeight < 60) continue;
-      const key = src.split('?')[0];
-      if (seen.has(key)) continue;
-      const r = img.getBoundingClientRect();
-      if (r.width < 16 || r.height < 16) continue;
-      if (r.left < 180) continue; // 左侧导航区
+    const push = (url) => {
+      const key = String(url || '').split('?')[0];
+      if (!key || seen.has(key)) return;
       seen.add(key);
-      out.push({ url: key, el: img });
+      out.push({ url: key, el: null });
+    };
+
+    let bgChecked = 0;
+    for (const el of document.querySelectorAll('*')) {
+      if (isPanel(el)) continue;
+      if (el.closest('[class*=modal],[class*=Modal],[class*=drawer]')) continue;
+
+      // 左侧导航区不算（图标也都在 bstatic 上，这里只是多一道保险）
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.left < 180) continue;
+
+      // ① <img>：已渲染的（要过大小的门槛，过小的多半是角标）
+      if (el.tagName === 'IMG') {
+        const okSize = el.naturalWidth === 0 || (el.naturalWidth >= 60 && el.naturalHeight >= 60);
+        const src = el.currentSrc || el.src || '';
+        if (okSize && src.includes('kwcdn')) urlsIn(src).forEach(push);
+      }
+
+      // ② 属性：src / srcset / style / poster / data-*
+      for (const attr of el.attributes || []) {
+        if (!/^(src|srcset|style|poster|data-.*)$/i.test(attr.name)) continue;
+        const v = attr.value || '';
+        if (!v.includes('kwcdn')) continue;
+        urlsIn(v).forEach(push);
+      }
+
+      // ③ CSS 背景：只对「像图容器」的元素查计算样式，避免全量 getComputedStyle
+      const cls = String((el.className && el.className.baseVal) || el.className || '');
+      if (bgChecked < 500 && /img|pic|thumb|photo|cover|banner|preview|mat|sku/i.test(cls)) {
+        bgChecked += 1;
+        try {
+          const bg = getComputedStyle(el).backgroundImage;
+          if (bg && bg.includes('kwcdn')) urlsIn(bg).forEach(push);
+        } catch { /* 个别元素取不到样式不影响全局 */ }
+      }
+    }
+
+    // 把还能找到对应 <img> 的 URL 重新挂上元素，方便面板显示缩略图
+    for (const item of out) {
+      item.el = [...document.images].find((im) => (im.currentSrc || im.src || '').split('?')[0] === item.url) || null;
     }
     return out;
+  }
+
+  /** 页面**加载过**的商品图（含已从 DOM 消失的节点）—— 这是「图不显示也能扫到」的关键 */
+  function loadedImages() {
+    const out = [];
+    const seen = new Set();
+    let entries = [];
+    try { entries = performance.getEntriesByType('resource') || []; } catch { entries = []; }
+    for (const e of entries) {
+      const name = String((e && e.name) || '');
+      if (!/^https?:\/\/img\.kwcdn\.com\//.test(name)) continue;
+      const key = name.split('?')[0];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(key);
+    }
+    return out;
+  }
+
+  /** 页面内嵌初始数据里的图 URL（有的 SPA 会把商品详情整个塞进全局变量） */
+  function globalsImages() {
+    const names = ['__INITIAL_PROPS__', '__INITIAL_STATE__', '__PRELOADED_STATE__', '__NEXT_DATA__', '__APP_STATE__'];
+    const out = [];
+    const seen = new Set();
+    for (const n of names) {
+      let v = null;
+      try { v = window[n]; } catch { v = null; }
+      if (!v) continue;
+      let text = '';
+      try { text = JSON.stringify(v); } catch { continue; }
+      if (!text || text.length > 8_000_000) continue; // 超大对象不强转，避免卡页面
+      for (const u of urlsIn(text)) {
+        if (seen.has(u)) continue;
+        seen.add(u);
+        out.push(u);
+      }
+    }
+    return out;
+  }
+
+  /** 面板里手动粘的 URL（一行一个） */
+  function manualImages() {
+    return String(state.manualUrls || '')
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter((u) => /^https?:\/\//.test(u))
+      .map((u) => u.split('?')[0]);
+  }
+
+  /** 合并候选池（手动 > 页面 > 页面数据 > 网络记录），并给出各自计数 */
+  function collectCandidates() {
+    const dom = domImages().map((i) => i.url);
+    const stateUrls = globalsImages();
+    const loaded = loadedImages();
+    const manual = manualImages();
+    const domSet = new Set(dom);
+    const all = [...new Set([...manual, ...dom, ...stateUrls, ...loaded])];
+    return {
+      all,
+      counts: {
+        manual: manual.length,
+        dom: dom.length,
+        state: stateUrls.filter((u) => !domSet.has(u)).length,
+        loaded: loaded.filter((u) => !domSet.has(u)).length,
+      },
+    };
+  }
+
+  /** 兼容旧名（诊断里用） */
+  function contentImages() {
+    return domImages();
+  }
+
+  /** 把可滚动容器滚一遍，触发懒加载（图不显示往往是没滚到） */
+  async function scrollThrough() {
+    const targets = new Set();
+    if (document.scrollingElement) targets.add(document.scrollingElement);
+    let cur = document.querySelector('img') || document.body;
+    for (let i = 0; i < 12 && cur && cur !== document.body; i++, cur = cur.parentElement) {
+      const st = getComputedStyle(cur);
+      if (cur.scrollHeight > cur.clientHeight + 40 && /auto|scroll/.test(st.overflowY)) { targets.add(cur); break; }
+    }
+    for (const el of targets) {
+      const before = el.scrollTop;
+      for (let i = 0; i < 5; i++) {
+        el.scrollTop = el.scrollHeight;
+        await sleep(220);
+      }
+      el.scrollTop = before;
+    }
   }
 
   /** 找「素材中心」触发器（paste.js 用同一段文字定位） */
@@ -376,13 +519,16 @@
 
       log('切到「轮播图」…');
       const carouselTab = await switchTab(CAROUSEL_TAB);
-      const imgs = await waitFor(() => {
-        const list = contentImages();
-        return list.length ? list : null;
-      }, 6000) || [];
-      state.carousel = imgs;
-      state.order = imgs.map((i) => i.url);
-      log(`轮播图 ${imgs.length} 张`);
+      await waitFor(() => (domImages().length ? true : null), 3000); // 给渲染一点时间，不阻塞
+      await scrollThrough(); // 懒加载：不滚到底，很多格子不会出图
+      const cand = collectCandidates();
+      state.carousel = cand.all;
+      state.order = cand.all.slice();
+      state.imgCounts = cand.counts;
+      log(`轮播图候选 ${cand.all.length} 张（手动 ${cand.counts.manual} / 页面 ${cand.counts.dom} / 页面数据 ${cand.counts.state} / 网络记录 ${cand.counts.loaded}）`);
+      if (cand.all.length <= 1) {
+        log('⚠️ 候选太少：这个商品的格子可能全是空占位（图根本没加载）。把轮播图 URL 粘到面板「手动填图片 URL」里，一行一个，再点「① 扫描页面」重新生成。');
+      }
 
       log('切到「预览图」…');
       const sizeTab = await switchTab(SIZE_TAB);
@@ -405,8 +551,8 @@
 
       if (!state.rows.length) {
         log('⚠️ 没认出尺码行：点「示范」→ 手动点一下任意一个尺码格子（只点一下，不用真上传）→ 再点「诊断」把 JSON 发我。');
-      } else if (!imgs.length) {
-        log('⚠️ 没扫到轮播图：切到「轮播图」tab 看看是不是空，或先滚一下再扫。');
+      } else if (!state.order.length) {
+        log('⚠️ 没扫到轮播图：把 URL 粘到「手动填图片 URL」里，或先滚一下页面再扫。');
       }
       render();
     } catch (e) {
@@ -611,6 +757,8 @@
       contentImgs,
       rows,
       rowStrategy: state.rowStrategy || null,
+      imgCounts: state.imgCounts || null,
+      imgOrder: state.order.slice(0, 60),
       learned: state.learn || null,
       captures: state.captures || [],
       rowLabelCandidates: [...new Set([...document.querySelectorAll('div,span,td')]
@@ -742,7 +890,9 @@
     renderStrip();
     renderPlan();
     if (els.meta) {
-      els.meta.textContent = `轮播图 ${state.order.length} 张 · 尺码 ${state.rows.length} 行`;
+      els.meta.textContent = `轮播图 ${state.order.length} 张${state.imgCounts
+        ? `（手动 ${state.imgCounts.manual || 0} / 页面 ${state.imgCounts.dom || 0} / 数据 ${state.imgCounts.state || 0} / 网络 ${state.imgCounts.loaded || 0}）`
+        : ''} · 尺码 ${state.rows.length} 行`;
     }
   }
 
@@ -842,6 +992,26 @@
     fillBtn.onclick = fillAll;
     row2.appendChild(fillBtn);
 
+    // 手动补图：格子是空占位、图根本没加载时，这是唯一的入图口
+    const manualBtn = document.createElement('button');
+    manualBtn.className = 'sf-btn';
+    manualBtn.textContent = '手动填图片 URL';
+    const manualWrap = document.createElement('div');
+    manualWrap.style.display = 'none';
+    manualWrap.style.marginBottom = '8px';
+    const manualTa = document.createElement('textarea');
+    manualTa.placeholder = '一行一个图片 URL（粘完直接生效，不用重扫）';
+    manualTa.style.cssText = 'width:100%;height:58px;box-sizing:border-box;font:11px/1.4 ui-monospace,monospace;padding:4px;border:1px solid #d9d9d9;border-radius:6px;resize:vertical';
+    manualTa.oninput = () => {
+      state.manualUrls = manualTa.value;
+      applyManual();
+    };
+    manualWrap.appendChild(manualTa);
+    manualBtn.onclick = () => {
+      manualWrap.style.display = manualWrap.style.display === 'none' ? 'block' : 'none';
+      if (manualWrap.style.display === 'block') manualTa.focus();
+    };
+
     const status = document.createElement('div');
     status.className = 'sf-meta';
 
@@ -857,6 +1027,8 @@
     body.appendChild(strip);
     body.appendChild(planBox);
     body.appendChild(row2);
+    body.appendChild(manualBtn);
+    body.appendChild(manualWrap);
     body.appendChild(status);
     body.appendChild(logBox);
     body.appendChild(foot);

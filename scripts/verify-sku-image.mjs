@@ -138,5 +138,16 @@ ok('尺码行两条策略都保留：格子反推 + 文字匹配', /rowsFromTrig
 ok('示范点击能记录元素与祖先链', /describeEl/.test(fillSrc) && /captures:/.test(fillSrc));
 ok('诊断会导出示范点击与学到的结构', /captures: state\.captures/.test(fillSrc) && /learned: state\.learn/.test(fillSrc));
 
+// ── 图源：不能只靠 <img>（格子里的图可能没渲染成 img）──────
+console.log('— 图源多来源（图不显示也要能扫到）—');
+ok('扫属性里的 URL（src/srcset/style/poster/data-*）', /srcset/.test(fillSrc) && /data-\.\*/.test(fillSrc));
+ok('扫 CSS background-image', /backgroundImage/.test(fillSrc));
+ok('扫页面内嵌初始数据', /__INITIAL_PROPS__/.test(fillSrc));
+ok('扫 Performance 资源记录（节点没了也还在）', /getEntriesByType\('resource'\)/.test(fillSrc));
+ok('四路候选合并 + 分开计数', /collectCandidates/.test(fillSrc) && /counts:/.test(fillSrc));
+ok('有手动填 URL 的出口（最后一道保障）', /手动填图片 URL/.test(fillSrc) && /applyManual/.test(fillSrc));
+ok('扫描前会滚一遍触发懒加载', /scrollThrough/.test(fillSrc));
+ok('只认 img.kwcdn.com（界面图标在 bstatic）', /img\\.kwcdn\\.com/.test(fillSrc) && !/bstatic[^\n]*PRODUCT_IMG_RE/.test(fillSrc));
+
 console.log(`\n${fail ? `验证失败：${fail} 项不通过（通过 ${pass}）` : `全部验证通过：${pass}/${pass}`}`);
 process.exit(fail ? 1 : 0);
