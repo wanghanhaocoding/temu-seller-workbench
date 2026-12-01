@@ -389,29 +389,4 @@
     start(files, slot);
   }, true);
 
-  /* ── 供「SKU 图回填」调用（sku-fill.js，同为 MAIN world）────────────────
-   * 为什么需要：批处理**无法**合成 isTrusted 的 paste/drop 事件（上面的两个入口都有门禁），
-   * 但可以复用本文件已验证的上传链（素材中心 → 本地上传 → 选中 → 确认）。
-   * 这里只额外暴露「可 await 的单格填充」+ 三个定位原语，**原有粘贴行为一字未改**。
-   * 拿不到这个对象时 sku-fill 会明确报错，而不会自己另写一份上传逻辑——
-   * 两份实现必然漂移，填错图就是卖错规格。
-   */
-  window.__temuPasteApi = {
-    async fill(file, slot) {
-      if (busy) throw new Error('上一张还在上传，请稍等');
-      busy = true;
-      setAutoConfirm(true);
-      try {
-        await upload(file, slot, () => {});
-      } finally {
-        setAutoConfirm(false);
-        pending = null;
-        busy = false;
-      }
-    },
-    slotFrom: (el) => slotFrom(el),
-    triggers: (el) => triggers(el),
-    rulesFor: (el) => rulesFor(el),
-    isBusy: () => busy,
-  };
 })();
