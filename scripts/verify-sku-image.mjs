@@ -45,6 +45,11 @@ ok('倒序 60cmX40cm → 40x60（短边在前）', map.normalizeSize('60cmX40cm'
 ok('单个数字 → null（不是一档尺码）', map.normalizeSize('120cm') === null);
 ok('正方形 → null', map.normalizeSize('40cmX40cm') === null);
 ok('非尺码文本 → null', map.normalizeSize('门口地垫') === null && map.normalizeSize('') === null && map.normalizeSize(null) === null);
+// 幂等：面板里行的 size 已经是 '40x60'，算映射时会再归一化一次 → 必须认得住，
+// 否则整批映射会变成「尺码 0 档」（2026-12-01 实测踩到）
+ok('已归一化的 40x60 不会被丢掉（幂等）', map.normalizeSize('40x60') === '40x60');
+ok('幂等性：两次归一化结果相同', map.normalizeSize(map.normalizeSize('40cmX60cm')) === map.normalizeSize('40cmX60cm'));
+ok('无单位但带大写 X 也认', map.normalizeSize('60X40') === '40x60');
 // 有意为之：面板只读后台尺码行的 cm 写法；英寸只出现在「尺寸表图片」里，
 // 换算归服务端 carousel-order.mjs，这里不实现第二套单位换算（必然漂移）。
 ok('不做英寸换算（面板不需要，也不该有第二套实现）', map.normalizeSize('15.7in × 23.6in') === null);
@@ -160,6 +165,7 @@ ok('预检结果进诊断', /preflight: state\.preflight/.test(fillSrc));
 const preflightBody = (fillSrc.match(/async function preflight\(\)[\s\S]*?\n  \}/) || [''])[0];
 ok('预检函数体里没有 .click( （只读）', !!preflightBody && !/\.click\(/.test(preflightBody));
 ok('预检逐行 hover 唤醒入口（不只第一行）', /for \(const row of state\.rows\)/.test(preflightBody) && /mouseover/.test(preflightBody));
+ok('预检会摊出每行「可点元素」（没有素材中心时靠它定位入口）', /clickables/.test(fillSrc) && /可点：/.test(fillSrc));
 
 console.log(`\n${fail ? `验证失败：${fail} 项不通过（通过 ${pass}）` : `全部验证通过：${pass}/${pass}`}`);
 process.exit(fail ? 1 : 0);

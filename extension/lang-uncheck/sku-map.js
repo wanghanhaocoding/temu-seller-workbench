@@ -19,8 +19,10 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.__skuMap = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  // 「40cmX60cm」「40CM×60CM」「40 cm x 60 cm」都认；不认 "120cm" 这种单边写法
-  const CM_LABEL_RE = /^\s*(\d+(?:\.\d+)?)\s*cm\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*cm\s*$/i;
+  // 「40cmX60cm」「40CM×60CM」「40 cm x 60 cm」「40x60」都认；不认 "120cm" 这种单边写法。
+  // 为什么单位可选：面板里行的 size 已经是归一化过的（`40x60`），再归一化一次必须幂等——
+  // 之前要求必然带 cm，导致「已经归一化的值」被当成非法值丢掉，映射直接变 0 档。
+  const CM_LABEL_RE = /^\s*(\d+(?:\.\d+)?)\s*(?:cm)?\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*(?:cm)?\s*$/i;
 
   /** 尺码标签 → `短x长` 厘米形式（如 "40x60"）；不是一档尺码就返回 null */
   function normalizeSize(text) {

@@ -636,6 +636,20 @@
     const labels = box ? [...new Set([...box.querySelectorAll('[aria-label],[title]')]
       .map((el) => el.getAttribute('aria-label') || el.getAttribute('title'))
       .filter(Boolean))].slice(0, 6) : [];
+    // 行内「能点的东西」—— 预览图这几格没有素材中心时，靠它定位真正的入口
+    const clickables = box ? [...box.querySelectorAll('button,[role=button],a,img,svg,[class*=icon],[class*=Icon]')]
+      .filter((el) => visible(el))
+      .slice(0, 10)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          tag: el.tagName,
+          text: norm(el.textContent).slice(0, 12),
+          aria: el.getAttribute('aria-label') || el.getAttribute('title') || null,
+          cls: String(el.className || '').slice(0, 60),
+          size: `${Math.round(r.width)}x${Math.round(r.height)}`,
+        };
+      }) : [];
     return {
       size: row.size,
       hasImage: boxHasImage(box),
@@ -643,6 +657,7 @@
       hasDelete: !!findDeleteControl(box),
       texts,
       labels,
+      clickables,
     };
   }
 
@@ -676,6 +691,9 @@
     for (const r of rows) {
       log(`  ${r.size}：${r.hasImage ? '已有图' : '空'} · 素材中心 ${r.triggers} · × ${r.hasDelete ? '有' : '没找到'}`
         + (r.texts.length ? ` · 行内文字[${r.texts.join('/')}]` : ''));
+      if (r.clickables.length) {
+        log(`    可点：${r.clickables.map((c) => `${c.tag}${c.text ? '[' + c.text + ']' : ''}(${c.size})`).join(' · ')}`);
+      }
     }
     if (!withTrigger) {
       log('⚠️ 逐行 hover 后仍没有「素材中心」入口 → 预览图这几格可能不是走素材中心。点「示范」手动传一格 + 「诊断」，我按真实入口改。');
@@ -703,7 +721,12 @@
     const api = window.__temuPasteApi;
     if (!api) { log('✗ paste.js 未加载，无法回填（扩展请重载）'); return; }
     if (state.preflight && state.preflight.withTrigger === 0) {
-      log('✗ 一行都没有「素材中心」入口，逐格回填用不了 → 点「示范」手动传一格，再点「诊断」把 JSON 发我，我把路径改对。');
+      log('✗ 「预览图」这几格没有「素材中心」入口（行内只有 预览 / AI 制图）→ 逐格回填这条路在这里不适用。');
+      const first = state.preflight.rows && state.preflight.rows[0];
+      if (first && first.clickables && first.clickables.length) {
+        log(`  该行可点：${first.clickables.map((c) => `${c.tag}${c.text ? '[' + c.text + ']' : ''}(${c.size})`).join(' · ')}`);
+      }
+      log('  下一步：点「示范」→ 在预览图那一格手动换一次图（点到弹窗就行，不用真传）→ 点「诊断」，我按真实入口改。');
       return;
     }
     if (plan.missing.length) {
