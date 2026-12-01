@@ -18,6 +18,7 @@
 | [`docs/contracts/`](docs/contracts/) | **契约与对齐结论（证据链）**：`endpoints.md`（竞品端点点集 A–E 五表）、`task-services.md`（队列语义）、`stuck-items.md`（不可闭环项）、`ALIGNMENT-VERDICT.md`（对齐裁决）、`logs-comparison.md`（日志对照）。`scripts/verify-contract-alignment.mjs` 按这些文件的锚点断言 |
 | [`docs/research/`](docs/research/) | 逆向研究原始材料：`temu-seller-api.md`（接口清单）、`login-mechanism.md`（登录机制）、`PUBLISH_VERDICT.md`、`STOCK-PRICE-FINDINGS.md`、`knowledge-base.md`、`PROXY-ISOLATION.md`（IP 隔离/代理池：竞品做法、我方实现、未做项） |
 | [`docs/COLLECT-REMIGRATE-RUNBOOK.md`](docs/COLLECT-REMIGRATE-RUNBOOK.md) | **采集箱「删库 → 重迁移」Runbook（待执行，需重新决定）**：11-28 复核（URL 理由已不成立、原整表删会误删 299 行）、执行前四确认、备份与基线固化、精确到行的删除范围（**只删迁移·页签行，保留自采行 / 早期导入行 / `collect_templates`**）、重迁移命令、11 项验收口径、回滚与失败止损 |
+| [`docs/SKU-IMAGE-UPDATE-PLAN.md`](docs/SKU-IMAGE-UPDATE-PLAN.md) | **「预览图·按尺码」更新方案（待实现）**：术语撞名澄清（轮播图 / 预览图 / SKU 缩略图）、已实测的事实（列表页结构、懒加载、图片全 1:1、`paste.js` 的 `isTrusted` 门禁）、人排顺序 → 按尺码升序回填的方案、循环复用与 ⚠️ 标记口径、5 个工程槽点、P0–P3 验收（以「状态推进」为准）、已废弃的 VLM 判尺码路线与失败原因 |
 
 ---
 
