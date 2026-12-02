@@ -274,6 +274,21 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
  */
 let accountCursor = 0;
 
+/**
+ * 探测哪些豆包账号此刻真能用（窗口开着 + 已登录）。
+ * 不能只看账号列表：把任务派给没登录的窗口 = 那张图直接失败，还不如全给账号1。
+ */
+async function probeAccounts() {
+  const accounts = [];
+  for (const a of listDoubaoAccounts()) {
+    try {
+      const st = await accountProbe.status(a.id);
+      if (st.open && st.loggedIn) accounts.push({ id: a.id, label: a.label });
+    } catch { /* 探测失败当不可用 */ }
+  }
+  return accounts;
+}
+
 /** 按轮询取下一个账号 id；可用列表为空 → undefined（调用方自然落到默认账号 acc1） */
 function pickAccountByRoundRobin(available) {
   if (!Array.isArray(available) || !available.length) return undefined;
@@ -410,17 +425,23 @@ registerTask({
   },
 
   /**
-   * 批次级预取：并发反推本批全部待处理图的提示词。
+   * 批次级预取（**流式**）：并发反推本批全部待处理图的提示词，但**不等整批反推完**就放行出图 ——
+   * 哪张的提示词好了，豆包就立刻开始抠那张。
    *
    * 为什么值得：Codex 反推 40~90s（还会卡到 300s 超时）是整条链路最大的一段，而它按图独立、
-   * 天然可并发。串行跑等于把 40~90s 乘上张数；并发 N 路后那段约缩到 1/N，
-   * 豆包出图（37s/张）成为唯一瓶颈。
+   * 天然可并发。串行跑等于把 40~90s 乘上张数；并发 N 路后那段约缩到 1/N。
+   *
+   * 为什么必须流式（老板 2026-12-02：提示词出了就该让豆包抠图）：把「等整批反推完」串在出图前面，
+   * 等于让豆包（37s/张）整批空转 —— 100 张要白等十几分钟才出第一张。
+   * 实现上这里不 await 整批，返回 Map<item.key, Promise<提示词>>，runItem 只 await 自己那一张。
    *
    * 语义边界（重要）：这是**同一批次内**的预取，每次任务都会重新反推。
    * 不做「复用上次落盘的提示词」—— 重抠的原因常常就是上一版提示词不准。
    *
-   * 失败容忍：单张反推失败只跳过该张，由 runItem 兜底重试；绝不让预处理失败中止整批
+   * 失败容忍：单张反推失败只把那一张结算成 null，由 runItem 兜底重试；绝不让预处理失败中止整批
    * （引擎的 beforeRun 抛错会直接中止 batch）。
+   * 停止容忍：worker 见到 stop 就退出，还没轮到的那些由 pool 收尾时统一结算成 null 并置 aborted；
+   * runItem 看到 aborted 直接放弃 —— 既不会死等一个永远不来的提示词，也不会在停止后再花额度。
    */
   async beforeRun({ items, options, dryRun, engine }) {
     // 每批次从账号1开始，保证「图1→账号1、图2→账号2」这类顺序可预期
@@ -428,58 +449,79 @@ registerTask({
     if (dryRun) return null;                    // 演练本身就是逐张看提示词
     const cfg = resolveOptions(options);
     const todo = [];
+    const seen = new Set();
     for (const it of items) {
+      if (seen.has(it.key)) continue;
       const input = buildAskInput({ item: it, cfg });
       if (!fs.existsSync(input.src)) continue;  // 交给 runItem 报「输入图不存在」
       if (existingOutputOf({ basename: input.basename, cfg, dryRun })) continue;  // 会被 skip，不白花额度
+      seen.add(it.key);
       todo.push({ item: it, input });
     }
-    if (!todo.length) return { prompts: new Map(), failed: 0, total: 0 };
 
-    const concurrency = Math.max(1, Math.min(cfg.askConcurrency, todo.length));
+    // 每张一个 deferred：反推一好就结算，正在等它的 runItem 立刻被唤醒（其余继续在后台反推）
     const prompts = new Map();
-    let done = 0;
-    let failed = 0;
-    const label = () => `预取提示词 ${done}/${todo.length}（并发 ${concurrency}）${failed ? `，失败 ${failed}` : ''}`;
-    engine?.note?.(label());
-
-    // 简单工作池：concurrency 个协程从同一个游标队列取任务
-    let cursor = 0;
-    const worker = async () => {
-      while (true) {
-        const i = cursor++;
-        if (i >= todo.length) return;
-        if (engine?.isRunning?.() === false) return;
-        const { item, input } = todo[i];
-        try {
-          const p = await askers.codex({
-            imagePath: input.src,
-            imagePaths: input.imagePaths,
-            ask: input.ask,
-            shouldAbort: () => engine?.isRunning?.() === false,
-          });
-          if (p) prompts.set(item.key, p); else failed++;
-        } catch {
-          failed++;   // 单张失败不中止整批：runItem 会兜底重试
-        }
-        done++;
-        engine?.note?.(label());
-      }
-    };
-    await Promise.all(Array.from({ length: concurrency }, worker));
-    // 探测哪些账号此刻真能用（窗口开着 + 已登录）。
-    // 不能只看账号列表：把任务派给没登录的窗口 = 那张图直接失败，还不如全给账号1。
-    const accounts = [];
-    for (const a of listDoubaoAccounts()) {
-      try {
-        const st = await accountProbe.status(a.id);
-        if (st.open && st.loggedIn) accounts.push({ id: a.id, label: a.label });
-      } catch { /* 探测失败当不可用 */ }
+    const resolvers = new Map();
+    for (const { item } of todo) {
+      let resolve;
+      prompts.set(item.key, new Promise((r) => { resolve = r; }));
+      resolvers.set(item.key, resolve);
     }
-    engine?.note?.(failed
-      ? `预取完成 ${prompts.size}/${todo.length}（${failed} 张失败，将在出图时逐张重试）；可用豆包账号 ${accounts.length} 个`
-      : `预取完成 ${prompts.size}/${todo.length}；可用豆包账号 ${accounts.length} 个`);
-    return { prompts, failed, total: todo.length, accounts };
+    // 一张只能结算一次（成功 / 失败 / 中止收尾可能撞到一起）
+    const settled = new Set();
+    const settle = (key, value) => {
+      if (settled.has(key)) return;
+      settled.add(key);
+      resolvers.get(key)?.(value);
+    };
+
+    // 批次上下文先建出来：pool 收尾时要往里写 aborted，runItem 也靠它判断「是不是被停了」
+    const batch = { prompts, accounts: [], total: todo.length, failed: 0, aborted: false, pool: null };
+
+    if (todo.length) {
+      const concurrency = Math.max(1, Math.min(cfg.askConcurrency, todo.length));
+      const label = () => `预取提示词 ${settled.size}/${todo.length}（并发 ${concurrency}）${batch.failed ? `，失败 ${batch.failed}` : ''}`;
+      engine?.note?.(label());
+
+      // 简单工作池：concurrency 个协程从同一个游标队列取任务
+      let cursor = 0;
+      const worker = async () => {
+        while (true) {
+          const i = cursor++;
+          if (i >= todo.length) return;
+          if (engine?.isRunning?.() === false) return;   // 停止：剩下的交给 pool 收尾统一结算
+          const { item, input } = todo[i];
+          let prompt = null;
+          try {
+            prompt = await askers.codex({
+              imagePath: input.src,
+              imagePaths: input.imagePaths,
+              ask: input.ask,
+              shouldAbort: () => engine?.isRunning?.() === false,
+            });
+          } catch { prompt = null; }   // 单张失败不中止整批：结算 null，runItem 兜底重试
+          if (!prompt) batch.failed++;
+          settle(item.key, prompt || null);
+          engine?.note?.(label());
+        }
+      };
+      // worker 内部已各自兜住反推错误；.catch 只保证「收尾结算」一定执行（否则等提示词的 runItem 会挂住）
+      batch.pool = Promise.all(Array.from({ length: concurrency }, worker)).catch(() => {}).then(() => {
+        batch.aborted = engine?.isRunning?.() === false;
+        // 停止（或提前收尾）导致没轮到的那些：必须结算，否则等它的 runItem 会永远挂着
+        for (const { item } of todo) settle(item.key, null);
+        engine?.note?.(batch.aborted
+          ? `预取被中止（已反推 ${todo.length - batch.failed}/${todo.length}）`
+          : `预取提示词已全部就绪 ${todo.length}/${todo.length}${batch.failed ? `（${batch.failed} 张失败，出图时逐张兜底）` : ''}`);
+      });
+    } else {
+      batch.pool = Promise.resolve();
+    }
+
+    // 出图要按账号轮询，所以探测必须在本函数返回前完成；它跟反推并行跑，不额外占时间。
+    batch.accounts = await probeAccounts();
+    engine?.note?.(`可用豆包账号 ${batch.accounts.length} 个`);
+    return batch;
   },
 
   async runItem({ item, options, dryRun, preloaded, engine }) {
@@ -509,10 +551,17 @@ registerTask({
     //    「铺满/全铺满/只要正面」（实测：同一张收纳箱，套模板出白底商品图）。
     //    出图比例不在这条链路上，由豆包那边的固定档位单独设（见下面 gen 的 ratio）。
     // 优先用批次预取的结果（本次任务内刚并发反推的，不是跨次复用）；
+    // 流式：这里只等**自己这一张**的提示词，不等整批 —— 前一张反推好了就出图，
+    // 后面的继续在后台反推（见 beforeRun）。
     // 没命中（预取失败 / 演练 / 被跳过）就逐张反推兜底。
-    let prompt = preloaded?.prompts?.get(item.key) ?? null;
+    const prefetch = preloaded?.prompts?.get(item.key) ?? null;
+    let prompt = typeof prefetch === 'string' ? prefetch : (prefetch ? await prefetch : null);
     if (prompt) {
       engine?.note?.(`用预取提示词（跳过重复反推）：${item.label}`);
+    } else if (prefetch && preloaded?.aborted) {
+      // 停止任务时反推被中止、没轮到的结算成 null：这里直接放弃，
+      // 不能再补一次 Codex（停止后还花额度，也不该继续起新图）
+      return { ok: false, message: '已停止：提示词反推被中止' };
     } else {
       if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
       engine?.note?.(`Codex 正在看图：${item.label}`);

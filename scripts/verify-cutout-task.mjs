@@ -292,22 +292,35 @@ assertOk('不是模板拼出来的（证明没有套模板那一步）',
 assertOk('真执行消息标明真实通道（免费）', listTaskLog({ limit: 20, taskType: 'cutout' }).some((l) => /豆包网页版（免费通道）/.test(String(l.message))), String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(0, 60));
 assertOk('计数自洽', st.ok + st.skipped + st.failed === st.done, `${st.ok}+${st.skipped}+${st.failed}=${st.done}`);
 
-/* ── T4c 批次级并发预取：反推集中在 beforeRun，出图阶段不再调 Codex ──
- * 这是「Codex 反推太慢」的核心优化：串行时 100 张 = 100 × (反推 + 出图)，
- * 预取后变成 反推总耗时/N + 100 × 出图。
- * 怎么区分「预取生效」和「逐张反推」：看**第一张出图那一刻** codex 已被调几次。
- *   预取 → 全批都已反推（= 张数）；逐张 → 当时只反推了 1 张。
+/* ── T4c 批次级并发预取（流式）：反推集中在 beforeRun 并发跑，但**不等整批反推完**就出图 ──
+ * 这是「Codex 反推太慢」的核心优化：串行时 100 张 = 100 × (反推 + 出图)。
+ * 流式后：哪张的提示词先好，豆包就立刻抠哪张，反推剩下的继续在后台跑。
+ * 怎么区分「流式预取」和「等整批反推完再出图」：看**第一张出图那一刻已就绪几张提示词** ——
+ *   流式 → 只就绪了 1 张（后面还在反推）；整批等 → 就绪 = 张数。
+ * 注意不能用「codex 被调了几次」来判：并发池一开始就把三张都发起了，调用数恒等于张数，
+ * 所以桩里额外记录**完成**顺序（resolved）和第一张出图时的就绪数。
  */
-console.log('\n=== T4c 批次级并发预取 ===');
+console.log('\n=== T4c 批次级并发预取（流式） ===');
 {
   const PRE_NAMES = ['pre1.png', 'pre2.png', 'pre3.png'];
   for (const n of PRE_NAMES) fs.writeFileSync(path.join(IN_DIR, n), PNG_1PX);
-  // 出图桩额外记录「此时已调了几次 codex」
-  let codexAtGen = [];
-  generators['doubao-web'] = async (args) => { codexAtGen.push(codexCalls.length); calls.push(args); return { bytes: 123 }; };
+  // 反推完成顺序 + 第一张出图时的就绪张数（流式的判定点）
+  let resolved = [];
+  let readyAtFirstGen = null;
+  generators['doubao-web'] = async (args) => {
+    if (readyAtFirstGen === null) readyAtFirstGen = resolved.length;
+    calls.push(args);
+    return { bytes: 123 };
+  };
   calls = [];
   resetCodexCalls();
-  stubCodex((args) => `预取桩：${path.basename(String(args.imagePath ?? ''))}`);
+  // pre1 立刻好、pre2/pre3 慢慢好：造出「第一张已经能抠、后面还在反推」的确定时序
+  stubCodex(async (args) => {
+    const name = path.basename(String(args.imagePath ?? ''));
+    if (name !== 'pre1.png') await sleep(150);
+    resolved.push(name);
+    return `预取桩：${name}`;
+  });
   // 用 redo 保证三张都真的跑（不会被 skip 滤掉）；并发度 3 让三张同时反推
   r = await startTask({
     taskId: 'cutout', getClient: () => { throw new Error('unused'); },
@@ -318,14 +331,16 @@ console.log('\n=== T4c 批次级并发预取 ===');
   st = await waitDone();
   assertOk('预取：三张都成功出图', st.ok === 3, JSON.stringify({ ok: st.ok, failed: st.failed }));
   assertOk('预取：反推总共只调 3 次（每张一次，不重复）', codexCalls.length === 3, `实际 ${codexCalls.length}`);
-  assertOk('预取：第一张出图时整批已反推完（=3，而不是逐张的 1）', codexAtGen[0] === 3, `第一张出图时 codex 调用数=${codexAtGen[0]}`);
+  assertOk('预取（流式）：第一张出图时只就绪 1 张提示词（后面两张还在反推，没等整批）',
+    readyAtFirstGen === 1, `第一张出图时就绪提示词数=${readyAtFirstGen}`);
   assertOk('预取：三张出图都拿到提示词（提示词=本次预取产出）',
     calls.length === 3 && calls.every((c) => /^预取桩：/.test(String(c.prompt ?? ''))),
     calls.map((c) => String(c.prompt ?? '').slice(0, 12)).join(' | '));
 
   // 演练不预取：它的目的就是逐张看提示词，且绝不碰产物目录
   calls = [];
-  codexAtGen = [];
+  resolved = [];
+  readyAtFirstGen = null;
   resetCodexCalls();
   r = await startTask({
     taskId: 'cutout', getClient: () => { throw new Error('unused'); },
@@ -339,7 +354,8 @@ console.log('\n=== T4c 批次级并发预取 ===');
 
   // 预取失败兜底：某张反推抛错时，runItem 会自己再试，不会整批失败
   calls = [];
-  codexAtGen = [];
+  resolved = [];
+  readyAtFirstGen = null;
   resetCodexCalls();
   let n = 0;
   askers.codex = async () => { n += 1; if (n <= 3) throw new Error('预取桩：模拟上游抖一下'); return `兜底桩：第 ${n} 次`; };
