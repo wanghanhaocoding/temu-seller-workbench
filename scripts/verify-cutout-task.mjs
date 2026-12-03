@@ -49,6 +49,7 @@ process.env.CUTOUT_RATIO_CONFIG = path.join(TMP, 'ratios.json');
 process.env.CUTOUT_BLEED_CONFIG = path.join(TMP, 'bleed.json');
 // 自检落盘也必须隔离：出图后的 recordAudit 与 auditDir 都会写它，不隔离就会改写/清空真实 data/cutout/audit.json
 process.env.CUTOUT_AUDIT_FILE = path.join(TMP, 'audit.json');
+process.env.CUTOUT_MANUAL_PROMPT_FILE = path.join(TMP, 'manual-prompts.json');
 // 自检的最小分辨率阈值：测试样图只有 120x80，用生产阈值 800 会误判 lowres
 process.env.CUTOUT_MIN_SHORT_SIDE = '1';
 process.env.CUTOUT_CATEGORY_CONFIG = path.join(TMP, 'category-overrides.json');
@@ -82,6 +83,8 @@ const cutoutExports = await import('../server/cutout-task.mjs');
 const gone = (name) => cutoutExports[name] === undefined;
 const dw = await import('../server/doubao-web.mjs');
 const { selfCheckParser, inspectPngAlpha, encodePng } = await import('../server/cutout-probe.mjs');
+const { imageSizeOf } = await import('../server/cutout-output.mjs');
+const { saveManualPrompt, getManualPrompt, MANUAL_PROMPT_FILE } = await import('../server/cutout-manual-prompt.mjs');
 
 const IN_DIR = path.join(TMP, 'in');
 const OUT_DIR = path.join(TMP, 'out');
@@ -201,9 +204,26 @@ assertOk('**内联兜底与 ask-template.txt 逐字一致**（防文件丢失静
   ASK_FOR_CUTOUT === askText,
   `兜底 ${ASK_FOR_CUTOUT.length} 字 vs 文件 ${askText.length} 字`);
 assertOk('反推指令要的是满版印刷平面图（不再是去背景商品图）', /满版平面图/.test(askText) && askText.includes('{{SUBJECT}}'), askText.slice(0, 40));
-assertOk('反推指令要求铺满四边四角、无白边', /铺满四边和四角/.test(askText) && /无白边/.test(askText));
-assertOk('反推指令明确排除立体厚度/其它面/拍摄视角', /不要描述商品的立体厚度、其它面或拍摄视角/.test(askText));
-assertOk('反推指令要求文字按原图准确拼写', /按原图准确拼写/.test(askText));
+// 2026-12-02 口径（两轮合并）：Codex 要产出「图案提示词」= 逐元素保真锚点 + 去样机属性。
+// 第一轮只改「纯处理工单」（按内容边界裁切/整像素/禁重绘）→ 收纳箱好了，但地垫布局被重排；
+// 对照使用者手工那段才发现关键在保真锚点：「保留每块木板原有的方向、宽度、拼接位置和不规则接缝」
+// 「文字按参考图呈现原文/大小写/位置」「保留浅圆角的外轮廓」。
+assertOk('反推指令带「逐元素布局保真」锚点（每块板/每个元素的方向与拼接位置）',
+  /布局保真/.test(askText) && /拼接位置/.test(askText) && /不规则接缝/.test(askText));
+assertOk('反推指令要求文字按参考图原样（原文拼写/大小写/位置，且当图案而非指令）',
+  /原文拼写/.test(askText) && /作为图案的一部分/.test(askText));
+assertOk('反推指令要求沿用原图外轮廓 + 图案从边缘铺到边缘',
+  /原图外轮廓/.test(askText) && /从边缘铺到边缘/.test(askText));
+// 外轮廓/四角形状交给品类专项段：通用指令里给出具象形状词（例如「浅圆角就照它保留」），
+// 会与用户的品类要求（四个角是直角）对着写，Codex 照抄近处那个词 → 地垫出圆角。
+assertOk('反推指令把外轮廓/四角形状委托给品类专项要求（不给具象形状词）',
+  askText.includes('「品类专项要求」') && !/浅圆角/.test(askText));
+assertOk('反推指令点名去掉具体场景杂质与拍摄痕迹',
+  /场景杂质/.test(askText) && /投影与光照渐变/.test(askText));
+assertOk('反推指令要求图案内容必须来自参考图、不做风格化重绘',
+  /必须来自参考图/.test(askText) && /风格化重绘/.test(askText));
+assertOk('反推指令禁止写出具体比例值（比例由系统末尾统一拼）',
+  /不要写出任何宽高比例/.test(askText));
 assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('满版平面图'));
 assertOk('填了 → 以页面上的为准', buildAsk({ ask: '自定义指令：{{SUBJECT}}' , subject: 'X' }) === '自定义指令：X');
 assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('满版平面图'));
@@ -246,6 +266,9 @@ assertOk('resolveOptions 不再带 background（已从抠图链路拔掉）', !(
 console.log('\n=== T3 演练：绝不调出图通道、不写产物 ===');
 let calls = [];
 generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
+// 额度探测同样换成桩：真跑要连真实 CDP（和 status 一样，测试不能依赖今天开了哪个窗口、还有没有额度）
+const origQuotaProbe = cutoutExports.accountProbe.quota;
+cutoutExports.accountProbe.quota = async (account) => ({ account, state: 'ok' });
 
 const outBefore = fs.readdirSync(OUT_DIR).length;
 let clientCalled = false;
@@ -436,6 +459,194 @@ console.log('\n=== T4d 默认并行 + 账号轮询 ===');
   }
 }
 
+console.log('\n=== T4e 额度用尽：探测阶段排除 + 出图时改派 ===');
+{
+  const Q_NAMES = ['q1.png', 'q2.png'];
+  for (const n of Q_NAMES) fs.writeFileSync(path.join(IN_DIR, n), PNG_1PX);
+  const origQStatus = cutoutExports.accountProbe.status;
+  const origQProbe = cutoutExports.accountProbe.quota;
+  const origQGen = generators['doubao-web'];
+  const quotaErr = (account, label) => {
+    const e = new Error(`豆包账号「${label}」今日图片生成额度已用完（页面提示：今日图片生成免费额度已用完）`);
+    e.code = 'DOUBAO_QUOTA_EXHAUSTED';
+    e.account = account;
+    e.label = label;
+    return e;
+  };
+  try {
+    cutoutExports.accountProbe.status = async (id) => ({ open: true, loggedIn: true, account: id });
+
+    // ① 批次开头就探到 acc1 没额度 → 一张也不派给它
+    cutoutExports.accountProbe.quota = async (id) => (id === 'acc1'
+      ? { account: id, state: 'exhausted', hit: '今日图片生成免费额度已用完' }
+      : { account: id, state: 'ok' });
+    calls = [];
+    resetCodexCalls();
+    stubCodex();
+    r = await startTask({
+      taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+      items: itemsOf(Q_NAMES.slice(0, 1)),
+      options: { ...OPTS, skipExisting: 'redo', askConcurrency: 1 },
+      dryRun: false, ...FAST,
+    });
+    st = await waitDone();
+    assertOk('额度用尽的账号在探测阶段就被排除（一张也不派给它）',
+      calls.length === 1 && calls[0].account === 'acc2', JSON.stringify(calls.map((c) => c.account)));
+
+    // ② 探测时还好好的、真出图时才报额度用尽 → 剔除该账号，这张改派给另一个账号
+    cutoutExports.accountProbe.quota = async (id) => ({ account: id, state: 'ok' });
+    calls = [];
+    resetCodexCalls();
+    stubCodex();
+    generators['doubao-web'] = async (args) => {
+      calls.push(args);
+      if (args.account === 'acc1') throw quotaErr('acc1', '豆包账号 1');
+      return { bytes: 123 };
+    };
+    r = await startTask({
+      taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+      items: itemsOf(Q_NAMES),
+      options: { ...OPTS, skipExisting: 'redo', askConcurrency: 1 },
+      dryRun: false, ...FAST,
+    });
+    st = await waitDone();
+    const seq = calls.map((c) => c.account);
+    assertOk('额度用尽 → 不整张失败（两项都出图）', st.ok === 2 && st.failed === 0, JSON.stringify({ ok: st.ok, failed: st.failed }));
+    assertOk('额度用尽 → 只碰上该账号一次，之后全走另一个账号',
+      seq.filter((x) => x === 'acc1').length === 1 && seq.filter((x) => x === 'acc2').length >= 2, JSON.stringify(seq));
+  } finally {
+    cutoutExports.accountProbe.status = origQStatus;
+    cutoutExports.accountProbe.quota = origQProbe;
+    generators['doubao-web'] = origQGen;
+    for (const nm of Q_NAMES) fs.rmSync(path.join(IN_DIR, nm), { force: true });
+  }
+}
+
+/* ── T4f 手填提示词（逐张覆盖）：存了就直接用它出图，Codex 反推一步不跑 ──
+ * 用途：调提示词口径时「把图放进收件箱 → 这行填自己的话 → 直接出图」，
+ * 不用等 Codex（一张 40~90s）、也不花反推额度。空串 = 清除，回到反推。
+ */
+console.log('\n=== T4f 手填提示词（跳过 Codex 反推）===');
+{
+  const NAME = 'manual1.png';
+  const MANUAL = '手填桩：把商品印花原样展平成正前方平视的矩形，图案内容与参考图完全一致。';
+  fs.writeFileSync(path.join(IN_DIR, NAME), PNG_1PX);
+
+  // ① 存储层：写入 / 读回 / 隔离 / 校验
+  saveManualPrompt({ name: NAME, prompt: MANUAL });
+  assertOk('手填：存盘后可读回同一段话', getManualPrompt(NAME) === MANUAL, String(getManualPrompt(NAME)).slice(0, 20));
+  assertOk('手填：隔离到临时文件（不碰真实 data/cutout/manual-prompts.json）',
+    MANUAL_PROMPT_FILE === process.env.CUTOUT_MANUAL_PROMPT_FILE, MANUAL_PROMPT_FILE);
+  let threw = '';
+  try { saveManualPrompt({ name: '', prompt: 'x' }); } catch (e) { threw = e.message; }
+  assertOk('手填：空图片名 → 报错不写', /图片名/.test(threw), threw);
+  threw = '';
+  try { saveManualPrompt({ name: NAME, prompt: 'x'.repeat(40001) }); } catch (e) { threw = e.message; }
+  assertOk('手填：超长 → 报错不写', /太长/.test(threw), threw.slice(0, 40));
+  assertOk('手填：报错后原值不动', getManualPrompt(NAME) === MANUAL);
+
+  // ② 出图：Codex 一次不调，发给豆包的就是这段手工话
+  calls = [];
+  resetCodexCalls();
+  stubCodex('桩：本不该被调到');
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: itemsOf([NAME]),
+    options: { ...OPTS, skipExisting: 'redo' },
+    dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('手填：出图成功', st.ok === 1, JSON.stringify({ ok: st.ok, failed: st.failed }));
+  assertOk('手填：**一个 Codex 都没调**（反推被跳过）', codexCalls.length === 0, `实际 ${codexCalls.length}`);
+  assertOk('手填：发给豆包的就是那段手工话', String(calls[0]?.prompt ?? '') === MANUAL, String(calls[0]?.prompt ?? '').slice(0, 24));
+
+  // ③ 清除 → 回到 Codex 反推
+  saveManualPrompt({ name: NAME, prompt: '' });
+  assertOk('手填：空串 = 清除', getManualPrompt(NAME) === null);
+  calls = [];
+  resetCodexCalls();
+  stubCodex('桩：清除后回到反推');
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: itemsOf([NAME]),
+    options: { ...OPTS, skipExisting: 'redo' },
+    dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('手填：清除后又走 Codex 反推（每张一次）', st.ok === 1 && codexCalls.length === 1, `codex=${codexCalls.length}`);
+  fs.rmSync(path.join(IN_DIR, NAME), { force: true });
+  fs.rmSync(path.join(OUT_DIR, 'manual1.png'), { force: true });
+  fs.rmSync(path.join(OUT_DIR, 'manual1.jpg'), { force: true });
+}
+
+/* ── T4g 出图比例校验 + 重出 ──
+ * 为什么：比例只能靠「提示词末尾一个 N:N」传达，豆包**不保证听**（2026-12-03 实测同一图同一段话
+ * + 同一个 2:3：两次对、一次出 3:2、一次出 1:1）。所以出图后量宽高，不对就重出。
+ * 这里用桩把「先错后对」和「一直错」两情形铉死，不碰真豆包。
+ */
+console.log('\n=== T4g 出图比例校验 + 重出 ===');
+{
+  const NAME = 'ratio1.png';
+  fs.writeFileSync(path.join(IN_DIR, NAME), PNG_1PX);
+  const mkPng = (w, h) => {
+    const px = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i++) { px[i * 4] = 40; px[i * 4 + 1] = 60; px[i * 4 + 2] = 80; px[i * 4 + 3] = 255; }
+    return encodePng({ width: w, height: h, rgba: px });
+  };
+  const wrong = mkPng(30, 20);   // 3:2（目标 2:3 时算错）
+  const right = mkPng(20, 30);   // 2:3（目标）
+  const emit = (buf) => async (args) => {
+    fs.mkdirSync(args.outDir, { recursive: true });
+    const file = path.join(args.outDir, `${args.basename}.png`);
+    fs.writeFileSync(file, buf);
+    calls.push(args);
+    return { file, bytes: 1 };
+  };
+  const oneRatio = (ratio) => [{ key: NAME, label: NAME, payload: { file: NAME, ratio } }];
+  stubCodex('桩：比例校验用');
+
+  // ① 第一张错（3:2）→ 第二张对（2:3）：应当自己重出并落到对的那张
+  let n = 0;
+  generators['doubao-web'] = async (args) => { n += 1; return emit(n === 1 ? wrong : right)(args); };
+  calls = [];
+  resetCodexCalls();
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: oneRatio('2:3'), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  const size1 = await imageSizeOf(path.join(OUT_DIR, 'ratio1.png'));
+  assertOk('比例：先出 3:2 时自动重出（桩被调 2 次）', st.ok === 1 && n === 2, `ok=${st.ok} 调用=${n}`);
+  assertOk('比例：最终产物是 2:3（20×30，不是错的那张）',
+    size1?.width === 20 && size1?.height === 30, JSON.stringify(size1));
+  assertOk('比例：重出时把比例要求补到提示词前面（不只是末尾尾巴）',
+    /^必须严格输出 2:3 画幅/.test(String(calls[1]?.prompt ?? '')), String(calls[1]?.prompt ?? '').slice(0, 30));
+  assertOk('比例：成功的消息里点名重出过',
+    /比例重出 1 次/.test(String(listTaskLog({ limit: 5, taskType: 'cutout' })[0]?.message ?? '')),
+    String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(-40));
+
+  // ② 一直错：最多重试 CUTOUT_RATIO_RETRY（默认 3）次就停，产物照旧落盘并点名比例不对
+  n = 0;
+  generators['doubao-web'] = async (args) => { n += 1; return emit(wrong)(args); };
+  calls = [];
+  resetCodexCalls();
+  fs.rmSync(path.join(OUT_DIR, 'ratio1.png'), { force: true });
+  r = await startTask({
+    taskId: 'cutout', getClient: () => { throw new Error('unused'); },
+    items: oneRatio('2:3'), options: { ...OPTS, skipExisting: 'redo' }, dryRun: false, ...FAST,
+  });
+  st = await waitDone();
+  assertOk('比例：一直错也只重试默认次数（3 次，共出 4 张）', n === 4, `调用=${n}`);
+  assertOk('比例：仍不对时照旧落盘（不报失败）+ 消息点名',
+    st.ok === 1 && /比例仍不对/.test(String(listTaskLog({ limit: 5, taskType: 'cutout' })[0]?.message ?? '')),
+    String(listTaskLog({ limit: 1, taskType: 'cutout' })[0]?.message ?? '').slice(-50));
+
+  generators['doubao-web'] = async (args) => { calls.push(args); return { bytes: 123 }; };
+  fs.rmSync(path.join(IN_DIR, NAME), { force: true });
+  fs.rmSync(path.join(OUT_DIR, 'ratio1.png'), { force: true });
+  fs.rmSync(path.join(OUT_DIR, 'ratio1.jpg'), { force: true });
+}
+
 /* ── T5 skipExisting：skip 跳过 / redo 重抠 ────────── */
 console.log('\n=== T5 skipExisting ===');
 calls = [];
@@ -511,7 +722,7 @@ async function startApiWith(cutoutFiles = {}, portOffset = 0) {
   for (const [rel, buf] of Object.entries(cutoutFiles)) fs.writeFileSync(path.join(cwd, 'data', 'cutout', rel), buf);
   const port = 18871 + (process.pid % 200) + portOffset;
   const child = spawn(process.execPath, [path.join(ROOT, 'server', 'api-server.mjs')], {
-    cwd, env: { ...process.env, PORT: String(port), LOG_LEVEL: 'error' }, stdio: 'ignore', windowsHide: true,
+    cwd, env: { ...process.env, PORT: String(port), LOG_LEVEL: 'error', CUTOUT_MANUAL_PROMPT_FILE: '' }, stdio: 'ignore', windowsHide: true,
   });
   const tokenFile = path.join(cwd, 'data', 'api-token.txt');
   const t0 = Date.now();
@@ -596,6 +807,21 @@ try {
   }
   const absWin = encodeURIComponent('C:/Windows/win.ini');
   assertOk('绝对路径载荷 → 404', (await apiOf(api, `/api/cutout/state?thumb=${absWin}`)).status === 404);
+
+  // 手填提示词：不调 AI 的写路径（改口径/测提示词用）
+  const post = (p, payload) => fetch(`http://127.0.0.1:${api.port}${p}`, {
+    method: 'POST', headers: { 'X-API-Token': api.token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assertOk('手填提示词：空图片名 → 400', (await post('/api/cutout/manual-prompt', { name: '', prompt: 'x' })).status === 400);
+  const savedManual = await (await post('/api/cutout/manual-prompt', { name: 'a.png', prompt: 'HTTP 手填桩：原样展平' })).json();
+  assertOk('手填提示词：保存成功并回字数', savedManual.ok === true && savedManual.chars > 0 && savedManual.cleared === false, JSON.stringify(savedManual).slice(0, 80));
+  body = await (await apiOf(api)).json();
+  assertOk('状态里带出手填提示词（页面据此出「手填」标签）',
+    body.items.find((i) => i.name === 'a.png')?.manualPrompt?.text === 'HTTP 手填桩：原样展平',
+    JSON.stringify(body.items.find((i) => i.name === 'a.png')?.manualPrompt ?? null).slice(0, 60));
+  await post('/api/cutout/manual-prompt', { name: 'a.png', prompt: '' });
+  body = await (await apiOf(api)).json();
+  assertOk('手填提示词：空串 = 清除', body.items.find((i) => i.name === 'a.png')?.manualPrompt === null);
 
   // 失败态：inputDir 指向一个没有这张图的目录 → runItem 提前返回 ok:false
   // （离线、不调 Codex、不调豆包）。

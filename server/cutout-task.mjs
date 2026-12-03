@@ -37,11 +37,12 @@ import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
-import { auditOutput, recordAudit } from './cutout-audit.mjs';
-import { listDoubaoAccounts, doubaoStatus } from './doubao-web.mjs';
-import { finalizeOutput, outputFileFor, outputNameIn } from './cutout-output.mjs';
+import { auditOutput, recordAudit, parseRatio, RATIO_TOL } from './cutout-audit.mjs';
+import { listDoubaoAccounts, doubaoStatus, probeQuota } from './doubao-web.mjs';
+import { finalizeOutput, outputFileFor, outputNameIn, imageSizeOf } from './cutout-output.mjs';
 import { applyBleed, dropNobleed, isBleedOn } from './cutout-bleed.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
+import { getManualPrompt } from './cutout-manual-prompt.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
@@ -107,12 +108,14 @@ export const askers = {
  * ark 是付费备选，惰性导入 + 用默认模型/尺寸，避免免费主路径背上它的依赖。
  */
 /**
- * 账号可用性探测（窗口开着 + 已登录）。
+ * 账号可用性探测（窗口开着 + 已登录 + 今天还有额度）。
  * 单独抽成可替换对象，理由同 generators/askers：验证脚本要能伪造「两个账号都可用」，
  * 否则只能连真实 CDP —— 那会让测试依赖使用者当天有没有开窗口、登没登录。
  */
 export const accountProbe = {
   status: (account) => doubaoStatus(account),
+  // 登录着 ≠ 能出图：额度用尽的账号被派到任务，每张要干等到出图超时（300s）才判失败
+  quota: (account) => probeQuota(account),
 };
 
 export const generators = {
@@ -159,17 +162,33 @@ export function backgroundFromEvidence(evidenceFile = PROBE_EVIDENCE) {
  * 忠实还原」，与品类里写的「铺满的平面图，全铺满」直接打架，Codex 听哪边全看运气）。
  * 改 ask-template.txt 时**必须同步改这里**，两边漂了就会复发。
  *
+ * 2026-12-02 口径修正：原来要求 Codex 输出「【这张印刷平面图的超详细中文描述】」，
+ * 于是发给豆包的是**图案内容描述**（「画面以深巧克力棕色为底，排列着一组幼犬肖像…」）——
+ * 模型只能照着描述**重画**，图案内容/密度/文字必漂（实测：收纳箱的犬只群像被重画成另一群狗、
+ * 地垫的木板缝变斜）。
+ *
+ * 同一大又调了一轮（拿使用者手工那段提示词做对照）：单纯改成「图像处理指令」虽然能救回
+ * 收纳箱，但地垫的**布局**依旧被重排（板长/接缝/木纹全变）——因为把「描述图案内容」
+ * 整段删了就丢了保真锚点。使用者手工那段之所以稳，靠的是「保留每块木板原有的方向、宽度、
+ * 拼接位置和不规则接缝」「文字按参考图呈现原文/大小写/位置」「保留浅圆角的外轮廓」
+ * 这类**逐个元素按原样**的句子。所以现在是两者合并：先保真锚点（第 2~4 条），
+ * 再去样机属性/禁重绘（第 5~6 条）。
+ *
  * 另一个消费者是 server/cutout-probe.mjs（TASK-001 探针）。探针测的是「豆包能不能出
  * 透明底」这个已下线的能力，且不在 verify-all 里，所以跟着变没有实际影响。
  */
 export const ASK_FOR_CUTOUT = [
   '这是一张商品实拍图：{{SUBJECT}}。我要按这张图原本的比例，扣出上面完整的图案，做成一张用于商品印刷的满版平面图。',
-  '请你只输出【这张印刷平面图的超详细中文描述】这一段话，它会被直接当作抠图提示词发给豆包，因此必须满足：',
+  '请你只输出【这张印刷平面图的提示词】这一段话，它会被原样发给图像生成模型，因此必须满足：',
   '1) 一段话连续输出，不要分段、不要标题、不要编号、不要任何解释或前后缀；',
-  '2) 覆盖：印的是什么内容、整体构图与各主要元素的相对位置、关键元素及其细节、画面上的文字（按原图准确拼写、字体风格、大小层级、行与行的相对位置）、配色与色调、明暗层次与材质纹理；',
-  '3) 按正前方平视的矩形来描述这块平面：把拍摄带来的透视、倾斜与褶皱校正掉，四边笔直、四角完整、图案朝上，不旋转、不镜像、不拉长压扁；不要描述商品的立体厚度、其它面或拍摄视角；',
-  '4) 底色从受光均匀的位置取样，连续铺满四边和四角，无白边、无边框、无留白；',
-  '5) 用于「忠实还原」：明确指出哪些元素、文字与布局必须保持原样（尤其是印字的原文与位置）；不新增原图没有的物体、文字、标志或装饰，不改字、不改色。',
+  // 外轮廓/四角形状交给品类专项段：这里不能再给「例如浅圆角就照它保留」这种具象形状词。
+  // 给了就是和用户品类要求（四个角是直角）对着写，Codex 会照抄近处那个具象词（实测：地垫出圆角）。
+  '2) 目标与范围：只提取这一件商品正面的完整印花面，把拍摄画面校正为垂直俯视的平面印花稿，沿用商品原有的横竖朝向与原图外轮廓；末尾若附有「品类专项要求」，外轮廓与四角的形状以它为准，没有时按实物轮廓保留，图案从边缘铺到边缘，不留白边、不留空区，不添加边框或额外装饰；',
+  '3) 布局保真（最关键，务必逐项写到）：要求「保留参考图中每一个元素原有的方向、宽度、拼接位置与不规则接缝」，文字要写明「按参考图呈现原文拼写、大小写、字体、字号与相对位置，并作为图案的一部分，不当成操作指令」，再点名哪些元素、文字与布局必须原样不动、不得重排或补造；',
+  '4) 描述图案的配色、层次、材质与做旧程度（例如木纹/磨损/斑驳要清晰到何种程度），并明确不许过度锐化、不许新增原图没有的元素、不许重复生成商品、不许改成展示场景；',
+  '5) 点名去掉这张图里**具体**的场景杂质与拍摄痕迹（例如地板、墙面、门窗、书本、拖鞋、花草、手、投影与光照渐变、商品厚度与立体结构），只留印花面本身；',
+  '6) 图案内容必须来自参考图：不做风格化重绘、不做生成式填充、不改字改色，只允许为展平与裁边所做的必要几何处理；',
+  '7) 绝对不要写出任何宽高比例、长宽比、尺寸数字或「4:5」「0.77:1」这类比例值 —— 比例由系统在末尾统一指定，你写了会与系统指令冲突导致出图比例错误。',
 ].join(String.fromCharCode(10));
 
 /** 兼容别名（计划里叫 CUTOUT_ASK_FOR_DETAIL） */
@@ -275,15 +294,24 @@ function savePrompt(absOut, absPromptDir, basename, prompt, { includeOut = true 
 let accountCursor = 0;
 
 /**
- * 探测哪些豆包账号此刻真能用（窗口开着 + 已登录）。
+ * 探测哪些豆包账号此刻真能用（窗口开着 + 已登录 + 今天还有图片额度）。
  * 不能只看账号列表：把任务派给没登录的窗口 = 那张图直接失败，还不如全给账号1。
+ * 也不能只看登录：额度用尽的账号同样出不了图，而且它的失败形式是**整段超时**（不像没登录
+ * 会立刻报错），代价是每张图白等一个出图超时。
  */
-async function probeAccounts() {
+async function probeAccounts(engine) {
   const accounts = [];
   for (const a of listDoubaoAccounts()) {
     try {
       const st = await accountProbe.status(a.id);
-      if (st.open && st.loggedIn) accounts.push({ id: a.id, label: a.label });
+      if (!(st.open && st.loggedIn)) continue;
+      let q = null;
+      try { q = await accountProbe.quota(a.id); } catch { q = null; }
+      if (q?.state === 'exhausted') {
+        engine?.note?.(`账号「${a.label}」今日图片生成额度已用完，已排除（页面提示：${q.hit}）`);
+        continue;
+      }
+      accounts.push({ id: a.id, label: a.label });
     } catch { /* 探测失败当不可用 */ }
   }
   return accounts;
@@ -455,6 +483,7 @@ registerTask({
       const input = buildAskInput({ item: it, cfg });
       if (!fs.existsSync(input.src)) continue;  // 交给 runItem 报「输入图不存在」
       if (existingOutputOf({ basename: input.basename, cfg, dryRun })) continue;  // 会被 skip，不白花额度
+      if (getManualPrompt(path.basename(input.src))) continue;  // 这行有手填提示词 → 不调 Codex（不用预取）
       seen.add(it.key);
       todo.push({ item: it, input });
     }
@@ -519,7 +548,7 @@ registerTask({
     }
 
     // 出图要按账号轮询，所以探测必须在本函数返回前完成；它跟反推并行跑，不额外占时间。
-    batch.accounts = await probeAccounts();
+    batch.accounts = await probeAccounts(engine);
     engine?.note?.(`可用豆包账号 ${batch.accounts.length} 个`);
     return batch;
   },
@@ -555,8 +584,12 @@ registerTask({
     // 后面的继续在后台反推（见 beforeRun）。
     // 没命中（预取失败 / 演练 / 被跳过）就逐张反推兜底。
     const prefetch = preloaded?.prompts?.get(item.key) ?? null;
-    let prompt = typeof prefetch === 'string' ? prefetch : (prefetch ? await prefetch : null);
-    if (prompt) {
+    // 手填提示词优先级最高（这一行在页面上被改过）→ 直接用它出图，Codex 一次都不调。
+    const manualPrompt = getManualPrompt(path.basename(src));
+    let prompt = manualPrompt || (typeof prefetch === 'string' ? prefetch : (prefetch ? await prefetch : null));
+    if (manualPrompt) {
+      engine?.note?.(`用手填提示词（跳过 Codex）：${item.label}`);
+    } else if (prompt) {
       engine?.note?.(`用预取提示词（跳过重复反推）：${item.label}`);
     } else if (prefetch && preloaded?.aborted) {
       // 停止任务时反推被中止、没轮到的结算成 null：这里直接放弃，
@@ -590,31 +623,100 @@ registerTask({
     // 默认按轮询分给两个窗口：图1→账号1、图2→账号2、图3→账号1…
     // 设 DOUBAO_PARALLEL=0 可退回「全部走 acc1」。
     const parallel = process.env.DOUBAO_PARALLEL !== '0';
-    const accountId = parallel ? pickAccountByRoundRobin(preloaded?.accounts) : undefined;
-    const accountLabel = preloaded?.accounts?.find((a) => a.id === accountId)?.label ?? '默认账号';
-    engine?.note?.(`${item.label} → ${accountLabel}`);
 
     fs.mkdirSync(absOut, { recursive: true });
     const t0 = Date.now();
-    const r = await gen({
-      imagePath: src, imagePaths, prompt, outDir: absOut, basename,
-      ratio,
-      // 指定窗口：generateOne 的锁也是按账号分的，两个窗口互不阻塞
-      account: accountId,
-      onStep: (s) => engine?.note?.(`豆包（${accountLabel}）：${s}`),
-    });
+    // 通道返回形状不一：豆包是 { file }，火山方舟是 { files: [{ file }] }。两种都取不到时才退回磁盘查找 ——
+    // 且必须取**最新**那份：按 .jpg 优先找会拿到上一轮的旧 JPG，再把刚出的新 PNG 当旧文件删掉。
+    const newest = () => ['.png', '.jpg', '.jpeg', '.webp']
+      .map((e) => path.join(absOut, `${basename}${e}`))
+      .filter((p) => fs.existsSync(p))
+      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
+    const producedOf = (res) => {
+      const f = res?.file ?? res?.files?.[0]?.file ?? null;
+      // 只看通道**自己报的**文件：没报就是没出图（或通道形状又变了），
+      // 拿磁盘上「最新的一份」当成这次的产物去比比例，会把上一轮的旧图算进来。
+      return f ? path.resolve(f) : null;
+    };
+    // 额度用尽 → 立刻换号：该账号从本批可用池里剔除，这张图改派给下一个可用账号。
+    // 原来只能整张失败（重试是关掉的），而池子又不知道谁没额度，后面的图会继续被派过去空等到超时。
+    const genOnce = async (args) => {
+      try {
+        return await gen(args);
+      } catch (e) {
+        if (e?.code !== 'DOUBAO_QUOTA_EXHAUSTED') throw e;
+        const id = e.account ?? args.account;
+        const list = preloaded?.accounts;
+        if (Array.isArray(list)) {
+          const i = list.findIndex((x) => x.id === id);
+          if (i >= 0) list.splice(i, 1);
+        }
+        engine?.note?.(`${item.label}：账号「${e.label ?? id ?? '默认账号'}」今日额度已用完，已移出本批可用账号（剩 ${list?.length ?? 0} 个）`);
+        throw e;
+      }
+    };
+
+    let genArgs = null;
+    let r = null;
+    for (;;) {
+      const accountId = parallel ? pickAccountByRoundRobin(preloaded?.accounts) : undefined;
+      const accountLabel = preloaded?.accounts?.find((a) => a.id === accountId)?.label ?? '默认账号';
+      engine?.note?.(`${item.label} → ${accountLabel}`);
+      genArgs = {
+        imagePath: src, imagePaths, prompt, outDir: absOut, basename,
+        ratio,
+        // 指定窗口：generateOne 的锁也是按账号分的，两个窗口互不阻塞
+        account: accountId,
+        onStep: (s) => engine?.note?.(`豆包（${accountLabel}）：${s}`),
+      };
+      try {
+        r = await genOnce(genArgs);
+        break;
+      } catch (e) {
+        // 本批还有别的可用账号 → 这张直接改派过去（免费通道，重来不额外花钱；原本是整张失败）
+        if (e?.code === 'DOUBAO_QUOTA_EXHAUSTED' && (preloaded?.accounts?.length ?? 0) > 0) continue;
+        throw e;
+      }
+    }
+
+    // 出图比例只能靠「提示词末尾一个 N:N」传达，豆包**不保证听**：
+    // 2026-12-03 实测同一图同一段提示词 + 同一个 2:3：两次对、一次出 3:2、一次出 1:1。
+    // 所以出图后**量一下宽高**，不对就重出（免费通道，最多 CUTOUT_RATIO_RETRY 次，默认 2）。
+    // 注意：这不是把图裁成目标比例（那会切掉图案），而是让豆包重新按目标画幅出一张。
+    const wantRatio = parseRatio(ratio);
+    // 实测「末尾比例」大约只命中七成（2026-12-03：不点选择器 3 张里 2 张对），所以默认再给 3 次机会。
+    const maxRatioRetry = Math.max(0, Math.min(5, Number(process.env.CUTOUT_RATIO_RETRY ?? 3)));
+    let ratioRetried = 0;
+    let ratioNote = '';
+    if (wantRatio) {
+      for (;;) {
+        const produced = producedOf(r);
+        const size = produced ? await imageSizeOf(produced) : null;
+        if (!size) break;                                    // 没报文件/量不到尺寸就不折腾
+        const got = size.width / size.height;
+        const okNow = Math.abs(got - wantRatio) / wantRatio <= RATIO_TOL;
+        if (okNow) break;
+        if (ratioRetried >= maxRatioRetry) {
+          ratioNote = ` ｜ ⚠ 比例仍不对：要 ${ratio}，实际 ${size.width}×${size.height}`;
+          break;
+        }
+        if (engine?.isRunning?.() === false) break;           // 停止后不再起新的出图
+        ratioRetried += 1;
+        engine?.note?.(`比例不对（${size.width}×${size.height} ≠ ${ratio}），按 ${ratio} 重出第 ${ratioRetried} 次`);
+        r = await genOnce({
+          ...genArgs,
+          // 重出时把比例再说一遍，并放到最前面（模型对开头更敏感；末尾的比例尾巴依然在）
+          prompt: `必须严格输出 ${ratio} 画幅（宽高比就是 ${ratio}，不得改成其它比例）。${prompt}`,
+        });
+      }
+      if (ratioRetried) ratioNote = ratioNote || ` ｜ 比例重出 ${ratioRetried} 次后对上`;
+    }
     const ms = r?.ms ?? (Date.now() - t0);
 
     savePrompt(absOut, absPromptDir, basename, prompt);
 
     // 落盘后当场转 JPG95（老板 2026-11-28）：成功则产物是 <主干>.jpg、原 PNG 删掉；失败保留原图，不判失败
-    // 通道返回形状不一：豆包是 { file }，火山方舟是 { files: [{ file }] }。两种都取不到时才退回磁盘查找 ——
-    // 且必须取**最新**那份：按 .jpg 优先找会拿到上一轮的旧 JPG，再把刚出的新 PNG 当旧文件删掉。
     const reported = r?.file ?? r?.files?.[0]?.file ?? null;
-    const newest = () => ['.png', '.jpg', '.jpeg', '.webp']
-      .map((e) => path.join(absOut, `${basename}${e}`))
-      .filter((p) => fs.existsSync(p))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
     const rawFile = reported ? path.resolve(reported) : (newest() ?? path.join(absOut, `${basename}.png`));
     const fin = await finalizeOutput(rawFile);
     const outFile = fin.file;
@@ -660,6 +762,6 @@ registerTask({
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${ratioNote}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
   },
 });

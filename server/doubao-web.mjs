@@ -532,6 +532,56 @@ export async function doubaoStatus(account) {
 }
 
 /** 截图（排障用：卡住时把现场留下，比「失败了」三个字有用） */
+/**
+ * 页面文案里代表「这个账号今天出不了图」的提示（只收实测见过的原文）。
+ *
+ * 为什么要它：额度用尽时页面不报错、事件也不变，只是**不出图** —— 原来的等待循环只盯
+ * `/rc_gen_image/` 的图，于是每张都干等到出图超时（300s）才判失败，一个没额度的账号
+ * 能把整批拖成一场空等。识别到文案就立刻失败，由调用方把账号移出轮询池。
+ */
+export const QUOTA_HINTS = Object.freeze([
+  '今日图片生成免费额度已用完',
+  '开通订阅畅享更多额度',
+  '额度已用完',
+]);
+
+/** 在一段页面正文里找额度提示；没有 → null */
+export function quotaHitOf(text) {
+  const s = String(text ?? '');
+  for (const h of QUOTA_HINTS) if (s.includes(h)) return h;
+  return null;
+}
+
+/** 额度用尽 → 带 code 的错误：调用方靠这个 code 把账号移出轮询池，而不是当成普通超时 */
+export function quotaErrorOf(label, hit, accountId) {
+  const e = new Error(`豆包账号「${label ?? accountId ?? '默认账号'}」今日图片生成额度已用完${hit ? `（页面提示：${hit}）` : ''}`);
+  e.code = 'DOUBAO_QUOTA_EXHAUSTED';
+  e.account = accountId ?? null;
+  e.label = label ?? null;
+  return e;
+}
+
+/**
+ * 只读探一次额度：连上已有窗口读页面正文，不发消息、不点按钮。
+ * 窗口没开 → closed；读不到正文 → unknown（**不**当成没额度，避免误伤可用账号）。
+ * @returns {Promise<{account:string,label:string,state:'ok'|'exhausted'|'closed'|'unknown',hit?:string}>}
+ */
+export async function probeQuota(account) {
+  const a = resolveDoubaoAccount(account);
+  const base = { account: a.id, label: a.label };
+  if (!(await cdpAlive(a))) return { ...base, state: 'closed' };
+  const { evaluate, close } = await connect(a);
+  try {
+    const body = await evaluate("document.body ? document.body.innerText : ''");
+    const hit = quotaHitOf(body);
+    return hit ? { ...base, state: 'exhausted', hit } : { ...base, state: 'ok' };
+  } catch (e) {
+    return { ...base, state: 'unknown', error: String(e?.message ?? e).slice(0, 120) };
+  } finally {
+    close();
+  }
+}
+
 export async function screenshot({ outFile, account } = {}) {
   const { send, close } = await connect(account);
   try {
@@ -1049,6 +1099,13 @@ async function generateOneInner({
   //   · 选择器=自动 + 提示词末尾「，比例」→ 2:3=1280x1920 / 9:16=1152x2048 / 3:2=1920x1280 /
   //     1:1=1536x1536 / 1:2=1088x2176，五种全对。
   // 所以只走一条路：选择器自动 + 提示词补比例。别再点选择器 —— 它既不可靠，还会和提示词打架。
+  // 2026-12-03 复测（同一张盖毯、同一段提示词、目标 2:3）：
+  //   · 点选择器 + 提示词尾巴 → 连出 3 张全错（3:2、1:1、3:2）；
+  //   · 不点选择器、只用提示词尾巴 → 3 张里 2 张对（1280x1920）。
+  // 与 2026-11-23 的结论一致：**选择器会跟提示词打架**。
+  // 所以默认只走一条路：选择器不动 + 提示词末尾补比例；
+  // 真的需要再试选择器时设 DOUBAO_RATIO_PICKER=on（保留下面的实现便于以后复测）。
+  const usePicker = process.env.DOUBAO_RATIO_PICKER === 'on';
   const pickerRatio = ratio;
   const promptText = ratio && ratio !== '自动' ? withRatioTail(prompt, ratio) : String(prompt);
 
@@ -1094,11 +1151,13 @@ async function generateOneInner({
       throw new Error('切不到图像生成模式（点了技能按钮后比例按钮仍未出现；锚点：' + await evaluate(listTestIds) + '）');
     }
 
-    // 出图比例：放在上传之前设 —— 失败了立刻收手，不用白传一张图、白等一次生成。
-    // 传 '自动' 或空串表示不干预（豆包自己决定）。
-    if (ratio && ratio !== '自动') {
-      step(`设出图比例：${ratio}（选择器=自动，比例写在提示词末尾）`);
+    // 出图比例：默认**只靠提示词末尾的「，比例」**，选择器保持页面默认（不点）。
+    // DOUBAO_RATIO_PICKER=on 才点选择器 —— 实测点了反而更不准（见上面 promptText 那段）。
+    if (usePicker && ratio && ratio !== '自动') {
+      step(`设出图比例：${ratio}（点选择器，DOUBAO_RATIO_PICKER=on）`);
       await selectRatio(send, evaluate, pickerRatio);
+    } else if (ratio && ratio !== '自动') {
+      step(`出图比例：${ratio}（写在提示词末尾，不动选择器）`);
     }
 
     // 上传参考图：直接给隐藏的 file input 设文件（比拦文件选择框少一层不确定）。
@@ -1185,6 +1244,12 @@ async function generateOneInner({
       pick = (full.length ? full : urls).at(-1) ?? null;
       if (pick && pick.indexOf('qvalue') < 0) break;
       if (pick && Date.now() - startedAt > timeoutMs * 0.6) break;
+      // 没图可拿 → 先看是不是额度用尽：命中就立刻失败，不必等满 300s（原来这段是纯空等）
+      const quotaHit = quotaHitOf(await evaluate("document.body ? document.body.innerText : ''"));
+      if (quotaHit) {
+        const acct = resolveDoubaoAccount(account);
+        throw quotaErrorOf(acct.label, quotaHit, acct.id);
+      }
     }
     if (!pick) {
       let shot = null;
