@@ -116,6 +116,28 @@ export async function finalizeOutput(file) {
 }
 
 /**
+ * 读图片尺寸（只取宽高，不解全图）：出图后要靠它校验「出图比例到底对不对」。
+ * PNG 直接读 IHDR（不依赖 sharp）；其余格式走 sharp metadata；拿不到 → null。
+ * @returns {Promise<{width:number, height:number}|null>}
+ */
+export async function imageSizeOf(file) {
+  const abs = path.resolve(String(file ?? ''));
+  if (!fs.existsSync(abs)) return null;
+  try {
+    const buf = fs.readFileSync(abs);
+    // PNG：头部 8 字节签名 + IHDR（宽高在 16..24，大端）
+    if (buf.length > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (sharpLib) {
+      const m = await sharpLib(buf).metadata();
+      if (m?.width && m?.height) return { width: m.width, height: m.height };
+    }
+  } catch { /* 拿不到就当没有：调用方不因此判失败 */ }
+  return null;
+}
+
+/**
  * 产物解码成 RGBA（自检用）：PNG 走自带解码器（不依赖 sharp），其他格式走 sharp。
  * @returns {Promise<{width:number, height:number, rgba:Buffer, hasAlpha:boolean}>}
  */

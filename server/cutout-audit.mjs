@@ -24,7 +24,7 @@ export const AUDIT_FILE = process.env.CUTOUT_AUDIT_FILE
   : path.resolve('data', 'cutout', 'audit.json');
 
 /** 比例容差：既放过固定像素档的取整误差，又不放过 2:3↔3:2 这种真错 */
-const RATIO_TOL = 0.015;
+export const RATIO_TOL = 0.015;
 /** 边框环宽（像素），只用于记录参考信息 */
 const BORDER_PX = 2;
 const ALPHA_OPAQUE = 32;
@@ -35,7 +35,8 @@ const BLANK_RATIO = 0.995;
  *  它的**比例是对的**，只查比例会放过去，但拿去印刷会糊。 */
 const MIN_SHORT_SIDE = Number(process.env.CUTOUT_MIN_SHORT_SIDE) || 800;
 
-const parseRatio = (r) => {
+/** '2:3' → 0.667；'自动'/空/非比例串 → null（调用方据此跳过比例相关逻辑） */
+export const parseRatio = (r) => {
   const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(r ?? '').trim());
   return m ? Number(m[1]) / Number(m[2]) : null;
 };

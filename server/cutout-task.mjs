@@ -41,6 +41,7 @@ import { auditOutput, recordAudit, parseRatio, RATIO_TOL } from './cutout-audit.
 import { listDoubaoAccounts, doubaoStatus, probeQuota } from './doubao-web.mjs';
 import { finalizeOutput, outputFileFor, outputNameIn, imageSizeOf } from './cutout-output.mjs';
 import { applyBleed, dropNobleed, isBleedOn } from './cutout-bleed.mjs';
+import { squareCorners, dropCornerBak, isSquareOn } from './cutout-square.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { getManualPrompt } from './cutout-manual-prompt.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
@@ -707,7 +708,19 @@ registerTask({
     const rawFile = reported ? path.resolve(reported) : (newest() ?? path.join(absOut, `${basename}.png`));
     const fin = await finalizeOutput(rawFile);
     const outFile = fin.file;
-    const bytes = fin.converted ? fin.bytesAfter : (r?.bytes ?? (fs.existsSync(outFile) ? fs.statSync(outFile).size : null));
+    // 新图出来了：上一张的补角备份作废（否则会从上一张的备份重算）
+    dropCornerBak(absOut, basename);
+    // 补直角：豆包不听「四个角必须是 90 度直角」，只能在这里把四角的背景色填成主体色
+    let squareNote = '';
+    if (isSquareOn()) {
+      try {
+        const sq = await squareCorners(outFile);
+        squareNote = sq.changed ? ` ｜ ${sq.message}` : '';
+      } catch (e) {
+        squareNote = ` ｜ ⚠ 补角没跑成：${String(e?.message ?? e)}`;
+      }
+    }
+    const bytes = fs.existsSync(outFile) ? fs.statSync(outFile).size : (fin.converted ? fin.bytesAfter : r?.bytes ?? null);
     const jpegNote = fin.converted || /失败/.test(fin.note) ? ` ｜ ${fin.note}` : '';
     // 新图出来了：上一张的加宽前原图作废（否则取消勾选会还原成旧图）
     dropNobleed(absOut, basename);
@@ -749,6 +762,6 @@ registerTask({
         pushNote = ' ｜ ⚠ 淘金回填没跑成：' + String(e?.message ?? e);
       }
     }
-    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${ratioNote}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
+    return { ok: true, message: `已出图（${channel}）${size}${Math.round(ms / 1000)}s → ${rel(finalFile)}${squareNote}${ratioNote}${jpegNote}${bleedNote}${auditNote}${pushNote}` };
   },
 });

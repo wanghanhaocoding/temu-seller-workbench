@@ -58,6 +58,19 @@
   <hr />
 
   <div class="row">
+    <label>按 SPU 下架（批量粘贴：空格 / 换行 / 逗号分隔）</label>
+  </div>
+  <div class="row">
+    <textarea id="spuInput" rows="3" placeholder="例如：601099001 601099002 或一行一个"></textarea>
+  </div>
+  <div class="row">
+    <button id="querySpu">查询这些 SPU 的在售 SKC</button>
+    <span id="spuInfo" class="muted">查到的会替换下方列表并自动勾选</span>
+  </div>
+
+  <hr />
+
+  <div class="row">
     <label>关键词 <input type="text" id="kw" placeholder="商品名包含" /></label>
     <label>类目 <select id="cat" style="width:130px"></select></label>
     <label>申报价≤ <input type="number" id="pmax" min="0" step="0.01" placeholder="元" /></label>
@@ -100,11 +113,6 @@
   <div class="row">
     <button id="dry">演练：预览将下架什么</button>
     <button id="real" class="danger">真下架</button>
-  </div>
-  <div class="row" id="confirmRow" style="display:none">
-    <label>确认口令</label>
-    <input type="text" id="confirmWord" placeholder="输入 DELIST" style="width:120px" />
-    <span class="muted">下架不可逆，且再次上架成功率会下降</span>
   </div>
 
   <div id="out"></div>

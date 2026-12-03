@@ -5,14 +5,15 @@
  *   node scripts/verify-delist-assistant.mjs
  *
  * 覆盖 lib.mjs（纯逻辑层）：
- *   T1 常量与工具口径一致（六档原因 / 确认口令 / 上限 / 限速 / 在售档位）
+ *   T1 常量与工具口径一致（六档原因 / 单次上限 / 限速 / 在售档位）
  *   T2 筛选（关键词 / 申报价上限（元→分）/ 销量上限 / 非法值按不限）
  *   T3 SPU 聚合（SKC 行 → 按 productId；只留在售；脏行跳过；无在售则丢弃）
  *   T4 下架报文构造（形状逐字对齐 temu-client#offlineProducts；非法入参抛错）
- *   T5 四道门禁（空选 / 超上限 / 口令错 / 原因类型越界）逐一触发与放行
+ *   T5 三道门禁（空选 / 超上限 / 原因类型越界）逐一触发与放行
  *   T6 结果判定（allOk 语义 / 缺项不当成功 / 逐 SKC 映射）
  *   T7 分批与演练预览
  *   T8 源码级契约：popup 的注入函数必须自包含（不能闭包捕获模块变量）
+ *   T9 按 SPU 批量查询（粘贴解析 / 切块 / 命中与未命中区分 / 页面接线）
  */
 
 import fs from 'node:fs';
@@ -29,7 +30,7 @@ const ok = (label, cond, extra = '') => {
 const throws = (fn) => { try { fn(); return false; } catch { return true; } };
 
 const {
-  OFF_SALE_REASONS, SKC_ON_SALE, CONFIRM_WORD, REAL_MAX, BATCH_SIZE, BATCH_GAP_MS,
+  OFF_SALE_REASONS, SKC_ON_SALE, REAL_MAX, BATCH_SIZE, BATCH_GAP_MS,
   PAGE_SIZE, RELIST_WARNING,
   DEFAULT_LOAD_LIMIT, LOAD_LIMIT_MAX, ITEM_DELAY_MS,
   THROTTLE_MAX_ATTEMPTS, THROTTLE_STRIKE_LIMIT, THROTTLE_PAUSE_MS, THROTTLE_ABORT_AFTER_ITEMS,
@@ -37,6 +38,7 @@ const {
   guardRealRun, reasonLabel, judgeOfflineResult, dryRunPreview,
   normalizeLoadLimit, shouldStopPaging, countProducts, distinctCategories,
   isThrottleMessage, isThrottleResponse, throttleWaitMs, normalizeItemDelay,
+  SPU_QUERY_CHUNK, SPU_QUERY_MAX, parseSpuList, chunkList, summarizeSpuQuery,
 } = await import('../extension/delist-assistant/lib.mjs');
 
 /* ── T1 常量与工具口径一致 ─────────────────────────────────────────────── */
@@ -46,7 +48,6 @@ ok('六档下架原因，值与工具 OFFLINE_REASONS 逐字一致',
     [2001, '亏损下架'], [2002, '业务调整下架'], [2003, '经营、库存策略下架'],
     [2004, '节假日原因下架'], [2005, '物流问题下架'], [2006, '测款失败下架'],
   ]));
-ok('确认口令 = DELIST（与工具 confirm 口径一致）', CONFIRM_WORD === 'DELIST');
 ok('单次上限 100（挡住一次点掉几百个）', REAL_MAX === 100);
 ok('在售档位 skcTopStatus=100', SKC_ON_SALE === 100);
 ok('每批 10 个 SPU', BATCH_SIZE === 10);
@@ -219,23 +220,21 @@ ok('productId 非法 → 抛错', throws(() => buildOfflinePayload({ productId: 
 ok('无 skcId → 抛错（不发出空报文）', throws(() => buildOfflinePayload({ productId: 1, skcIds: [] })));
 
 /* ── T5 四道门禁 ───────────────────────────────────────────────────────── */
-console.log('\n=== T5 真下架门禁 ===');
+console.log('\n=== T5 真下架门禁（三道）===');
 const sel2 = SPUS.slice(0, 2);
-ok('空选 → 拦', guardRealRun({ selected: [], confirmWord: 'DELIST', offSaleType: 2001 }).ok === false);
+ok('空选 → 拦', guardRealRun({ selected: [], offSaleType: 2001 }).ok === false);
 ok('超单次上限 → 拦', (() => {
   const many = Array.from({ length: REAL_MAX + 1 }, (_, i) => ({ productId: i + 1 }));
-  const r = guardRealRun({ selected: many, confirmWord: 'DELIST', offSaleType: 2001 });
+  const r = guardRealRun({ selected: many, offSaleType: 2001 });
   return r.ok === false && /最多下架 100/.test(r.reason);
 })());
 ok('恰好等于上限 → 放行', guardRealRun({
-  selected: Array.from({ length: REAL_MAX }, (_, i) => ({ productId: i + 1 })), confirmWord: 'DELIST', offSaleType: 2001,
+  selected: Array.from({ length: REAL_MAX }, (_, i) => ({ productId: i + 1 })), offSaleType: 2001,
 }).ok === true);
-ok('口令错 → 拦', guardRealRun({ selected: sel2, confirmWord: 'delist', offSaleType: 2001 }).ok === false);
-ok('口令空 → 拦', guardRealRun({ selected: sel2, confirmWord: '', offSaleType: 2001 }).ok === false);
-ok('口令正确 → 放行', guardRealRun({ selected: sel2, confirmWord: 'DELIST', offSaleType: 2001 }).ok === true);
-ok('原因类型越界 → 拦（说明前端口径漂了）', guardRealRun({ selected: sel2, confirmWord: 'DELIST', offSaleType: 9999 }).ok === false);
-ok('六档每一档都放行', OFF_SALE_REASONS.every((r) => guardRealRun({ selected: sel2, confirmWord: 'DELIST', offSaleType: r.value }).ok));
-ok('放行时带回数量', guardRealRun({ selected: sel2, confirmWord: 'DELIST', offSaleType: 2001 }).count === 2);
+ok('不需确认口令：有勾选 + 合法原因直接放行', guardRealRun({ selected: sel2, offSaleType: 2001 }).ok === true);
+ok('原因类型越界 → 拦（说明前端口径漂了）', guardRealRun({ selected: sel2, offSaleType: 9999 }).ok === false);
+ok('六档每一档都放行', OFF_SALE_REASONS.every((r) => guardRealRun({ selected: sel2, offSaleType: r.value }).ok));
+ok('放行时带回数量', guardRealRun({ selected: sel2, offSaleType: 2001 }).count === 2);
 
 /* ── T6 结果判定 ───────────────────────────────────────────────────────── */
 console.log('\n=== T6 结果判定（allOk 语义）===');
@@ -300,7 +299,9 @@ ok('项间隔输入框存在且有默认值',
   /id="itemDelay"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.html'), 'utf8'))
   && popupSrc.includes("$('itemDelay').value = String(ITEM_DELAY_MS)"));
 ok('真下架前必须过 guardRealRun', /const gate = guardRealRun/.test(popupSrc) && /if \(!gate\.ok\) return showError/.test(popupSrc));
-ok('确认口令输入框默认隐藏（点了真下架才显形）', /id="confirmRow" style="display:none"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.html'), 'utf8')));
+ok('确认口令已去掉：界面无口令输入框', !/id="confirmWord"/.test(fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.html'), 'utf8')));
+ok('「真下架」按钮直接接 realRun（不再先显形口令行）',
+  /\$\('real'\)\.addEventListener\('click', realRun\);/.test(popupSrc) && !/confirmRow/.test(popupSrc));
 ok('加载个数框存在且有默认值', (() => {
   const html = fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.html'), 'utf8');
   return /id="loadLimit"/.test(html) && /\$\('loadLimit'\)\.value = String\(DEFAULT_LOAD_LIMIT\)/.test(popupSrc);
@@ -313,6 +314,69 @@ ok('manifest 只申请 scripting/tabs/activeTab + *.temu.com', (() => {
     && JSON.stringify(m.host_permissions) === JSON.stringify(['*://*.temu.com/*'])
     && m.manifest_version === 3;
 })());
+
+/* ── T9 按 SPU 批量查询 ─────────────────────────────────────────────────── */
+console.log('\n=== T9 按 SPU 批量查询 ===');
+// 空格分隔是主场景：卖家后台商品列表的搜索框就是「一个 SPU 一个空格」批量查
+ok('空格分隔', parseSpuList('601099001 601099002').ids.join(',') === '601099001,601099002');
+ok('换行分隔（表格里一列粘进来）', parseSpuList('601099001\n601099002\r\n601099003').ids.join(',') === '601099001,601099002,601099003');
+ok('逗号/顿号/分号分隔也认', parseSpuList('11,22，33、44;55；66').ids.join(',') === '11,22,33,44,55,66');
+ok('混合分隔符 + 多余空白', parseSpuList('  11\t 22 ,\n\n33  ').ids.join(',') === '11,22,33');
+ok('重复按首次出现去重且保序', parseSpuList('22 11 22 33 11').ids.join(',') === '22,11,33');
+ok('全角空格也算空白', parseSpuList('11\u300022').ids.join(',') === '11,22');
+ok('非数字片段进 invalid（不静默丢）', (() => {
+  const r = parseSpuList('11 abc 22 0 -33 12.5 99999999999999999999');
+  return r.ids.join(',') === '11,22' && r.invalid.join(',') === 'abc,0,-33,12.5,99999999999999999999';
+})());
+ok('空文本 / null / 非字符串不炸且无 id', (() => {
+  const a = parseSpuList('');
+  const b = parseSpuList(null);
+  return a.ids.length === 0 && a.invalid.length === 0 && b.ids.length === 0;
+})());
+ok('前后带空格的单个 SPU 也认', parseSpuList(' 601099001 ').ids.join(',') === '601099001');
+ok('切块按固定大小', chunkList([1, 2, 3, 4, 5], 2).map((c) => c.join('-')).join('|') === '1-2|3-4|5');
+ok('切块：空输入 → 空', chunkList([], 10).length === 0 && chunkList(null, 10).length === 0);
+ok('切块：size 非法按 1（不产生空洞块）', chunkList([1, 2], 0).length === 2 && chunkList([1, 2], 'x').length === 2);
+// 按 productIds 翻页时同一行可能重叠返回；重复 skcId 进报文 = 同一个 SKC 被请求两次
+ok('重叠行不会让 skcId 重复入报文', (() => {
+  const dup = groupByProduct([
+    { productId: 9, productSkcId: 91, skcTopStatus: 100 },
+    { productId: 9, productSkcId: 91, skcTopStatus: 100 },
+    { productId: 9, productSkcId: 92, skcTopStatus: 100 },
+  ]);
+  return dup.length === 1 && dup[0].onSaleSkcIds.join(',') === '91,92';
+})());
+ok('chunkSpus 就是 chunkList（口径只有一处）',
+  chunkSpus([1, 2, 3], 2).map((c) => c.join('-')).join('|') === chunkList([1, 2, 3], 2).map((c) => c.join('-')).join('|'));
+ok('单块上限 100 个 productIds（与 suit-property/open-jit 同一经验值）', SPU_QUERY_CHUNK === 100);
+ok('单批最多查 500 个（超出明确提示，不静默截断）', SPU_QUERY_MAX === 500);
+const Q = summarizeSpuQuery({ requested: [1, 2, 3, 4], found: [1, 3], seen: [1, 3, 4] });
+ok('命中 / 查不到 / 无在售 SKC 三类分开',
+  Q.found.join(',') === '1,3' && Q.missing.join(',') === '2' && Q.noOnSale.join(',') === '4');
+ok('全部命中时两类都为空', (() => {
+  const r = summarizeSpuQuery({ requested: [7], found: [7], seen: [7] });
+  return r.missing.length === 0 && r.noOnSale.length === 0;
+})());
+ok('空输入不炸', (() => {
+  const r = summarizeSpuQuery({});
+  return r.found.length === 0 && r.missing.length === 0 && r.noOnSale.length === 0;
+})());
+
+// 页面接线：按 SPU 查询确实走 productIds 过滤，且自动勾选、清掉列表筛选
+const htmlSrc = fs.readFileSync(path.join(ROOT, 'extension', 'delist-assistant', 'popup.html'), 'utf8');
+ok('界面有 SPU 输入框与查询按钮', /id="spuInput"/.test(htmlSrc) && /id="querySpu"/.test(htmlSrc));
+ok('查询走 skc/pageQuery + productIds 过滤（不用逐条详情）',
+  /product\/skc\/pageQuery',\s*\{ page, pageSize: PAGE_SIZE, productIds: chunk \}/.test(popupSrc));
+ok('页满会翻页（一个 SPU 多行 SKC 不漏）', popupSrc.includes('if (items.length < PAGE_SIZE) break;')
+  && popupSrc.includes('SPU_QUERY_MAX_PAGES'));
+ok('查到后自动全勾选', /for \(const s of allSpus\) checked\.add\(s\.productId\);/.test(popupSrc));
+ok('查到后清掉列表筛选（否则刚查到的会被筛没）',
+  /for \(const id of \['kw', 'pmax', 'smax'\]\) \$\(id\)\.value = '';/.test(popupSrc));
+ok('只取请求集合里的行（productIds 是过滤，仍不信任多余行）', popupSrc.includes('const want = new Set(targets);'));
+ok('未命中/无在售/非法片段都回报给用户', popupSrc.includes('接口查不到 ${missing.length} 个 SPU')
+  && popupSrc.includes('已无在售 SKC（已下架过）') && popupSrc.includes('不是 SPU，已跳过'));
+ok('真下架仍必须过 guardRealRun（按 SPU 查询不绕过门禁）', /const gate = guardRealRun/.test(popupSrc));
+ok('演练就提示超上限（不让人演练完才发现会被拦）', popupSrc.includes('超单次上限 ${REAL_MAX} —— 真下架会被拦'));
 
 console.log(`\n${bad === 0 ? 'OK delist-assistant 全部断言通过' : `FAIL delist-assistant：${bad} 条断言未通过`}`);
 process.exit(bad === 0 ? 0 : 1);

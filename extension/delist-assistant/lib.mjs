@@ -28,9 +28,6 @@ export const OFF_SALE_REASONS = [
 /** 在售档位（skcTopStatus=100；与 server/product-sync-core.mjs 的 SALE_STATUS 对齐） */
 export const SKC_ON_SALE = 100;
 
-/** 真下架必须输入这个确认口令（防手滑） */
-export const CONFIRM_WORD = 'DELIST';
-
 /** 单次真下架的 SPU 上限（挡住「一次点掉几百个」） */
 export const REAL_MAX = 100;
 
@@ -223,6 +220,9 @@ export const SKU_REVIEW_INVALID = 3;
  */
 export function groupByProduct(rows) {
   const map = new Map();
+  // 同一 skcId 可能因分页重叠出现两次（按 productIds 查询翻页时尤为可能）——
+  // 重复的 skcId 进报文会让同一个 SKC 被请求两次（结果也是两条），必须去重
+  const skcSeen = new Map();
   for (const r of rows ?? []) {
     const productId = Number(r.productId ?? r.product_id);
     if (!Number.isFinite(productId) || productId <= 0) continue;   // 脏行跳过，不猜
@@ -244,7 +244,11 @@ export function groupByProduct(rows) {
       };
       map.set(productId, g);
     }
-    if (Number.isFinite(skcId) && onSale) g.onSaleSkcIds.push(skcId);
+    if (Number.isFinite(skcId) && onSale) {
+      let ids = skcSeen.get(productId);
+      if (!ids) { ids = new Set(); skcSeen.set(productId, ids); }
+      if (!ids.has(skcId)) { ids.add(skcId); g.onSaleSkcIds.push(skcId); }
+    }
     g.skuCount += 1;
     // 申报价区间：只收未作废规格的 supplierPrice（口径同 product-db#validPriceRangeOf）
     for (const s of r.productSkuSummaries ?? []) {
@@ -264,6 +268,82 @@ export function distinctCategories(spus) {
   const s = new Set();
   for (const p of spus ?? []) if (p.category) s.add(p.category);
   return [...s].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+}
+
+/* ── 按 SPU 直接查询（批量粘贴） ────────────────────────────────────────── */
+
+/**
+ * 一次 `skc/pageQuery` 带多少个 `productIds`。
+ * 与 `server/suit-property-task.mjs#IDS_PER_QUERY`、`server/open-jit-task.mjs` 取同一个经验值。
+ */
+export const SPU_QUERY_CHUNK = 100;
+
+/**
+ * 一次最多查多少个 SPU。
+ * 查询本身比下架便宜，但粘一万个会变成 100 次请求、几十秒，还可能自己被限流；
+ * 而真下架单次只放行 REAL_MAX(100) 个，所以 500 已经足够「先查清楚再分批点」。
+ * 超出部分不查，并明确告诉用户还有多少没查（绝不静默截断）。
+ */
+export const SPU_QUERY_MAX = 500;
+
+/**
+ * 解析粘贴的 SPU 文本 → `{ ids, invalid }`。
+ *
+ * 分隔符：空白（空格 / Tab / 换行）与逗号（中英文）、分号、顿号。
+ * 为什么允许空格分隔：卖家后台商品列表的搜索框就是「一个 SPU 一个空格」地批量查，
+ * 用户会照着那个习惯粘过来，插件必须认。
+ *
+ * 重复的按首次出现去重（保留粘贴顺序，用户能一行行对上自己的清单）；
+ * 非法片段**不静默丢弃**，回给调用方展示 —— 少下一个和多下一个都是事故。
+ */
+export function parseSpuList(text) {
+  const ids = [];
+  const invalid = [];
+  const seen = new Set();
+  for (const raw of String(text ?? '').split(/[\s,，、;；]+/)) {
+    const t = raw.trim();
+    if (!t) continue;
+    if (!/^\d+$/.test(t)) { invalid.push(t); continue; }
+    const n = Number(t);
+    // 超出安全整数（粘贴了别的长数字）也当非法：转成 number 就丢了精度，不能拿它去下架
+    if (!Number.isSafeInteger(n) || n <= 0) { invalid.push(t); continue; }
+    if (seen.has(n)) continue;
+    seen.add(n);
+    ids.push(n);
+  }
+  return { ids, invalid };
+}
+
+/** 按固定大小切块（通用）。空输入 → 空数组，size 非法按 1 处理，不产生空洞块 */
+export function chunkList(list, size) {
+  const out = [];
+  const arr = list ?? [];
+  const n = Math.max(1, Math.floor(Number(size)) || 1);
+  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+  return out;
+}
+
+/**
+ * 按 SPU 查询之后的对账：哪些命中、哪些接口根本没有、哪些查到了但没有在售 SKC。
+ *
+ * 三种结果必须分开说，因为它们对应三种完全不同的处置：
+ *   missing   → SPU 输错 / 不是这家店 / 已彻底删除（重新核对 id）
+ *   noOnSale  → 查得到但这个 SPU 已经没有在售 SKC（已经下架过了，不用再点）
+ *   found     → 可以真下架
+ * 把后两者混成一句「没找到」，用户会反复重试一个已经下架完的商品。
+ */
+export function summarizeSpuQuery({ requested, found, seen }) {
+  const foundSet = new Set((found ?? []).map(Number));
+  const seenSet = new Set((seen ?? []).map(Number));
+  const missing = [];
+  const noOnSale = [];
+  for (const id of requested ?? []) {
+    const n = Number(id);
+    if (foundSet.has(n)) continue;
+    if (seenSet.has(n)) noOnSale.push(n);
+    else missing.push(n);
+  }
+  return { found: (found ?? []).map(Number), missing, noOnSale };
 }
 
 /* ── 下架报文 ──────────────────────────────────────────────────────────── */
@@ -291,10 +371,7 @@ export function buildOfflinePayload({ productId, skcIds, offSaleType = 2001, rea
 
 /** 按 SPU 拆成一批批（限速 + 单次上限用） */
 export function chunkSpus(spus, size = BATCH_SIZE) {
-  const out = [];
-  const list = spus ?? [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
+  return chunkList(spus, size);
 }
 
 /* ── 安全判定 ──────────────────────────────────────────────────────────── */
@@ -302,19 +379,18 @@ export function chunkSpus(spus, size = BATCH_SIZE) {
 /**
  * 真下架前的门禁。返回 {ok, reason}，ok=false 时**绝不发请求**。
  *
- * 四道闸门，对应四种真实的误操作：
+ * 三道闸门，对应三种真实的误操作：
  *   ① 没选商品              → 空跑
  *   ② 超单次上限            → 一次点掉几百个，想停停不下来
- *   ③ 确认口令不对          → 手滑点到「真下架」
- *   ④ 原因类型不在六档里     → 接口会拒，且说明前端口径漂了
+ *   ③ 原因类型不在六档里     → 接口会拒，且说明前端口径漂了
+ *
+ * （原本还有一道「输入确认口令」，按使用者要求已去掉：演练按钮依然独立存在，
+ * 且真下架仍受单次上限与限速约束。）
  */
-export function guardRealRun({ selected, confirmWord, offSaleType, max = REAL_MAX }) {
+export function guardRealRun({ selected, offSaleType, max = REAL_MAX }) {
   const n = (selected ?? []).length;
   if (n === 0) return { ok: false, reason: '还没勾选任何商品' };
   if (n > max) return { ok: false, reason: `一次最多下架 ${max} 个 SPU，当前勾了 ${n} 个（请分批）` };
-  if (String(confirmWord ?? '').trim() !== CONFIRM_WORD) {
-    return { ok: false, reason: `请先输入确认口令 ${CONFIRM_WORD}（防手滑）` };
-  }
   if (!OFF_SALE_REASONS.some((r) => r.value === Number(offSaleType))) {
     return { ok: false, reason: `下架原因类型不在六档之内：${offSaleType}` };
   }

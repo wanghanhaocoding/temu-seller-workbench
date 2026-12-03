@@ -215,6 +215,87 @@
   }
   const usable = (b) => b && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !/disabled/i.test(b.className);
 
+  /* ── 上传途中弹出的确认框：自动点确认 ─────────────────────────────────
+   * 典型例子：这一格之前传过图，或同一张素材已在别的规格用过时，平台会弹一个
+   * 「是否继续/替换」的确认框。弹窗在等图流里，不点它就卡住，所以上传期间自动点。
+   * 安全边界：
+   *   · 只在「粘贴上传」流程进行中才点（autoConfirmOn），平时一律不碰；
+   *   · 绝不点素材中心弹窗自己的「确认」（那是选完图才该点的按钮）；
+   *   · 只点文本在白名单里、且没禁用的按钮（确定/确认/继续/替换/是/覆盖）。
+   */
+  let autoConfirmOn = false;
+  let autoConfirmTimer = 0;
+  const CONFIRM_WORDS = /^(确定|确认|继续|继续上传|替换|是|同意|覆盖|好的|允许|使用已有|应用|我知道了|我已知晓|仍要上传|继续应用)$/;
+  const CANCEL_WORDS = /^(取消|关闭|否|暂不|跳过|放弃|稍后|不用了)$/;
+  const DIALOG_SEL = '.ant-modal-confirm, .ant-popconfirm, [role=dialog], [role=alertdialog], .ant-modal, [class*=dialog], [class*=Dialog], [class*=modal], [class*=Modal], [class*=MDL_], [class*=PP_]';
+
+  const seenDialogs = new Set();
+
+  /** 当前可见的弹窗容器，由内到外（先看最内层那个，避免点到外层弹窗的按钮） */
+  function dialogScopes() {
+    const all = [...document.querySelectorAll(DIALOG_SEL)].filter(visible);
+    return all.sort((a, b) => {
+      if (a === b) return 0;
+      if (a.contains(b)) return 1;      // a 包着 b → b 优先
+      if (b.contains(a)) return -1;
+      return a.getBoundingClientRect().width - b.getBoundingClientRect().width; // 小的（更内层）优先
+    });
+  }
+
+  /**
+   * 找一个该自动点的按钮。
+   * 素材中心弹窗**内部**弹出的确认框也要点（那个才是挡流程的），只避开素材中心自己那个 footer 的「确认」。
+   */
+  function findAutoConfirm() {
+    const main = getModal()?.modal || null;
+    const mainConfirm = confirmButton(main);
+    for (const scope of dialogScopes()) {
+      if (main && scope === main) continue;
+      for (const b of scope.querySelectorAll('button')) {
+        if (b === mainConfirm || (mainConfirm && mainConfirm.contains(b))) continue;
+        if (!visible(b) || !usable(b)) continue;
+        const t = norm(b.textContent);
+        if (!t || CANCEL_WORDS.test(t)) continue;
+        const primary = /primary|danger/i.test(String(b.className));
+        if (!primary && !CONFIRM_WORDS.test(t)) continue;
+        return { btn: b, text: t, scope };
+      }
+    }
+    return null;
+  }
+
+  /** 把看到的弹窗按钮记一次控制台（自测/排查用：没自动点时看看到底是什么文案） */
+  function logDialogsOnce() {
+    for (const scope of dialogScopes()) {
+      const labels = [...scope.querySelectorAll('button')].filter(visible).map((b) => norm(b.textContent)).filter(Boolean);
+      if (!labels.length) continue;
+      const key = norm(scope.textContent).slice(0, 120) + ' ## ' + labels.join('/');
+      if (seenDialogs.has(key)) continue;
+      seenDialogs.add(key);
+      log('看到弹窗：' + norm(scope.textContent).slice(0, 150) + ' ｜按钮：' + labels.join(' / '));
+    }
+  }
+
+  function tickAutoConfirm() {
+    if (!autoConfirmOn) return;
+    logDialogsOnce();
+    const hit = findAutoConfirm();
+    if (!hit) return;
+    const label = norm(hit.scope.textContent).slice(0, 80);
+    log('自动点了弹窗按钮：' + hit.text + (label ? '（弹窗：' + label + '）' : ''));
+    hit.btn.click();
+  }
+
+  function setAutoConfirm(on) {
+    autoConfirmOn = on;
+    if (on && !autoConfirmTimer) {
+      autoConfirmTimer = setInterval(() => { try { tickAutoConfirm(); } catch { /* 单次失败不影响流程 */ } }, 300);
+    } else if (!on && autoConfirmTimer) {
+      clearInterval(autoConfirmTimer);
+      autoConfirmTimer = 0;
+    }
+  }
+
   function dropOnto(el, file) {
     const dt = new DataTransfer();
     dt.items.add(file);
@@ -337,6 +418,7 @@
   async function start(files, slot) {
     if (busy) { toast('上一张还在上传，请稍等', 'warn'); return; }
     busy = true;
+    setAutoConfirm(true);
     const tip = toast('准备上传…', 'info', 0);
     try {
       if (files.length > 1) log(`一次给了 ${files.length} 张，只传第 1 张`);
@@ -348,6 +430,7 @@
       log('失败', err);
       toast(`没填进去：${err.message}\n（按 F12 在控制台看「[粘贴上传]」开头的日志）`, 'warn', 10000);
     } finally {
+      setAutoConfirm(false);
       pending = null;
       busy = false;
       mark(null);
@@ -388,5 +471,4 @@
     e.stopImmediatePropagation();
     start(files, slot);
   }, true);
-
 })();

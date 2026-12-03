@@ -63,6 +63,7 @@ import {
 import { planBatch as planSkcBatch, runBatch as runSkcBatch } from './skc-batch.mjs';
 import { loadAudit, auditDir } from './cutout-audit.mjs';
 import { loadCategoryOverrides, saveCategory } from './cutout-category-override.mjs';
+import { getManualPrompt, saveManualPrompt } from './cutout-manual-prompt.mjs';
 import { DOUBAO_RATIOS, DEFAULT_DOUBAO_RATIO as CUTOUT_DEFAULT_RATIO } from './doubao-web.mjs';
 import { ratioOf, readImageInfo as readCutoutImageInfo } from './pod-image/imageinfo.mjs';
 import { pushState, savePushConfig, sweepPush, skcFromOutFile } from './cutout-upload-bridge.mjs';
@@ -1371,6 +1372,18 @@ const routes = {
   async 'POST /api/cutout/ratio'(url, params, body) {
     try {
       return { ok: true, ...saveRatio(body?.name, body?.ratio ?? null) };
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
+  },
+
+  /**
+   * 逐张「手填提示词」：存了就用它出图，Codex 反推一步不跑。
+   * 空串 = 清除，回到 Codex 反推。文字超上限/空图片名 → 400（不半保存）。
+   */
+  async 'POST /api/cutout/manual-prompt'(url, params, body) {
+    try {
+      return { ok: true, ...saveManualPrompt({ name: body?.name, prompt: body?.prompt }) };
     } catch (e) {
       throw new ApiError(400, String(e?.message ?? e));
     }
@@ -3244,6 +3257,8 @@ function cutoutState() {
       source: metaOf.get(e.name) ?? null,
       // 这个商品自己的提示词（每商品一份，不是全局共用一段）
       prompt: cutoutPromptOf(promptAbs, stem),
+      // 这行被手填的提示词（有它就用它出图，跳过 Codex 反推）；null = 没填过
+      manualPrompt: (() => { const m = getManualPrompt(e.name); return m ? { chars: m.length, text: m.length > 4000 ? `${m.slice(0, 4000)}…` : m } : null; })(),
       // 原图自然比例（参考）+ 生效比例（重抠时真正用的，可逐张改）
       srcRatio,
       ratio,

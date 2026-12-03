@@ -11,15 +11,16 @@
  *
  * 安全语义（与工具「下架商品」任务一致，一条不减）：
  *   · 默认演练 —— 演练只展示将发送的报文，绝不调用下架接口
- *   · 真下架需输入确认口令 DELIST，且受单次上限/限速约束
+ *   · 真下架受单次上限 / 限速约束，按钮本身就是「真下架」，不另外收口令
  *   · 每条 SKC 的结果逐条展示，不聚合成一个「成功」了事
  */
 
 import {
   OFF_SALE_REASONS, PAGE_SIZE, BATCH_SIZE, BATCH_GAP_MS, ITEM_DELAY_MS, REAL_MAX,
-  RELIST_WARNING, SKC_ON_SALE, CONFIRM_WORD,
+  RELIST_WARNING, SKC_ON_SALE,
   DEFAULT_LOAD_LIMIT, LOAD_LIMIT_MAX,
   THROTTLE_MAX_ATTEMPTS, THROTTLE_STRIKE_LIMIT, THROTTLE_PAUSE_MS, THROTTLE_ABORT_AFTER_ITEMS,
+  SPU_QUERY_CHUNK, SPU_QUERY_MAX, parseSpuList, chunkList, summarizeSpuQuery,
   groupByProduct, filterSpus, buildOfflinePayload, chunkSpus,
   guardRealRun, judgeOfflineResult, reasonLabel, dryRunPreview,
   normalizeLoadLimit, shouldStopPaging, countProducts, distinctCategories,
@@ -100,6 +101,9 @@ async function inPage(func, args) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** 按 SPU 查 SKC 时，单块最多翻多少页。一个 SPU 可能有多行 SKC，页满就得翻，否则会漏 SKC */
+const SPU_QUERY_MAX_PAGES = 20;
+
 /* ── 环境自检 ──────────────────────────────────────────────────────────── */
 
 async function checkEnv() {
@@ -174,6 +178,96 @@ async function loadProducts() {
   } catch (e) {
     $('loadInfo').textContent = '';
     showError(`加载失败：${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ── 按 SPU 直接查询 ──────────────────────────────────────────────────── */
+
+/**
+ * 粘一批 SPU 直接把它们的在售 SKC 查出来。
+ *
+ * 为什么走 `productIds` 过滤而不是逐条调详情：`skc/pageQuery` 本身支持一次性带多个
+ * `productIds`（`server/suit-property-task.mjs` / `server/open-jit-task.mjs` 都这么用），
+ * 一次拿到的就是 SKC 级行 —— 刚好是 `groupByProduct` 和报文需要的形状，不用转。
+ */
+async function queryBySpu() {
+  const btn = $('querySpu');
+  const { ids, invalid } = parseSpuList($('spuInput').value);
+  if (!ids.length) {
+    showError('没读到有效 SPU。一个 SPU 一个空格（或一行一个），例如：601099001 601099002');
+    return;
+  }
+  const targets = ids.slice(0, SPU_QUERY_MAX);
+  const dropped = ids.length - targets.length;
+  btn.disabled = true;
+  $('spuInfo').textContent = `查询中… 0/${targets.length}`;
+  try {
+    const rows = [];
+    let asked = 0;
+    for (const chunk of chunkList(targets, SPU_QUERY_CHUNK)) {
+      for (let page = 1; ; page += 1) {
+        const r = await inPage(fetchInPage, [
+          '/visage-agent-seller/product/skc/pageQuery',
+          { page, pageSize: PAGE_SIZE, productIds: chunk },
+        ]);
+        if (r.status !== 200) throw new Error(`HTTP ${r.status} ${r.json?.errorMsg ?? r.text}`);
+        if (!r.json?.success) throw new Error(`接口失败：${r.json?.errorMsg ?? r.text}`);
+        const items = r.json?.result?.pageItems ?? [];
+        rows.push(...items);
+        if (items.length < PAGE_SIZE) break;                     // 末页
+        if (page >= SPU_QUERY_MAX_PAGES) {
+          throw new Error(`这一块查到第 ${page} 页还没结束，疑为分页异常，已停止（先把 SPU 分成更小的批）`);
+        }
+      }
+      asked += chunk.length;
+      $('spuInfo').textContent = `查询中… ${asked}/${targets.length}`;
+    }
+
+    // 接口可能把未请求的商品也带回来（productIds 是过滤而非投影），所以只在请求集合里取
+    const want = new Set(targets);
+    const scoped = rows.filter((r) => want.has(Number(r.productId ?? r.product_id)));
+    const grouped = groupByProduct(scoped);
+    const byId = new Map(grouped.map((s) => [s.productId, s]));
+    const found = targets.filter((id) => byId.has(id));
+    const { missing, noOnSale } = summarizeSpuQuery({
+      requested: targets, found, seen: scoped.map((r) => Number(r.productId ?? r.product_id)),
+    });
+
+    if (!found.length) {
+      showError([
+        '这批 SPU 一个都没查到在售 SKC。',
+        missing.length ? `接口查不到：${missing.join(' ')}` : '',
+        noOnSale.length ? `已无在售 SKC（应该已经下架过）：${noOnSale.join(' ')}` : '',
+        '请确认 SPU 没打错、且当前标签页就是这些商品所在的店。',
+      ].filter(Boolean).join('\n'));
+      $('spuInfo').textContent = '';
+      return;
+    }
+
+    allSpus = found.map((id) => byId.get(id));
+    // 按 SPU 查的时候先清掉列表筛选，否则刚查到的商品会被上一次的关键词/价格筛没
+    for (const id of ['kw', 'pmax', 'smax']) $(id).value = '';
+    $('cat').value = '';
+    checked.clear();
+    for (const s of allSpus) checked.add(s.productId);   // 按 SPU 点名的默认全勾，想留再取消
+    renderCategoryOptions();
+    applyFilter();
+
+    const skcTotal = allSpus.reduce((a, s) => a + s.onSaleSkcIds.length, 0);
+    $('spuInfo').textContent = `命中 ${allSpus.length} 个 SPU / ${skcTotal} 个在售 SKC，已全部勾选`
+      + (allSpus.length > REAL_MAX ? `（超单次上限 ${REAL_MAX}，请分批下架）` : '');
+
+    const notes = [];
+    if (missing.length) notes.push(`接口查不到 ${missing.length} 个 SPU：${missing.join(' ')}（检查 id 或确认是本店）`);
+    if (noOnSale.length) notes.push(`${noOnSale.length} 个 SPU 已无在售 SKC（已下架过）：${noOnSale.join(' ')}`);
+    if (invalid.length) notes.push(`${invalid.length} 段粘贴内容不是 SPU，已跳过：${invalid.join(' ')}`);
+    if (dropped > 0) notes.push(`超过单批 ${SPU_QUERY_MAX} 个，后 ${dropped} 个未查询，请分批粘贴`);
+    if (notes.length) showLines(notes);
+  } catch (e) {
+    $('spuInfo').textContent = '';
+    showError(`按 SPU 查询失败：${e.message}`);
   } finally {
     btn.disabled = false;
   }
@@ -283,22 +377,25 @@ async function dryRun() {
   const sel = selectedSpus();
   if (!sel.length) return showError('还没勾选任何商品');
   const { offSaleType, reason } = currentOpts();
+  const maxGate = sel.length > REAL_MAX
+    ? [`⚠ 勾了 ${sel.length} 个，超单次上限 ${REAL_MAX} —— 真下架会被拦，请分批（按 SPU 查时把清单拆成 ≤${REAL_MAX} 个一段）`]
+    : [];
   const lines = [`演练：将下架 ${sel.length} 个 SPU / 共 ${sel.reduce((a, s) => a + s.onSaleSkcIds.length, 0)} 个在售 SKC`,
-    `原因：${reasonLabel(offSaleType)}｜${reason}`, '── 逐条报文预览（不会发送）──'];
+    `原因：${reasonLabel(offSaleType)}｜${reason}`, ...maxGate, '── 逐条报文预览（不会发送）──'];
   for (const s of sel) {
     const payload = buildOfflinePayload({ productId: s.productId, skcIds: s.onSaleSkcIds, offSaleType, reason });
     lines.push(dryRunPreview(s, { offSaleType, reason }));
     lines.push(`    POST /visage-agent-seller/product/skc/batch/change/sale/status`);
     lines.push(`    ${JSON.stringify(payload).slice(0, 300)}${JSON.stringify(payload).length > 300 ? '…' : ''}`);
   }
-  lines.push('', '（演练结束：未调用下架接口。要真下架请点「真下架」并输入确认口令）');
+  lines.push('', '（演练结束：未调用下架接口。要真下架请点「真下架」）');
   showLines(lines);
 }
 
 async function realRun() {
   const sel = selectedSpus();
   const { offSaleType, reason } = currentOpts();
-  const gate = guardRealRun({ selected: sel, confirmWord: $('confirmWord').value, offSaleType });
+  const gate = guardRealRun({ selected: sel, offSaleType });
   if (!gate.ok) return showError(`已拦截：${gate.reason}`);
 
   const btn = $('real');
@@ -392,10 +489,8 @@ async function realRun() {
     lines.push('', `汇总：成功 ${okCount} 个 SPU，失败 ${failCount} 个 SPU。`);
     lines.push('请回卖家后台商品列表核对一遍。已下架的 SPU 不在「在售」档里了 —— 点「加载在售商品」可刷新列表。');
     showLines(lines);
-    // 清掉勾选与确认口令：下一次真下架必须重新勾选、重新输入口令
+    // 清掉勾选：下一次真下架必须重新确认要下哪些
     checked.clear();
-    $('confirmWord').value = '';
-    $('confirmRow').style.display = 'none';
     syncSelCount();
   } catch (e) {
     lines.push('', `中断：${e.message}`);
@@ -418,13 +513,19 @@ function initReasons() {
 }
 
 $('load').addEventListener('click', loadProducts);
+$('querySpu').addEventListener('click', queryBySpu);
+$('spuInput').addEventListener('keydown', (e) => {
+  // Ctrl/Cmd+Enter 直接查：粘一大段清单后不用再去找鼠标
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); queryBySpu(); }
+});
 $('dry').addEventListener('click', dryRun);
-$('real').addEventListener('click', () => { $('confirmRow').style.display = 'flex'; realRun(); });
+$('real').addEventListener('click', realRun);
 $('selAll').addEventListener('click', () => { for (const s of viewSpus) checked.add(s.productId); renderRows(); });
 $('selNone').addEventListener('click', () => { checked.clear(); renderRows(); });
 for (const id of ['kw', 'cat', 'pmax', 'smax']) $(id).addEventListener('input', applyFilter);
 
 $('relistWarn').textContent = `⚠ ${RELIST_WARNING} 单次最多 ${REAL_MAX} 个 SPU，超了请分批。`;
+$('spuInput').title = `粘 SPU 清单：空格 / 换行 / 逗号分隔都认（Ctrl+Enter 直接查）。单批最多 ${SPU_QUERY_MAX} 个。`;
 $('loadLimit').value = String(DEFAULT_LOAD_LIMIT);
 $('loadLimit').title = `一次最多加载多少个在售 SPU（1~${LOAD_LIMIT_MAX}，默认 ${DEFAULT_LOAD_LIMIT}）。在售常近万，不必全拉。`;
 $('itemDelay').value = String(ITEM_DELAY_MS);

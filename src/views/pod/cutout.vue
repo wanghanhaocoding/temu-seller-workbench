@@ -22,30 +22,16 @@
       </a-space>
     </a-card>
 
-    <!-- 豆包登录状态条：多账号并排，每个账号各自显示窗口/登录态，各自可打开 -->
+    <!-- 登录状态合并：一个按钮打开豆包1、豆包2、淘金出海 -->
     <a-card size="small" class="mb strip" :body-style="{ padding: '6px 12px' }">
       <a-space wrap size="small" align="center">
-        <span>豆包登录：</span>
-        <a-tag
-          v-for="a in doubaoAccounts"
-          :key="a.id"
-          :color="a.loggedIn ? 'green' : (a.open ? 'orange' : 'default')"
-          :title="`${a.label} · 端口 ${a.port}${a.profile ? ' · ' + a.profile : ''}`"
-          style="cursor: pointer"
-          @click="openDoubaoAccount(a)"
-        >
-          {{ a.label }}：{{ a.loggedIn ? '已登录' : (a.open ? '窗口已开、未登录' : '未登录') }}
-        </a-tag>
-        <a-button size="small" type="link" :loading="doubaoLoading" @click="loadDoubaoAccounts">刷新状态</a-button>
-        <a-button
-          v-if="!doubaoAccounts.some((a) => a.loggedIn)"
-          size="small"
-          :loading="doubaoLoading"
-          @click="openDoubaoAccount(doubaoAccounts[0])"
-        >打开豆包窗口登录</a-button>
-        <a-tooltip title="点账号标签可直接打开/切到那个窗口去登录；登录只做一次，之后自动复用">
-          <span class="hint">免费通道 · 两个账号可各开一个窗口</span>
+        <span>登录：</span>
+        <a-tooltip :title="loginTooltip">
+          <a-tag :color="loginColor">{{ loginSummary }}</a-tag>
         </a-tooltip>
+        <a-button size="small" :loading="openingAllLogins" @click="openAllLogins">打开全部登录窗口</a-button>
+        <a-button size="small" type="link" :loading="doubaoLoading || taojinLoading" @click="refreshLoginStatus">刷新状态</a-button>
+        <span class="hint">豆包1 · 豆包2 · 淘金出海</span>
       </a-space>
     </a-card>
 
@@ -53,26 +39,10 @@
     <a-card size="small" class="mb" :body-style="{ padding: '10px 12px' }">
       <a-space wrap>
         <span>图源（待整理）：</span>
-        <a-tag :color="taojin.loggedIn ? 'green' : 'orange'">{{ taojin.loggedIn ? '淘金出海已登录' : (taojin.open ? '窗口已开、未登录' : '未登录') }}</a-tag>
-        <a-button v-if="!taojin.loggedIn" size="small" :loading="taojinLoading" @click="openTaojin">打开淘金出海窗口登录一次</a-button>
-        <a-divider type="vertical" />
         <a-button size="small" type="primary" :loading="pulling" :disabled="pulling" @click="runPull">立即拉取待整理图片</a-button>
         <a-select v-model:value="pullStatus" style="width: 120px" :disabled="pulling" @change="onPullStatusChange">
           <a-select-option v-for="o in (pull.statusOptions || [{ value: 0, label: '待整理' }])" :key="o.value" :value="o.value">{{ o.label }}</a-select-option>
         </a-select>
-        <a-switch :checked="pull.enabled" :disabled="pulling" checked-children="自动" un-checked-children="手动" @change="onPullEnabledChange" />
-        <a-select
-          v-model:value="pullInterval"
-          style="width: 120px"
-          :disabled="!pull.enabled || pulling"
-          @change="onPullIntervalChange"
-        >
-          <a-select-option v-for="m in (pull.intervals || [5, 15, 30, 60])" :key="m" :value="m">每 {{ m }} 分钟</a-select-option>
-        </a-select>
-        <span class="hint">
-          拉进收件目录后由本页定时抠图（页面开着才会自动抠）
-          <template v-if="pull.skc && pull.skc.total">｜SKC 已收录 {{ pull.skc.total }} 个，其中 {{ pull.skc.cut }} 个已出图（同 SKC 复用，不重复拉）</template>
-        </span>
       </a-space>
       <div class="hint" style="margin-top: 6px">
         <template v-if="pulling">{{ pull.progress || '正在拉取…' }}</template>
@@ -317,6 +287,12 @@
               <div v-if="record.prompt" class="prompt-preview">{{ record.prompt.text }}</div>
               <span v-else class="hint">尚无（还没抠过）</span>
               <a-button v-if="record.prompt" size="small" type="link" @click="openPrompt(record)">全文</a-button>
+              <a-button size="small" type="link" @click="openManualPrompt(record)">
+                {{ record.manualPrompt ? '改手填' : '填提示词' }}
+              </a-button>
+              <a-tooltip v-if="record.manualPrompt" title="这一行存了手填提示词：出图直接用它，不调 Codex 反推（清空保存即恢复反推）">
+                <a-tag size="small" color="orange">手填 {{ record.manualPrompt.chars }} 字</a-tag>
+              </a-tooltip>
             </div>
           </template>
           <template v-else-if="column.key === 'status'">
@@ -572,6 +548,33 @@
         </a-space>
       </template>
     </a-modal>
+
+    <!-- 手填提示词：存了就用它出图，Codex 反推一步不跑（调口径/测效果的快路） -->
+    <a-modal
+      v-model:open="manualModalOpen"
+      :title="`手填提示词 · ${manualRow?.name ?? ''}`"
+      width="820"
+      :footer="null"
+    >
+      <template v-if="manualRow">
+        <a-alert
+          type="info"
+          show-icon
+          style="margin-bottom: 10px"
+          message="存了这段就直接拿它出图：不调 Codex 反推（不花额度、不用等）。清空保存 = 恢复反推。"
+        />
+        <a-textarea v-model:value="manualText" :rows="12" placeholder="把提示词粘进来（会原样发给豆包，末尾自动补出图比例）" />
+        <div class="hint" style="margin-top: 6px">{{ manualText.length }} 字</div>
+        <a-space style="margin-top: 12px">
+          <a-button type="primary" :loading="manualSaving" @click="saveManualOnly">保存</a-button>
+          <a-button :loading="manualSaving" @click="saveManualAndRun">保存并出图</a-button>
+          <a-popconfirm title="清除这张的手填提示词？（之后回到 Codex 反推）" @confirm="clearManual">
+            <a-button danger :disabled="!manualRow.manualPrompt">清除</a-button>
+          </a-popconfirm>
+          <a-button @click="manualModalOpen = false">关闭</a-button>
+        </a-space>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -585,6 +588,7 @@ import {
   removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio, saveCutoutBleed,
   fetchCutoutSettings, saveCutoutSettings,
   saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
+  saveCutoutManualPrompt,
   pauseTask, continueTask, requeueTask,
 } from '@/api/temu';
 
@@ -877,12 +881,12 @@ const doubaoLoading = ref(false);
 /** 图源（淘金出海「待整理」）状态：登录态 / 自动拉取开关与间隔 / 上次结果 */
 const taojin = reactive({ open: false, loggedIn: false, hint: null });
 const taojinLoading = ref(false);
+const openingAllLogins = ref(false);
 /** 回填淘金出海：开关 / 已回填单数 / 上次结果（随 poll 刷新） */
 const push = reactive({ enabled: false, corrupt: false, running: false, boundCount: 0, failedCount: 0, gaveUpCount: 0, lastAt: null, lastSummary: null, lastError: null });
 const pushing = ref(false);
 const pulling = ref(false);
 const pull = reactive({ enabled: true, intervalMinutes: 15, intervals: [5, 15, 30, 60], running: false, progress: null, lastAt: null, lastResult: null, lastError: null });
-const pullInterval = ref(15);
 const pullStatus = ref(0);
 /** 品类反推指令库：按订单规格识品类 → 把品类要求拼进 Codex 反推指令
  *  （见 server/cutout-categories.mjs） */
@@ -897,6 +901,24 @@ const promptModalOpen = ref(false);
 const promptRow = ref(null);
 
 const hasWork = computed(() => counts.pending > 0 || counts.failed > 0);
+
+const loginItems = computed(() => [
+  ...doubaoAccounts.value.map((a) => ({ id: a.id, label: a.label, loggedIn: !!a.loggedIn, open: !!a.open })),
+  { id: 'taojin', label: '淘金出海', loggedIn: !!taojin.loggedIn, open: !!taojin.open },
+]);
+const loginSummary = computed(() => {
+  const total = loginItems.value.length;
+  const done = loginItems.value.filter((x) => x.loggedIn).length;
+  return `${done}/${total} 已登录`;
+});
+const loginColor = computed(() => {
+  const items = loginItems.value;
+  if (!items.length) return 'default';
+  return items.every((x) => x.loggedIn) ? 'green' : (items.some((x) => x.open) ? 'orange' : 'default');
+});
+const loginTooltip = computed(() => loginItems.value
+  .map((x) => `${x.label}：${x.loggedIn ? '已登录' : (x.open ? '窗口已开、未登录' : '未登录')}`)
+  .join('\n'));
 
 /**
  * 任务进度百分比。
@@ -1254,7 +1276,6 @@ async function poll(opts = {}) {
     Object.assign(dirs, st.dirs ?? {});
     if (st.pull) {
       Object.assign(pull, st.pull);
-      pullInterval.value = st.pull.intervalMinutes ?? pullInterval.value;
       pullStatus.value = st.pull.orderStatus ?? pullStatus.value;
       pulling.value = !!st.pull.running;
     }
@@ -1540,8 +1561,8 @@ async function loadDoubaoStatus() {
 }
 
 /** 打开（或切到前台）某个账号的窗口，并把结果只回填到那个账号 */
-async function openDoubaoAccount(a) {
-  if (!a?.id) return;
+async function openDoubaoAccount(a, { silent = false } = {}) {
+  if (!a?.id) return false;
   doubaoLoading.value = true;
   try {
     const r = await openDoubaoWindow({ account: a.id });
@@ -1549,10 +1570,14 @@ async function openDoubaoAccount(a) {
     if (i >= 0) doubaoAccounts.value[i] = { ...doubaoAccounts.value[i], ...(r ?? {}), id: a.id };
     doubao.loggedIn = doubaoAccounts.value.some((x) => x.loggedIn);
     doubao.open = doubaoAccounts.value.some((x) => x.open);
-    if (r?.loggedIn) message.success(`${a.label} 已登录，可以直接抠图了`);
-    else message.info(`已打开 ${a.label} 窗口，请在里面登录（扫码或手机号），登完点「刷新状态」`);
+    if (!silent) {
+      if (r?.loggedIn) message.success(`${a.label} 已登录，可以直接抠图了`);
+      else message.info(`已打开 ${a.label} 窗口，请在里面登录（扫码或手机号），登完点「刷新状态」`);
+    }
+    return true;
   } catch (e) {
-    message.error(`打开 ${a.label} 窗口失败：` + e.message);
+    if (!silent) message.error(`打开 ${a.label} 窗口失败：` + e.message);
+    return false;
   } finally {
     doubaoLoading.value = false;
   }
@@ -1567,21 +1592,52 @@ async function loadPullStatus() {
     const r = await fetchCutoutPullStatus();
     Object.assign(pull, r ?? {});
     Object.assign(taojin, r?.taojin ?? {});
-    pullInterval.value = r?.intervalMinutes ?? pullInterval.value;
     pulling.value = !!r?.running;
   } catch { /* 淘金窗口没开也不该打断页面（后端已回「未登录」态） */ }
 }
 
-async function openTaojin() {
+async function openTaojin({ silent = false } = {}) {
   taojinLoading.value = true;
   try {
     Object.assign(taojin, (await openTaojinLogin()) ?? {});
-    if (taojin.loggedIn) message.success('淘金出海已登录，可以拉取待整理图片了');
-    else message.info('窗口已打开，请在订单页登录一次，登完点「立即拉取待整理图片」');
+    if (!silent) {
+      if (taojin.loggedIn) message.success('淘金出海已登录，可以拉取待整理图片了');
+      else message.info('窗口已打开，请在订单页登录一次，登完点「立即拉取待整理图片」');
+    }
+    return true;
   } catch (e) {
-    message.error('打开淘金出海窗口失败：' + e.message);
+    if (!silent) message.error('打开淘金出海窗口失败：' + e.message);
+    return false;
   } finally {
     taojinLoading.value = false;
+  }
+}
+
+async function refreshLoginStatus() {
+  await Promise.all([loadDoubaoStatus(), loadPullStatus()]);
+}
+
+async function openAllLogins() {
+  if (openingAllLogins.value) return;
+  openingAllLogins.value = true;
+  let ok = 0;
+  let failed = 0;
+  try {
+    if (!doubaoAccounts.value.length) await loadDoubaoStatus();
+    if (!doubaoAccounts.value.length) throw new Error('没有读取到豆包账号');
+    for (const a of doubaoAccounts.value) {
+      if (await openDoubaoAccount(a, { silent: true })) ok += 1;
+      else failed += 1;
+    }
+    if (await openTaojin({ silent: true })) ok += 1;
+    else failed += 1;
+    await refreshLoginStatus();
+    if (!failed) message.success('已打开全部登录窗口');
+    else message.warning(`已打开 ${ok} 个，${failed} 个失败`);
+  } catch (e) {
+    message.error('打开登录窗口失败：' + e.message);
+  } finally {
+    openingAllLogins.value = false;
   }
 }
 
@@ -1598,26 +1654,6 @@ async function runPull() {
     message.error('拉取失败：' + e.message);
   } finally {
     pulling.value = false;
-  }
-}
-
-async function onPullEnabledChange(v) {
-  try {
-    await saveCutoutPullSettings({ enabled: v });
-    pull.enabled = v;
-    message.success(v ? '已开启自动拉取（服务端定时，关页面也会拉）' : '已关闭自动拉取（仍可手动拉）');
-  } catch (e) {
-    message.error('保存设置失败：' + e.message);
-    pull.enabled = !v;
-  }
-}
-
-async function onPullIntervalChange(v) {
-  try {
-    await saveCutoutPullSettings({ intervalMinutes: v });
-    message.success('自动拉取间隔已改为每 ' + v + ' 分钟');
-  } catch (e) {
-    message.error('保存设置失败：' + e.message);
   }
 }
 
@@ -1771,6 +1807,72 @@ function catInstrOf(row) {
 function openPrompt(record) {
   promptRow.value = record;
   promptModalOpen.value = true;
+}
+
+/* ── 手填提示词（逐张覆盖，跳过 Codex 反推）────────────────────
+ * 为什么要它：调提示词口径时，Codex 反推一张要 40~90s 还花额度；
+ * 「把图放进收件箱 → 这行填自己的话 → 直接出图」才是能快速试的路径。
+ * 存到后端的 data/cutout/manual-prompts.json，runItem 优先读它。
+ * 空串 = 清除，回到 Codex 反推。 */
+const manualModalOpen = ref(false);
+const manualRow = ref(null);
+const manualText = ref('');
+const manualSaving = ref(false);
+
+function openManualPrompt(record) {
+  manualRow.value = record;
+  // 初值：已有手填就用它；否则拿当前留档的提示词当底稿（没抠过就是空）
+  manualText.value = record.manualPrompt?.text ?? record.prompt?.text ?? '';
+  manualModalOpen.value = true;
+}
+
+/** 存/清；返回是否成功。就地更新这一行，不重新拉列表（否则分页/勾选会被重置） */
+async function persistManualPrompt(text) {
+  const rec = manualRow.value;
+  if (!rec) return false;
+  manualSaving.value = true;
+  try {
+    await saveCutoutManualPrompt(rec.name, text);
+    const t = String(text ?? '').trim();
+    const i = items.value.findIndex((x) => x.name === rec.name);
+    if (i >= 0) {
+      items.value[i] = {
+        ...items.value[i],
+        manualPrompt: t ? { chars: t.length, text: t.length > 4000 ? `${t.slice(0, 4000)}…` : t } : null,
+      };
+    }
+    rec.manualPrompt = t ? { chars: t.length, text: t } : null;
+    return true;
+  } catch (e) {
+    message.error('保存失败：' + e.message);
+    return false;
+  } finally {
+    manualSaving.value = false;
+  }
+}
+
+async function saveManualOnly() {
+  if (!(await persistManualPrompt(manualText.value))) return;
+  message.success(manualText.value.trim()
+    ? '已保存手填提示词：出图直接用它，不调 Codex'
+    : '已清除手填提示词：回到 Codex 反推');
+  manualModalOpen.value = false;
+}
+
+/** 保存 + 立刻用这张出图（runOne 内部是 redo 语义，不会被 skipExisting 跳过） */
+async function saveManualAndRun() {
+  const text = String(manualText.value ?? '').trim();
+  if (!text) { message.warning('提示词是空的：要么填内容，要么点「清除」'); return; }
+  if (!(await persistManualPrompt(text))) return;
+  manualModalOpen.value = false;
+  await runOne(manualRow.value);
+}
+
+async function clearManual() {
+  manualText.value = '';
+  if (!(await persistManualPrompt(''))) return;
+  message.success('已清除手填提示词：回到 Codex 反推');
+  manualModalOpen.value = false;
 }
 
 onMounted(async () => {

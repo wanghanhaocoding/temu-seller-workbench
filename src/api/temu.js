@@ -591,6 +591,14 @@ export function saveCutoutCategory(name, category) {
   return http.post('/api/cutout/category', { name, category });
 }
 
+/**
+ * 逐张「手填提示词」：存了就用它出图（Codex 反推一步不跑）；空串 = 清除。
+ * 调提示词口径时用它：把图放进收件箱 → 这行填自己的话 → 直接出图。
+ */
+export function saveCutoutManualPrompt(name, prompt) {
+  return http.post('/api/cutout/manual-prompt', { name, prompt });
+}
+
 /* ── 抠图：自定义参考图（额外角度）──────────────────────────────────
  * 与服务端 server/cutout-refs.mjs 一一对应，以「首图主干名」为主键：
  *   POST /api/cutout/ref?stem=&name=   上传（raw 二进制，同参考图口径）
