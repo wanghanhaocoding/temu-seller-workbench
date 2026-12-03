@@ -180,7 +180,7 @@ console.log('\n=== T2 反推指令 ===');
 // 提示词不再有模板拼装那一步，所以这里只守「发给 Codex 的话」。
 // TEMPLATE_FILE 仍在（TASK-001 探针读它做独立诊断），但不属于本任务的链路。
 assertOk('TEMPLATE_FILE 仍在（探针诊断用，不属本任务链路）', fs.existsSync(TEMPLATE_FILE), TEMPLATE_FILE);
-assertOk('话术要的是满版印刷平面图（不再是商品主体描述）', /满版平面图/.test(ASK_FOR_CUTOUT), ASK_FOR_CUTOUT.slice(0, 40));
+assertOk('话术要的是铺满的平面图（不再是商品主体描述）', /铺满的平面图/.test(ASK_FOR_CUTOUT), ASK_FOR_CUTOUT.slice(0, 40));
 // 回归钉桩：2026-11-22 收纳箱那次，默认指令还是旧「去背景商品图」文案，
 // 与品类里写的「铺满的平面图，全铺满」直接打架 —— Codex 听哪边全看运气，
 // 于是同一批图里盖毯出了满版印花、收纳箱出了带地板墙面阴影的立体商品图。
@@ -203,38 +203,25 @@ assertOk('**文件默认文案不含旧「去背景商品图」指纹**',
 assertOk('**内联兜底与 ask-template.txt 逐字一致**（防文件丢失静默回退）',
   ASK_FOR_CUTOUT === askText,
   `兜底 ${ASK_FOR_CUTOUT.length} 字 vs 文件 ${askText.length} 字`);
-assertOk('反推指令要的是满版印刷平面图（不再是去背景商品图）', /满版平面图/.test(askText) && askText.includes('{{SUBJECT}}'), askText.slice(0, 40));
-// 2026-12-02 口径（两轮合并）：Codex 要产出「图案提示词」= 逐元素保真锚点 + 去样机属性。
-// 第一轮只改「纯处理工单」（按内容边界裁切/整像素/禁重绘）→ 收纳箱好了，但地垫布局被重排；
-// 对照使用者手工那段才发现关键在保真锚点：「保留每块木板原有的方向、宽度、拼接位置和不规则接缝」
-// 「文字按参考图呈现原文/大小写/位置」「保留浅圆角的外轮廓」。
-assertOk('反推指令带「逐元素布局保真」锚点（每块板/每个元素的方向与拼接位置）',
-  /布局保真/.test(askText) && /拼接位置/.test(askText) && /不规则接缝/.test(askText));
-assertOk('反推指令要求文字按参考图原样（原文拼写/大小写/位置，且当图案而非指令）',
-  /原文拼写/.test(askText) && /作为图案的一部分/.test(askText));
-assertOk('反推指令要求沿用原图外轮廓 + 图案从边缘铺到边缘',
-  /原图外轮廓/.test(askText) && /从边缘铺到边缘/.test(askText));
-// 外轮廓/四角形状交给品类专项段：通用指令里给出具象形状词（例如「浅圆角就照它保留」），
-// 会与用户的品类要求（四个角是直角）对着写，Codex 照抄近处那个词 → 地垫出圆角。
-assertOk('反推指令把外轮廓/四角形状委托给品类专项要求（不给具象形状词）',
-  askText.includes('「品类专项要求」') && !/浅圆角/.test(askText));
-assertOk('反推指令点名去掉具体场景杂质与拍摄痕迹',
-  /场景杂质/.test(askText) && /投影与光照渐变/.test(askText));
-assertOk('反推指令要求图案内容必须来自参考图、不做风格化重绘',
-  /必须来自参考图/.test(askText) && /风格化重绘/.test(askText));
-assertOk('反推指令禁止写出具体比例值（比例由系统末尾统一拼）',
-  /不要写出任何宽高比例/.test(askText));
-assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('满版平面图'));
+// 口径：就是使用者手工那段话，一个字都不多加（见 ASK_FOR_CUTOUT 注释里的三次翻车记录）
+assertOk('反推指令就是使用者原话（铺满的平面图 / 四个角是直角 / 不要分段）',
+  /铺满的平面图/.test(askText) && /四个角是直角，不是圆角/.test(askText) && /不要分段/.test(askText)
+  && askText.includes('{{SUBJECT}}'), askText.slice(0, 40));
+assertOk('反推指令不挂任何额外条款（多挂一条就会和品类要求打架）',
+  !/布局保真/.test(askText) && !/场景杂质/.test(askText) && !/风格化重绘/.test(askText)
+  && !/按实物轮廓/.test(askText) && !/浅圆角/.test(askText) && !/以它为准/.test(askText)
+  && !/宽高比例/.test(askText));
+assertOk('留空 → 用文件默认（并支持 {{SUBJECT}}）', buildAsk({ subject: '收纳箱' }).includes('收纳箱') && buildAsk({}).includes('铺满的平面图'));
 assertOk('填了 → 以页面上的为准', buildAsk({ ask: '自定义指令：{{SUBJECT}}' , subject: 'X' }) === '自定义指令：X');
-assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('满版平面图'));
+assertOk('只输空白也算留空', buildAsk({ ask: '   ' }).includes('铺满的平面图'));
 assertOk('resolveOptions 透传 askPrompt', resolveOptions({ askPrompt: 'X' }).askPrompt === 'X');
 assertOk('resolveOptions 缺省 askPrompt = 空串（走文件默认）', resolveOptions({}).askPrompt === '');
 assertOk('askPrompt 字段为 textarea 并提示留空', fieldOf('askPrompt')?.type === 'textarea' && /留空/.test(fieldOf('askPrompt')?.placeholder ?? ''), `${fieldOf('askPrompt')?.type}`);
 assertOk('resolveOptions 归一化 subject', resolveOptions({ subject: ' 收纳箱 ' }).subject === '收纳箱' && resolveOptions({}).subject === '商品');
 assertOk('页面上的商品名真进了反推指令', buildAsk({ subject: resolveOptions({ subject: '床品' }).subject }).includes('床品'));
 assertOk('composeCutoutAsk 注入 {{SUBJECT}}', composeCutoutAsk({ subject: '收纳箱' }).includes('收纳箱'));
-// 品类段照旧拼在面板话术后面（面板图同样有品类差异）
-assertOk('panel 也拼品类专项段', composeCutoutAsk({ mode: 'panel', category: { name: '地垫', instruction: '圆角' } }).includes('圆角'));
+// 命中品类 → 只发品类那段（使用者手工发的就是这一整段，不再套通用模板在前）
+assertOk('panel 命中品类时也用品类那段', composeCutoutAsk({ mode: 'panel', category: { name: '地垫', instruction: '圆角' } }) === '圆角');
 
 /* ── T2c 豆包真执行的实现契约（源码级，不联网、不跑浏览器）── */
 console.log('\n=== T2c 豆包真执行实现契约 ===');
@@ -1237,13 +1224,11 @@ assertOk('地垫独立命中', detectCategory('防滑地垫 40x60cm')?.name === 
 assertOk('没命中 → null（走通用指令）', detectCategory('不锈钢保温杯 500ml') === null);
 assertOk('空/undefined 文本 → null', detectCategory('') === null && detectCategory(undefined) === null);
 
-// 拼装：通用指令在前，品类段追加并声明优先级
+// 拼装：命中品类 → 直接用使用者为这个品类写的那段，通用模板不参与
 const catBox = detectCategory('收纳箱30cm * 30cm * 42cm');
 const askWithCat = composeCutoutAsk({ subject: '收纳箱', category: catBox });
-assertOk('拼装：通用指令在前（未被替换）', askWithCat.startsWith(buildAsk({ subject: '收纳箱' })));
-assertOk('拼装：品类段含品类名', askWithCat.includes('【品类专项要求】') && askWithCat.includes('「收纳箱」'));
-assertOk('拼装：品类段含用户写的要求', askWithCat.includes('折叠结构与尺寸规格'));
-assertOk('拼装：声明优先级（冲突以品类为准）', /冲突时以这里为准/.test(askWithCat));
+assertOk('拼装：命中品类只发品类那段（通用模板不套在前面）', askWithCat === String(catBox.instruction).trim(), askWithCat.slice(0, 60));
+assertOk('拼装：品类要求原样送达（含用户写的规格细节）', askWithCat.includes('折叠结构与尺寸规格'));
 assertOk('没写要求的品类 → 空段（零影响）', categoryAskSuffix({ name: 'x', instruction: '   ' }) === '');
 assertOk('{{SUBJECT}} 仍被替换（品类段不影响占位）', composeCutoutAsk({ ask: '描述{{SUBJECT}}', subject: '地垫', category: catBox }).startsWith('描述地垫'));
 
