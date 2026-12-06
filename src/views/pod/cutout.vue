@@ -1003,6 +1003,9 @@ const statusColor = (s) => ({ pending: 'default', processing: 'blue', done: 'gre
    （产物 PNG 是 MB 级，不能对全量清单预加载，也不能只增不减） */
 const thumbs = reactive({});
 const inflight = new Set();
+/** 产物版本戳：name → `${file}|${bytes}|${mtimeMs}`。产物被**原地覆盖**时文件名不变，
+ *  光看 name 永远看不出「图换了」，所以要靠服务端给的字节数/mtime 判断重新拉。 */
+const thumbStamps = reactive({});
 // 原图缩略：<img> 带不了 X-API-Token，所以照样走 blob 拉
 const srcThumbs = reactive({});
 const srcInflight = reactive(new Set());
@@ -1201,7 +1204,7 @@ function preloadProductThumbs() {
   const start = (page.value - 1) * PAGE_SIZE;
   const queue = items.value
     .slice(start, start + PAGE_SIZE)
-    .filter((i) => i.result)
+    .filter((i) => i.result && i.status !== 'processing')
     .map((i) => i.name)
     .filter((n) => !thumbs[n] && !inflight.has(n));
   let running = 0;
@@ -1240,6 +1243,28 @@ function syncThumbs() {
   for (const k of Object.keys(thumbs)) if (!alive.has(k)) dropThumb(k);
   for (const k of Object.keys(srcThumbs)) if (!alive.has(k)) dropSrcThumb(k);
   syncRefThumbs();
+}
+
+/**
+ * 产物换版了就把旧缩略图丢掉，让本轮 preload 重新拉。
+ *
+ * 为什么必须做：重抠/加宽/复查都是**原地覆盖同名产物**（`<stem>.png` 不变），
+ * 而缩略图是按 name 缓存的 blob —— 只在「开始重抠」时 drop 过一次，紧接着的
+ * 轮询会把**磁盘上还没被覆盖的旧图**重新拉回来，等新产物落盘时没有第二次 drop，
+ * 于是预览永远停在上一版，看起来就像「豆包出图了但平台没更新」。
+ */
+function syncProductThumbs() {
+  const alive = new Set(items.value.map((i) => i.name));
+  for (const k of Object.keys(thumbStamps)) if (!alive.has(k)) delete thumbStamps[k];
+  for (const it of items.value) {
+    const r = it.result;
+    if (!r) { delete thumbStamps[it.name]; continue; }
+    const stamp = `${r.file}|${r.bytes ?? ''}|${r.mtimeMs ?? ''}`;
+    const prev = thumbStamps[it.name];
+    thumbStamps[it.name] = stamp;
+    // 首见只记戳（此时可能正在加载）；戳变了才作废重拉
+    if (prev !== undefined && prev !== stamp) dropThumb(it.name);
+  }
 }
 
 /** 列表刷新后清掉失效选中项：行没了或变成处理中，残留在 selectedRowKeys 里会让批量删除报错 */
@@ -1283,6 +1308,7 @@ async function poll(opts = {}) {
     task.value = st.task ?? null;
     lastChecked.value = new Date().toLocaleTimeString();
     syncThumbs();
+    syncProductThumbs();   // 产物换版 → 先作废旧缩略图，再让下面的预拉重新取
     syncSelection();
     preloadSrcThumbs();
     preloadProductThumbs();

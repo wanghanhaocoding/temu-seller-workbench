@@ -3227,6 +3227,18 @@ function cutoutState() {
     } catch { /* 扫描与 stat 之间被删：保持 null，前端会显尺寸未知 */ }
     const outName = cutoutOutputNameIn(outFiles, stem);
     const done = !!outName;
+    // 产物版本戳（字节数 + mtime）：重抠/加宽/复查都是**原地覆盖同名产物**，文件名不变，
+    // 前端只靠文件名判断不出「图换了」，于是预览一直停在上一版。这里把戳给出去，
+    // 页面据此丢掉旧 blob 重新拉（见 cutout.vue 的 syncProductThumbs）。
+    let outBytes = null;
+    let outMtimeMs = null;
+    if (outName) {
+      try {
+        const s = fs.statSync(path.join(outAbs, outName));
+        outBytes = s.size;
+        outMtimeMs = s.mtimeMs;
+      } catch { /* 扫描与 stat 之间被删/被覆盖：本轮不给戳，下一轮再对 */ }
+    }
     const fail = failOf(e.name, stem);
     // processing 用引擎给的「当前项」精确标注：任务在跑时不能把整目录都当成处理中，
     // 否则页面分不出「待处理/处理中」，前端也无法可靠判断哪些是新图。
@@ -3237,7 +3249,9 @@ function cutoutState() {
       bytes,
       mtimeMs,
       status: done ? 'done' : (fail ? 'failed' : (processing ? 'processing' : 'pending')),
-      result: done ? { file: outName, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` } : null,
+      result: done
+        ? { file: outName, bytes: outBytes, mtimeMs: outMtimeMs, thumbUrl: `/api/cutout/state?thumb=${encodeURIComponent(e.name)}` }
+        : null,
       // 原图缩略：待抠的就是这张（产物预览只能看结果，看不到输入）
       srcUrl: `/api/cutout/state?src=${encodeURIComponent(e.name)}`,
       // 品类（自动识别 + 逐张人工覆盖）。
