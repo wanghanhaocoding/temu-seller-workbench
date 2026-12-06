@@ -622,6 +622,10 @@ async function runItem(it) {
       status: 'done', blob, url: URL.createObjectURL(blob), file: r.file,
       width: r.width ?? null, height: r.height ?? null, bytes: r.bytes ?? null,
     });
+    // 底色核对：图案是米色底、成品却是白毯子这类失误，不必靠胉眼一张张看
+    if (r.colorCheck && !r.colorCheck.ok) {
+      message.warning(`底色可能没套上：图案底色 ${r.colorCheck.expected} 在产物里只占 ${(r.colorCheck.share * 100).toFixed(1)}%`);
+    }
   } catch (e) {
     it.status = 'failed';
     it.error = String(e?.message ?? e);

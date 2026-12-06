@@ -37,10 +37,21 @@ export const ROLES = new Set(['base', 'pattern']);
 /** 默认提示词：手工流程里那句话的完整版（多写约束，避免模型顺手改场景/换商品） */
 export const DEFAULT_SWAP_PROMPT = [
   '生成图片：把第二张图的图案套到第一张图的商品上。',
-  '保留第一张图里的实拍场景、光线、商品形态、褶皱、悬挂方式与透视，只替换商品表面的图案与配色；',
+  '保留第一张图里的实拍场景、光线、商品形态、褶皱、悬挂方式与透视，只替换商品表面的图案与颜色；',
   '图案要按第一张图里商品的实际形状与走向贴合（跟着褶皱与透视走），不拉伸、不镜像、不裁切、不重复平铺；',
+  // 底色归属：漏了这一句，模型会把图案的大片底色当成「背景」丢掉，只把黑字印到底图商品自己的底色上。
+  // 实测 2026-12-05：米色底 #BCB4A4 的印花套到白毯上，成品整块变白（实测 253,253,253）。
+  '第二张图的底色（例如米色、卡其色这类大面积的布底）也是印花的一部分，必须连同底色一起印满商品表面；商品表面呈现的颜色以第二张图为准，不得保留第一张图里商品原来的底色；',
   '商品上原有的其它图案、文字、水印全部去掉，不新增任何元素。',
 ].join('');
+
+/**
+ * 产物里图案底色的最低占比：低于它就认为底色没套上。
+ * 实测基准（2026-12-05，白毯套米色印花）：图案自身 67%，套错的产物只有 2.95%。
+ * 定在 8% 是为了留出余量：容差放大到 20 以上时，场景里的米色地毯/木地板也会被算进来（会污染到 5%）。
+ * 它只是个启发式信号，不拦截出图 —— 只提示「可能又套成了商品本色」。
+ */
+export const BASE_COLOR_MIN_SHARE = 0.08;
 
 const safeName = (n) => String(n ?? '').replace(/[^\w.\-\u4e00-\u9fa5]/g, '_').slice(0, 60);
 
@@ -162,10 +173,73 @@ async function maybeCompressSwapOut(absFile) {
   }
 }
 
+/**
+ * 图案图的主色（底色）：量化到 5 bit 统计众数，只统计不太暗的像素（黑字/深色图案不算底色）。
+ * @returns {Promise<{r:number,g:number,b:number,hex:string,share:number}|null>}
+ */
+export async function patternBaseColor(file) {
+  if (!sharpLib) return null;
+  try {
+    const { data, info } = await sharpLib(fs.readFileSync(file)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { width: W, height: H, channels: C } = info;
+    const counts = new Map();
+    let total = 0;
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        const i = (y * W + x) * C;
+        if (data[i + 3] < 8) continue;                        // 透明不算
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        if (r * 0.299 + g * 0.587 + b * 0.114 < 60) continue;  // 黑字/深色图案不算底色
+        const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        total += 1;
+      }
+    }
+    if (!total) return null;
+    let bestKey = 0, bestN = 0;
+    for (const [k, n] of counts) if (n > bestN) { bestN = n; bestKey = k; }
+    const r = (((bestKey >> 10) & 31) << 3) | 4;
+    const g = (((bestKey >> 5) & 31) << 3) | 4;
+    const b = ((bestKey & 31) << 3) | 4;
+    return {
+      r, g, b,
+      hex: '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase(),
+      share: bestN / total,
+    };
+  } catch { return null; }
+}
+
+/** 把主色写成一句具体约束（给了具体色值，模型才有东西可服从） */
+export function baseColorClause(c) {
+  if (!c?.hex) return '';
+  return `第二张图的底色是 ${c.hex}（rgb(${c.r},${c.g},${c.b})），它就是印花的一部分：商品表面必须呈现这个底色，不得替换成白色或第一张图商品的颜色。`;
+}
+
+/** 产物里是否真的出现了这个底色（逐像素比对，每通道容差 14）→ 占比 0~1，取不到 → null */
+export async function baseColorShare(file, c, tol = 14) {
+  if (!sharpLib || !c) return null;
+  try {
+    const { data, info } = await sharpLib(fs.readFileSync(file)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const { width: W, height: H, channels: C } = info;
+    let hit = 0, total = 0;
+    for (let y = 0; y < H; y += 2) {
+      for (let x = 0; x < W; x += 2) {
+        const i = (y * W + x) * C;
+        total += 1;
+        if (Math.abs(data[i] - c.r) <= tol && Math.abs(data[i + 1] - c.g) <= tol && Math.abs(data[i + 2] - c.b) <= tol) hit += 1;
+      }
+    }
+    return total ? hit / total : null;
+  } catch { return null; }
+}
+
 export async function generateSwap({ baseName, patternName, prompt, ratio = '自动', onStep } = {}) {
   const base = swapInputPath(baseName);
   const pattern = swapInputPath(patternName);
-  const text = String(prompt ?? '').trim() || DEFAULT_SWAP_PROMPT;
+  // 具体色值比「保留底色」这种形容词管用得多：模型对数字的服从度明显高于抽象描述。
+  // 取不到色也只是少一句，照样出图（图出了就回不了头，不能因为取色失败就不跑）。
+  const baseColor = await patternBaseColor(pattern);
+  const text = (String(prompt ?? '').trim() || DEFAULT_SWAP_PROMPT) + baseColorClause(baseColor);
 
   fs.mkdirSync(SWAP_OUT_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -188,7 +262,19 @@ export async function generateSwap({ baseName, patternName, prompt, ratio = '自
   const file = path.basename(compressed.file);
   const info = readImageInfo(path.join(SWAP_OUT_DIR, file));
   const bytes = fs.statSync(path.join(SWAP_OUT_DIR, file)).size;
-  return { ok: true, file, bytes, width: info.width, height: info.height, ms: Date.now() - t0 };
+
+  // 出图后核对底色：没带上就点名，免得一张张肉眼挑（底色没套上时占比接近 0）
+  let colorCheck = null;
+  if (baseColor) {
+    const share = await baseColorShare(compressed.file, baseColor);
+    if (share != null) {
+      colorCheck = { expected: baseColor.hex, share: Number(share.toFixed(4)), ok: share >= BASE_COLOR_MIN_SHARE };
+    }
+  }
+  const note = colorCheck && !colorCheck.ok
+    ? `⚠ 产物里几乎找不到图案底色 ${colorCheck.expected}（占比 ${(colorCheck.share * 100).toFixed(1)}%），可能又套成了商品本色`
+    : '';
+  return { ok: true, file, bytes, width: info.width, height: info.height, ms: Date.now() - t0, colorCheck, note };
 }
 
 /** 抠图收件目录 —— 跟随「⚙ 配置」里的当前生效值。
