@@ -50,7 +50,7 @@ import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
-import { loadBleed, setBleedFlag, applyBleed, removeBleed, orderDimsMap, nobleedFileFor, nobleedCandidates, BLEED_CM } from './cutout-bleed.mjs';
+import { loadBleed, setBleedFlag, setBleedMode, bleedModeOf, BLEED_MODES, DEFAULT_BLEED_MODE, applyBleed, removeBleed, orderDimsMap, nobleedFileFor, nobleedCandidates, BLEED_CM } from './cutout-bleed.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
@@ -1354,19 +1354,42 @@ const routes = {
   },
 
   /**
-   * 逐张「加宽 1cm」开关（工厂对带边框地垫的要求）。勾上：已有产物立刻加宽（不用重抠），之后重抠也自动加；
-   * 取消：还原成加宽前的原图。body: { name: 收件目录文件名, on: boolean }
+   * 逐张「加宽 2cm」开关（工厂对带边框地垫的要求）。勾上：已有产物立刻加宽（不用重抠），之后重抠也自动加；
+   * 取消：还原成加宽前的原图。body: { name: 收件目录文件名, on: boolean, mode?: 'mirror'|'solid' }
+   * mode 不传 → 用这张图存的设置（默认 mirror）。
    */
   async 'POST /api/cutout/bleed'(url, params, body) {
     const name = path.basename(String(body?.name ?? ''));
     if (!name) throw new ApiError(400, '图片名不能为空');
     const on = body?.on === true;
+    const mode = typeof body?.mode === 'string' ? body.mode : undefined;
+    if (mode !== undefined && !BLEED_MODES.includes(mode)) throw new ApiError(400, `补边方式只支持 ${BLEED_MODES.join(' / ')}`);
     setBleedFlag(name, on);
+    // 这次一并选了方式 → 存下来（勾选时才能存，否则 setBleedMode 会拒）
+    if (on && mode) setBleedMode(name, mode);
     const r = on
-      ? await applyBleed({ outDir: cutoutDirs().outDir, inDir: cutoutDirs().inputDir, name })
+      ? await applyBleed({ outDir: cutoutDirs().outDir, inDir: cutoutDirs().inputDir, name, mode })
       : removeBleed({ outDir: cutoutDirs().outDir, name });
     // 产物没出来时开关照样记下（抠完自动加），不算失败
-    return { ok: true, name, on, applied: !!r.ok, message: r.message };
+    return { ok: true, name, on, applied: !!r.ok, mode: on ? (r.mode ?? mode ?? DEFAULT_BLEED_MODE) : null, message: r.message };
+  },
+
+  /**
+   * 只改补边方式（不动勾选）：改完立刻按新方式重算已有产物。
+   * 为什么单独一支：不分开的话，用户换个方式得先取消勾选再重新勾上（会白跑一次还原）。
+   * body: { name, mode: 'mirror'|'solid' }
+   */
+  async 'POST /api/cutout/bleed-mode'(url, params, body) {
+    const name = path.basename(String(body?.name ?? ''));
+    if (!name) throw new ApiError(400, '图片名不能为空');
+    const mode = String(body?.mode ?? '');
+    try {
+      setBleedMode(name, mode);
+    } catch (e) {
+      throw new ApiError(400, String(e?.message ?? e));
+    }
+    const r = await applyBleed({ outDir: cutoutDirs().outDir, inDir: cutoutDirs().inputDir, name, mode });
+    return { ok: true, name, mode, applied: !!r.ok, message: r.message };
   },
 
   async 'POST /api/cutout/ratio'(url, params, body) {
@@ -3187,8 +3210,10 @@ function cutoutState() {
   const outFiles = fs.existsSync(outAbs) ? fs.readdirSync(outAbs) : [];
   // 逐张比例覆盖表（一次读完整轮，别在 map 里逐张读文件）
   const ratioOverrides = loadRatios().ratios;
-  // 逐张「加宽 1cm」开关表（一次读完整轮）
-  const bleedFlags = loadBleed().items;
+  // 逐张「加宽 2cm」开关表 / 补边方式表（一次读完整轮）
+  const bleedReg = loadBleed();
+  const bleedFlags = bleedReg.items;
+  const bleedModes = bleedReg.modes;
   const bleedDims = orderDimsMap(inAbs);
   // 产物自检结果（生成时写入；历史产物靠「一键复查」重扫）
   const audits = loadAudit().items;
@@ -3277,9 +3302,12 @@ function cutoutState() {
       srcRatio,
       ratio,
       ratioOverridden: !!ratioOverrides[e.name],
-      // 加宽 1cm：开关 / 产物是否已是加宽版 / 订单尺寸（读不出尺寸时页面提示没法加）
+      // 加宽 2cm：开关 / 补边方式 / 产物是否已是加宽版 / 订单尺寸（读不出尺寸时页面提示没法加）
       bleed: {
         on: bleedFlags[e.name] === true,
+        mode: bleedModes[e.name] === 'mirror' ? 'mirror' : DEFAULT_BLEED_MODE,
+        defaultMode: DEFAULT_BLEED_MODE,
+        modes: BLEED_MODES,
         applied: !!nobleedFileFor(cutoutDirs().outDir, stem),
         cm: BLEED_CM,
         dims: (() => { const d = bleedDims.get(e.name); return d ? { long: d.long, short: d.short } : null; })(),

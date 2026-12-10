@@ -731,13 +731,13 @@ registerTask({
     // 只在消息里点名，并落 audit.json 供页面标红 +「只重抠不合格的」筛。
     let auditNote = '';
     try {
-      // 自检查的是**加宽前**的图：加宽后比例天然偏离设定档位（40×60 → 42×62 差 1.6%），会被误报「比例不符」
+      // 自检查的是**加宽前**的图：加宽后比例天然偏离设定档位（40×60 → 44×64 差 3.3%），会被误报「比例不符」
       const au = recordAudit(basename, await auditOutput(outFile, { ratio }));
       if (!au.ok) auditNote = ' ⚠ 自检不合格：' + au.issues.map((x) => x.message).join('；');
     } catch (e) {
       auditNote = ' ⚠ 自检没跑成：' + String(e?.message ?? e);
     }
-    // 加宽 1cm（页面逐张勾选的才做；在回填排队之前，保证传到淘金的是加宽后的图）
+    // 加宽 2cm（页面逐张勾选的才做；在回填排队之前，保证传到淘金的是加宽后的图）
     let bleedNote = '';
     let finalFile = outFile;
     if (isBleedOn(path.basename(src))) {

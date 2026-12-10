@@ -940,7 +940,7 @@ try {
     fs.rmSync(d, { recursive: true, force: true });
   }
 
-  // ── 加宽 1cm（cutout-bleed.mjs）：按订单尺寸换算像素、四边各扩、幂等、可还原 ──
+  // ── 加宽 2cm（cutout-bleed.mjs）：按订单尺寸换算像素、四边各扩、幂等、可还原 ──
   {
     const bl = await import('../server/cutout-bleed.mjs');
     const audit = await import('../server/cutout-audit.mjs');
@@ -956,8 +956,8 @@ try {
     ] }));
     assertOk('加宽：订单规格读出长短边', JSON.stringify(bl.orderDimsCm(inD, 'M.jpg')) === JSON.stringify({ long: 60, short: 40, text: '40cmX60cm' }));
     assertOk('加宽：规格里没尺寸 → null（页面禁用勾选）', bl.orderDimsCm(inD, 'G.jpg') === null);
-    assertOk('加宽：横图逐轴换算像素（宽=长边）', JSON.stringify(bl.bleedPx(1920, 1280, { long: 60, short: 40 })) === '{"x":32,"y":32}');
-    assertOk('加宽：竖图把长边对到高', JSON.stringify(bl.bleedPx(1280, 1920, { long: 60, short: 40 })) === '{"x":32,"y":32}' && JSON.stringify(bl.bleedPx(1280, 1920, { long: 90, short: 60 })) === '{"x":21,"y":21}');
+    assertOk('加宽：横图逐轴换算像素（宽=长边）', JSON.stringify(bl.bleedPx(1920, 1280, { long: 60, short: 40 })) === '{"x":64,"y":64}');
+    assertOk('加宽：竖图把长边对到高', JSON.stringify(bl.bleedPx(1280, 1920, { long: 60, short: 40 })) === '{"x":64,"y":64}' && JSON.stringify(bl.bleedPx(1280, 1920, { long: 90, short: 60 })) === '{"x":43,"y":43}');
     bl.setBleedFlag('M.jpg', true);
     assertOk('加宽：开关落盘', bl.isBleedOn('M.jpg') && !bl.isBleedOn('G.jpg'));
     const none = await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
@@ -966,13 +966,13 @@ try {
       await sharp({ create: { width: 120, height: 80, channels: 3, background: '#c00000' } }).jpeg().toFile(path.join(outD, 'M.jpg'));
       const r1 = await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
       const m1 = await sharp(path.join(outD, 'M.jpg')).metadata();
-      assertOk('加宽：四边各扩 1cm（120×80 @40×60cm → 124×84）', r1.ok && m1.width === 124 && m1.height === 84, `${r1.message} 实际 ${m1.width}×${m1.height}`);
+      assertOk('加宽：四边各扩 2cm（120×80 @40×60cm → 128×88）', r1.ok && m1.width === 128 && m1.height === 88, `${r1.message} 实际 ${m1.width}×${m1.height}`);
       const px = await sharp(path.join(outD, 'M.jpg')).raw().toBuffer();
       assertOk('加宽：补边用边缘颜色（左上角仍是红色）', px[0] > 150 && px[1] < 60 && px[2] < 60, [...px.subarray(0, 3)].join(','));
       assertOk('加宽：原图备份在 .nobleed/', !!bl.nobleedFileFor(outD, 'M'));
       await bl.applyBleed({ outDir: outD, inDir: inD, name: 'M.jpg' });
       const m2 = await sharp(path.join(outD, 'M.jpg')).metadata();
-      assertOk('加宽：重复加宽幂等（不越扩越大）', m2.width === 124 && m2.height === 84, `${m2.width}×${m2.height}`);
+      assertOk('加宽：重复加宽幂等（不越扩越大）', m2.width === 128 && m2.height === 88, `${m2.width}×${m2.height}`);
       const ad = await audit.auditDir(outD, () => '3:2');
       assertOk('加宽：自检按加宽前原图查比例（不误报比例不符）', ad.failed === 0 && ad.items.M?.width === 120, JSON.stringify(ad.items.M?.issues ?? ad.items));
       const rr = bl.removeBleed({ outDir: outD, name: 'M.jpg' });
@@ -984,6 +984,84 @@ try {
     }
     bl.setBleedFlag('M.jpg', false);
     assertOk('加宽：取消勾选后开关清除', !bl.isBleedOn('M.jpg'));
+
+    // ── 补边方式（mirror / solid）：带框图案镜像会把框复制成第二道，所以得能切纯色 ──
+    {
+      assertOk('补边方式：默认是纯色', bl.DEFAULT_BLEED_MODE === 'solid' && bl.BLEED_MODES.join(',') === 'solid,mirror');
+      assertOk('补边方式：没存过 → 默认纯色（不用逐张选）', bl.bleedModeOf('M.jpg') === 'solid', bl.bleedModeOf('M.jpg'));
+      assertOk('补边方式：未勾加宽就设方式 → 报错（不产生脏数据）', (() => {
+        try { bl.setBleedMode('M.jpg', 'solid'); return false; } catch (e) { return /还没勾选加宽/.test(e.message); }
+      })());
+      bl.setBleedFlag('M.jpg', true);
+      assertOk('补边方式：勾上后默认就是纯色（不选也生效）', bl.bleedModeOf('M.jpg') === 'solid', bl.bleedModeOf('M.jpg'));
+      assertOk('补边方式：勾上后改 mirror → 落盘（默认值也存，否则读回来又是纯色）', (() => {
+        bl.setBleedMode('M.jpg', 'mirror');
+        return bl.bleedModeOf('M.jpg') === 'mirror' && bl.loadBleed().modes['M.jpg'] === 'mirror';
+      })(), bl.bleedModeOf('M.jpg'));
+      assertOk('补边方式：改回纯色 → 落盘', (() => {
+        bl.setBleedMode('M.jpg', 'solid');
+        return bl.bleedModeOf('M.jpg') === 'solid' && bl.loadBleed().modes['M.jpg'] === 'solid';
+      })());
+      assertOk('补边方式：非法值被拒', (() => {
+        try { bl.setBleedMode('M.jpg', 'blur'); return false; } catch (e) { return /只支持/.test(e.message); }
+      })());
+      // 取消勾选时方式一并清，下次勾上是干净的默认值
+      bl.setBleedMode('M.jpg', 'solid');
+      bl.setBleedFlag('M.jpg', false);
+      assertOk('补边方式：取消勾选时一并清掉（不留上回选过的值）', bl.loadBleed().modes['M.jpg'] === undefined);
+    }
+
+    // ── 纯色补边（solid）：外圈填边缘中位色，不复制图案 ──
+    if (sharp) {
+      const sD = path.join(d, 'solid-out'), sIn = path.join(d, 'solid-in');
+      fs.mkdirSync(sD); fs.mkdirSync(sIn);
+      fs.writeFileSync(path.join(sIn, 'index.json'), JSON.stringify({ images: [
+        { file: 'S.png', orders: [{ orderNo: 'A', spec: '40cmX60cm' }] },
+      ] }));
+      // 左黑右白渐变：镜像会把右侧白翻出去，纯色则全部是边缘中位色（灰），两者能区分
+      const g2 = Buffer.alloc(200 * 200 * 3);
+      for (let y = 0; y < 200; y++) {
+        for (let x = 0; x < 200; x++) {
+          const i = (y * 200 + x) * 3;
+          const v = Math.round((x / 199) * 255);
+          g2[i] = v; g2[i + 1] = v; g2[i + 2] = v;
+        }
+      }
+      await sharp(g2, { raw: { width: 200, height: 200, channels: 3 } }).png().toFile(path.join(sD, 'S.png'));
+      bl.setBleedFlag('S.png', true);
+
+      const rm = await bl.applyBleed({ outDir: sD, inDir: sIn, name: 'S.png', mode: 'mirror' });
+      assertOk('纯色：指定 mirror 时回报 mode=mirror', rm.ok && rm.mode === 'mirror', rm.message);
+      const mm = await sharp(path.join(sD, 'S.png')).metadata();
+      assertOk('纯色：mirror 尺寸 = 原图 + 2*px', mm.width === 200 + 2 * rm.px.x, `${mm.width}×${mm.height}`);
+
+      const rs = await bl.applyBleed({ outDir: sD, inDir: sIn, name: 'S.png', mode: 'solid' });
+      assertOk('纯色：指定 solid 时回报 mode=solid', rs.ok && rs.mode === 'solid', rs.message);
+      const ms = await sharp(path.join(sD, 'S.png')).metadata();
+      assertOk('纯色：尺寸与镜像一致（同一份原图重算）', ms.width === mm.width && ms.height === mm.height, `${ms.width}×${ms.height}`);
+      // 外圈必须是单一颜色，而且不等于原图最外侧（证明不是镜像/复制）
+      const raw = await sharp(path.join(sD, 'S.png')).raw().toBuffer({ resolveWithObject: true });
+      const W2 = raw.info.width, H2 = raw.info.height, C2 = raw.info.channels;
+      const at = (x, y) => { const i = (y * W2 + x) * C2; return [raw.data[i], raw.data[i + 1], raw.data[i + 2]]; };
+      const leftOut = at(0, Math.floor(H2 / 2));
+      const leftIn = at(rs.px.x, Math.floor(H2 / 2));
+      assertOk('纯色：最外一列是填的纯色（不含原图渐变）', Math.abs(leftOut[0] - leftOut[1]) < 3 && Math.abs(leftOut[1] - leftOut[2]) < 3, leftOut.join(','));
+      assertOk('纯色：外圈颜色 ≠ 原图首列（不是镜像/复制）', Math.abs(leftOut[0] - leftIn[0]) > 5, `外圈=${leftOut[0]} 原图首列=${leftIn[0]}`);
+      // 原图区域必须一个像素不动
+      const ex2 = await sharp(path.join(sD, 'S.png')).extract({ left: rs.px.x, top: rs.px.y, width: 200, height: 200 }).raw().toBuffer({ resolveWithObject: true });
+      let diff2 = 0;
+      const chn2 = ex2.info.channels;
+      for (let p = 0; p < 200 * 200; p++) for (let c = 0; c < 3; c++) if (g2[p * 3 + c] !== ex2.data[p * chn2 + c]) diff2++;
+      assertOk('纯色：原图像素一个不动', diff2 === 0, '差异字节 ' + diff2);
+      // 切回镜像：不能越扩越大（两种方式都从 .nobleed 原图算）
+      const rb = await bl.applyBleed({ outDir: sD, inDir: sIn, name: 'S.png', mode: 'mirror' });
+      const mb = await sharp(path.join(sD, 'S.png')).metadata();
+      assertOk('纯色：切回镜像不越扩越大', rb.mode === 'mirror' && mb.width === mm.width && mb.height === mm.height, `${mb.width}×${mb.height}`);
+      bl.setBleedFlag('S.png', false);
+      bl.removeBleed({ outDir: sD, name: 'S.png' });
+      fs.rmSync(sD, { recursive: true, force: true });
+      fs.rmSync(sIn, { recursive: true, force: true });
+    }
 
     // ── 镜像补边（代替原来复制最外圈像素的 copy）：纯色图看不出区别，所以用渐变色验证 ──
     // 渐变色上下左右对称时，镜像过的样子与复制完全相同，所以刻意用「左黑右白」的非对称图。
@@ -1007,12 +1085,13 @@ try {
         { file: 'G.png', orders: [{ orderNo: 'A', spec: '40cmX60cm' }] },
       ] }));
       bl.setBleedFlag('G.png', true);
-      const rg = await bl.applyBleed({ outDir: gD, inDir: gIn, name: 'G.png' });
+      // 这一段测的是镜像本身，必须显式指定（默认已经是纯色）
+      const rg = await bl.applyBleed({ outDir: gD, inDir: gIn, name: 'G.png', mode: 'mirror' });
       assertOk('加宽(镜像)：渐变图加宽成功', rg.ok, rg.message);
       const px1 = rg.px?.x ?? 3;
       const py1 = rg.px?.y ?? 3;
       const gm = await sharp(path.join(gD, 'G.png')).raw().toBuffer({ resolveWithObject: true });
-      // 方图不是正方形像素换算：200/60×1=3 → x，200/40×1=5 → y（bleedPx 逐轴各算各的）
+      // 方图不是正方形像素换算：200/60×2≈7 → x，200/40×2=10 → y（bleedPx 逐轴各算各的）
       assertOk('加宽(镜像)：尺寸 = 原图 + 左右各 x / 上下各 y',
         gm.info.width === 200 + 2 * px1 && gm.info.height === 200 + 2 * py1,
         `${gm.info.width}×${gm.info.height} vs 期望 ${200 + 2 * px1}×${200 + 2 * py1}（px=${px1},${py1}）`);

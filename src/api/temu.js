@@ -572,9 +572,14 @@ export function fetchCutoutSource(name) {
   return http.get('/api/cutout/state', { params: { src: name }, responseType: 'blob' });
 }
 
-/** 逐张「加宽 1cm」开关：on=true 立刻加宽已有产物（之后重抠也自动加），false 还原加宽前原图 */
-export function saveCutoutBleed(name, on) {
-  return http.post('/api/cutout/bleed', { name, on });
+/** 逐张「加宽 2cm」开关：on=true 立刻加宽已有产物（之后重抠也自动加），false 还原加宽前原图。mode 可选传('mirror'|'solid') */
+export function saveCutoutBleed(name, on, mode) {
+  return http.post('/api/cutout/bleed', mode ? { name, on, mode } : { name, on });
+}
+
+/** 只改补边方式（不动勾选）：服务端会立刻按新方式重算已有产物 */
+export function saveCutoutBleedMode(name, mode) {
+  return http.post('/api/cutout/bleed-mode', { name, mode });
 }
 
 /** 设/清某张图的出图比例。ratio 传 null/'' = 清除覆盖，回到跟随全局默认（3:2） */

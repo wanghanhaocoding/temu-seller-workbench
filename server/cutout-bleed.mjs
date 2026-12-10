@@ -1,9 +1,9 @@
 /**
- * 抠图产物 · 逐张「加宽 1cm」（工厂对带边框地垫的要求）
+ * 抠图产物 · 逐张「加宽 2cm」（工厂对带边框地垫的要求）
  *
- * 口径（老板 2026-11-28 定）：
- *   · 四边各往外扩 1cm：画布变大，用边缘像素向外复制补一圈（图案本身不缩、不变形）。
- *     40×60cm 的地垫产物按 42×62cm 的比例出；像素按订单规格逐轴换算（宽边 px/cm、高边 px/cm 各算各的）。
+ * 口径（老板 2026-11-28 定，2026-12-07 改为 2cm）：
+ *   · 四边各往外扩 2cm：画布变大，用边缘像素向外复制补一圈（图案本身不缩、不变形）。
+ *     40×60cm 的地垫产物按 44×64cm 的比例出；像素按订单规格逐轴换算（宽边 px/cm、高边 px/cm 各算各的）。
  *   · 哪些图加：页面上逐张勾选（开关存 data/cutout/bleed.json，键 = 收件目录文件名，同 ratios.json 口径）。
  *   · 在哪一步加：出图后自动加、直接存进产物（回填淘金用的就是加宽后的图）；
  *     加宽前的原图留在 out/.nobleed/<产物文件名>，取消勾选即还原。
@@ -19,7 +19,7 @@ import { outputFileFor, OUTPUT_JPEG_QUALITY } from './cutout-output.mjs';
 let sharpLib = null;
 try { sharpLib = (await import('sharp')).default; } catch { /* 没装就报错，不静默出错图 */ }
 
-export const BLEED_CM = 1;
+export const BLEED_CM = 2;
 export const NOBLEED_DIR = '.nobleed';
 
 /** 开关表文件。CUTOUT_BLEED_CONFIG 可覆盖路径（验证脚本隔离用，同 CUTOUT_RATIO_CONFIG） */
@@ -29,12 +29,35 @@ export const BLEED_CONFIG_FILE = process.env.CUTOUT_BLEED_CONFIG
 
 /* ── 开关表 ─────────────────────────────────────────── */
 
+/**
+ * 补边方式。
+ *   · mirror：取最外一圈往里翻（默认）。满版纹理图（草地/手柄/渐变）用它，
+ *     裁切偏差露出的那一丝与原图边缘一致，看不出接缝。
+ *   · solid：取边缘内侧条带的中位色填满外圈。带边框的图（金框、卷草角花）用它，
+ *     否则镜像会把边框复制一份贴在画布外面，成品上出现两道框。
+ *
+ * 为什么手动选而不是自动判：实测三种统计判据（边缘跳变率 / 沿边-垂直梯度比 /
+ * 边缘剖面起伏）在同一批图上全部重叠——同样是带框图，剖面起伏能从 0.078 到 0.904，
+ * 而满版手柄图能到 0.988。判错了直接印在成品上，所以让人定，不猜。
+ */
+export const BLEED_MODES = ['solid', 'mirror'];
+/**
+ * 默认纯色。为什么不是镜像：这批图大多是带金框/角花的地垫图案，镜像会把边框复制一份
+ * 贴在画布外面，成品上多出一道框；纯色外圈在印刷出血里是标准做法，且永不串图。
+ * 满版纹理图（草地、渐变、无边框图）需要纹理连续时才手动改成镜像。
+ */
+export const DEFAULT_BLEED_MODE = 'solid';
+
 export function loadBleed() {
   try {
     const j = JSON.parse(fs.readFileSync(BLEED_CONFIG_FILE, 'utf8'));
-    return { updatedAt: j?.updatedAt ?? null, items: j?.items && typeof j.items === 'object' ? j.items : {} };
+    return {
+      updatedAt: j?.updatedAt ?? null,
+      items: j?.items && typeof j.items === 'object' ? j.items : {},
+      modes: j?.modes && typeof j.modes === 'object' ? j.modes : {},
+    };
   } catch {
-    return { updatedAt: null, items: {} };
+    return { updatedAt: null, items: {}, modes: {} };
   }
 }
 
@@ -42,15 +65,42 @@ export function isBleedOn(name) {
   return loadBleed().items[String(name ?? '').trim()] === true;
 }
 
+/** 某张图选的补边方式；没存过/存坏了 → 默认（纯色） */
+export function bleedModeOf(name) {
+  const m = loadBleed().modes[String(name ?? '').trim()];
+  return BLEED_MODES.includes(m) ? m : DEFAULT_BLEED_MODE;
+}
+
+function saveBleed(reg) {
+  reg.updatedAt = new Date().toISOString();
+  fs.mkdirSync(path.dirname(BLEED_CONFIG_FILE), { recursive: true });
+  fs.writeFileSync(BLEED_CONFIG_FILE, `${JSON.stringify(reg, null, 2)}\n`);
+}
+
 export function setBleedFlag(name, on) {
   const key = String(name ?? '').trim();
   if (!key) throw new Error('图片名不能为空');
   const reg = loadBleed();
-  if (on) reg.items[key] = true; else delete reg.items[key];
-  reg.updatedAt = new Date().toISOString();
-  fs.mkdirSync(path.dirname(BLEED_CONFIG_FILE), { recursive: true });
-  fs.writeFileSync(BLEED_CONFIG_FILE, `${JSON.stringify(reg, null, 2)}\n`);
+  // 取消勾选时连补边方式一起清：下次勾上就是干净的默认值（纯色），不留上回选过的值
+  if (on) reg.items[key] = true;
+  else { delete reg.items[key]; delete reg.modes[key]; }
+  saveBleed(reg);
   return { name: key, on: !!on };
+}
+
+/**
+ * 改补边方式。只有已勾选加宽的图才能存（没勾的存了也没意义，只会变成脏数据）。
+ * 默认值也显式存：默认是纯色，所以选「镜像」必须落盘，否则读回来又是纯色。
+ */
+export function setBleedMode(name, mode) {
+  const key = String(name ?? '').trim();
+  if (!key) throw new Error('图片名不能为空');
+  if (!BLEED_MODES.includes(mode)) throw new Error(`补边方式只支持 ${BLEED_MODES.join(' / ')}`);
+  const reg = loadBleed();
+  if (reg.items[key] !== true) throw new Error('这张图还没勾选加宽');
+  reg.modes[key] = mode;
+  saveBleed(reg);
+  return { name: key, mode };
 }
 
 /* ── 订单尺寸 ───────────────────────────────────────── */
@@ -93,7 +143,7 @@ function dimsOfImage(im) {
 }
 
 /**
- * 每边要补多少像素：按图的朝向把长短边对上（横图宽=长边，竖图高=长边），逐轴换算 1cm 的像素。
+ * 每边要补多少像素：按图的朝向把长短边对上（横图宽=长边，竖图高=长边），逐轴换算 cm 的像素。
  * @returns {{x:number, y:number}} 左右各 x、上下各 y
  */
 export function bleedPx(width, height, dims, cm = BLEED_CM) {
@@ -131,7 +181,68 @@ async function encodeLike(img, ext) {
 }
 
 /**
- * 四边镜像补边（代替 `extendWith:'copy'`）。
+ * 纯色补边（带框图案用）。
+ *
+ * 取边缘内侧一条带求**中位色**（不用均值：均值会被边缘那道细金线拉亮），
+ * 再把外圈填成这个颜色。
+ *
+ * 为什么不用 sharp 的 `extendWith:'copy'`：copy 把最外一列像素原样往外锺，
+ * 带框图的边缘是卷草角花和各种框线，铺出去就变成一道道竖条纹（实测很明显），
+ * 比镜像还楷。纯色至少是干净的，印刷厂做出血也是这个做法。
+ *
+ * @returns {Promise<{buffer:Buffer, px:{x:number,y:number}, fill:string}>}
+ */
+async function solidExpand(buf, px) {
+  const { x: wantX, y: wantY } = px;
+  if (wantX <= 0 && wantY <= 0) return { buffer: buf, px: { x: 0, y: 0 }, fill: '' };
+
+  const { data, info } = await sharpLib(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const W = info.width, H = info.height, ch = info.channels;
+  // 与镜像同一道上限：条带不能比图本身还宽，否则会跟自己重叠
+  const lx = Math.min(wantX, Math.floor(W / 2));
+  const ry = Math.min(wantY, Math.floor(H / 2));
+
+  // 取样带 = 边缘往里 3%（避开最外侧那根细框本身），逐通道取中位色
+  const band = Math.max(4, Math.round(Math.min(W, H) * 0.03));
+  const chans = Array.from({ length: ch }, () => []);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (x < band || x >= W - band || y < band || y >= H - band) {
+        const i = (y * W + x) * ch;
+        for (let c = 0; c < ch; c++) chans[c].push(data[i + c]);
+      }
+    }
+  }
+  const fill = chans.map((arr) => {
+    if (!arr.length) return 0;
+    const s = Float64Array.from(arr).sort();
+    return s[Math.floor(s.length / 2)];
+  });
+
+  const OW = W + 2 * lx, OH = H + 2 * ry;
+  const out = Buffer.alloc(OW * OH * ch);
+  for (let oy = 0; oy < OH; oy++) {
+    const insideY = oy >= ry && oy < ry + H;
+    for (let ox = 0; ox < OW; ox++) {
+      const o = (oy * OW + ox) * ch;
+      if (insideY && ox >= lx && ox < lx + W) {
+        const s = ((oy - ry) * W + (ox - lx)) * ch;
+        for (let c = 0; c < ch; c++) out[o + c] = data[s + c];
+      } else {
+        for (let c = 0; c < ch; c++) out[o + c] = fill[c];
+      }
+    }
+  }
+
+  return {
+    buffer: await sharpLib(out, { raw: { width: OW, height: OH, channels: ch } }).png().toBuffer(),
+    px: { x: lx, y: ry },
+    fill: `rgb(${fill.slice(0, 3).join(',')})`,
+  };
+}
+
+/**
+ * 四边镜像补边（满版纹理图用）。
  *
  * 为什么不用 copy：copy 把最外圈像素原样往外铺，遇到做旧/锈蚀/渐变的边框会变成
  * 一条纯色平带，跟纹理拼在一起很违和（实测 WHAT HAPPENS IN THE CATIO 这类图）。
@@ -201,17 +312,19 @@ async function mirrorExpand(buf, px) {
 }
 
 /**
- * 给某张产物四边各扩 1cm（幂等：有 .nobleed 原图就从原图算）。
- * @param {{outDir:string, inDir:string, name:string}} p name = 收件目录文件名
+ * 给某张产物四边各扩 BLEED_CM（幂等：有 .nobleed 原图就从原图算）。
+ * @param {{outDir:string, inDir:string, name:string, mode?:'mirror'|'solid'}} p
+ *   name = 收件目录文件名；mode 不传 → 读这张图存的设置（默认 mirror）
  * @returns {Promise<{ok:boolean, file?:string, message:string, px?:{x:number,y:number}, dims?:object, before?:string, after?:string}>}
  */
-export async function applyBleed({ outDir, inDir, name }) {
+export async function applyBleed({ outDir, inDir, name, mode }) {
   const stem = path.basename(name, path.extname(name));
   const cur = outputFileFor(outDir, stem);
   if (!cur) return { ok: false, message: '还没有产物，抠完会自动加宽' };
   if (!sharpLib) return { ok: false, message: '未安装 sharp，没法加宽' };
   const dims = orderDimsCm(inDir, name);
-  if (!dims) return { ok: false, message: '订单规格里读不出地垫尺寸（要像「40cmX60cm」这样长宽都有），没法换算 1cm 是多少像素' };
+  if (!dims) return { ok: false, message: `订单规格里读不出地垫尺寸（要像「40cmX60cm」这样长宽都有），没法换算 ${BLEED_CM}cm 是多少像素` };
+  const how = BLEED_MODES.includes(mode) ? mode : bleedModeOf(name);
 
   const backupDir = path.join(path.resolve(outDir), NOBLEED_DIR);
   fs.mkdirSync(backupDir, { recursive: true });
@@ -223,7 +336,10 @@ export async function applyBleed({ outDir, inDir, name }) {
   const buf = fs.readFileSync(orig);
   const meta = await sharpLib(buf).metadata();
   const want = bleedPx(meta.width, meta.height, dims);
-  const { buffer: expanded, px } = await mirrorExpand(buf, want);
+  // 两种补边都在原图（.nobleed/）上算，所以切换方式不会越扩越大
+  const { buffer: expanded, px } = how === 'solid'
+    ? await solidExpand(buf, want)
+    : await mirrorExpand(buf, want);
   const out = await encodeLike(sharpLib(expanded), path.extname(orig).toLowerCase());
   // 产物扩展名跟原图走（原图是 .jpg 就写 .jpg）；与当前产物扩展名不同时清掉旧的那份
   const dst = path.join(path.resolve(outDir), path.basename(orig));
@@ -231,14 +347,15 @@ export async function applyBleed({ outDir, inDir, name }) {
   fs.writeFileSync(tmp, out);
   fs.renameSync(tmp, dst);
   if (path.resolve(cur) !== path.resolve(dst) && fs.existsSync(cur)) fs.rmSync(cur, { force: true });
-  // px 用 mirrorExpand 回报的**实际值**：条带被夹到图宽/高一半时，实际加的比换算值少，
+  // px 用实际回报的值：条带被夹到图宽/高一半时，实际加的比换算值少，
   // 按换算值报尺寸会与实际落盘大小不符（会骗到页面和自检）。
   const clamped = px.x < want.x || px.y < want.y;
+  const bandName = how === 'solid' ? '纯色' : '镜像';
   return {
-    ok: true, file: dst, px, dims, clamped,
+    ok: true, file: dst, px, dims, clamped, mode: how,
     before: `${meta.width}×${meta.height}`, after: `${meta.width + 2 * px.x}×${meta.height + 2 * px.y}`,
-    message: `已加宽 ${BLEED_CM}cm（按 ${dims.long}×${dims.short}cm：左右各 ${px.x}px、上下各 ${px.y}px，${meta.width}×${meta.height} → ${meta.width + 2 * px.x}×${meta.height + 2 * px.y}）`
-      + (clamped ? `；注意：图太小，镜像条带已截到图的一半，实际比 ${BLEED_CM}cm 少` : ''),
+    message: `已加宽 ${BLEED_CM}cm（按 ${dims.long}×${dims.short}cm：左右各 ${px.x}px、上下各 ${px.y}px，${meta.width}×${meta.height} → ${meta.width + 2 * px.x}×${meta.height + 2 * px.y}；${bandName}补边）`
+      + (clamped ? `；注意：图太小，补边条带已截到图的一半，实际比 ${BLEED_CM}cm 少` : ''),
   };
 }
 

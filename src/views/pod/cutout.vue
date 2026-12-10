@@ -187,16 +187,33 @@
               <span v-if="record.srcRatio" class="hint">原图 {{ record.srcRatio }}</span>
               <span v-else class="hint">原图比例未知</span>
             </div>
-            <!-- 加宽 1cm：带边框的地垫工厂要求四边各扩 1cm。逐张勾，勾上立刻对已有产物生效，之后重抠也自动加 -->
+            <!-- 加宽 2cm：带边框的地垫工厂要求四边各扩 2cm。逐张勾，勾上立刻对已有产物生效，之后重抠也自动加 -->
             <div class="bleed-line">
               <a-tooltip :title="record.bleed?.dims
                 ? `四边各往外扩 ${record.bleed.cm}cm（按 ${record.bleed.dims.long}×${record.bleed.dims.short}cm 换算像素，用边缘颜色补）`
-                : '订单规格里读不出长宽（如 40cmX60cm），没法换算 1cm 是多少像素'">
+                : `订单规格里读不出长宽（如 40cmX60cm），没法换算 ${record.bleed?.cm ?? 2}cm 是多少像素`">
                 <a-checkbox
                   :checked="!!record.bleed?.on"
                   :disabled="!record.bleed?.dims || bleedBusy.has(record.name)"
                   @change="(e) => toggleBleed(record, e.target.checked)"
-                >加宽 {{ record.bleed?.cm ?? 1 }}cm</a-checkbox>
+                >加宽 {{ record.bleed?.cm ?? 2 }}cm</a-checkbox>
+              </a-tooltip>
+              <!-- 补边方式：默认纯色（带边框图案不会多出一道框），满版纹理图可改镜像。
+                   为什么还得留选项：满版纹理（草地、渐变）用纯色会在边缘出现一条硬分界。 -->
+              <a-tooltip v-if="record.bleed?.on && record.bleed?.dims"
+                :title="(record.bleed?.mode ?? record.bleed?.defaultMode) === 'mirror'
+                  ? '镜像补边：把最外一圈翻出去铺，纹理连续（适合满版纹理的图；带边框的图会多出一道框）'
+                  : '纯色补边（默认）：外圈填边缘的中位色，不复制图案（带边框/角花的图不会多出一道框）'">
+                <a-select
+                  size="small"
+                  class="bleed-mode"
+                  :value="record.bleed?.mode ?? record.bleed?.defaultMode ?? 'solid'"
+                  :disabled="bleedBusy.has(record.name)"
+                  @change="(m) => changeBleedMode(record, m)"
+                >
+                  <a-select-option value="solid">纯色</a-select-option>
+                  <a-select-option value="mirror">镜像</a-select-option>
+                </a-select>
               </a-tooltip>
               <span v-if="record.bleed?.applied" class="hint bleed-on">已加宽</span>
               <span v-else-if="record.bleed?.on && !record.result" class="hint">抠完自动加</span>
@@ -585,7 +602,7 @@ import {
   fetchCutoutState, fetchCutoutThumb, fetchCutoutSource, startTask, fetchDoubaoStatus, fetchDoubaoAccounts, openDoubaoWindow,
   runCutoutPull, saveCutoutPullSettings, openTaojinLogin, fetchCutoutPullStatus,
   saveCutoutPushSettings, runCutoutPush,
-  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio, saveCutoutBleed,
+  removeCutoutItem, openCutoutFolder, fetchCutoutCategories, saveCutoutCategories, saveCutoutRatio, saveCutoutBleed, saveCutoutBleedMode,
   fetchCutoutSettings, saveCutoutSettings,
   saveCutoutCategory, uploadCutoutRef, removeCutoutRef, fetchCutoutRef,
   saveCutoutManualPrompt,
@@ -1035,7 +1052,7 @@ async function loadThumb(name, silent = false) {
     inflight.delete(name);
   }
 }
-/* ── 逐张「加宽 1cm」────────────────── */
+/* ── 逐张「加宽 2cm」────────────────── */
 const bleedBusy = reactive(new Set());
 async function toggleBleed(record, on) {
   bleedBusy.add(record.name);
@@ -1044,7 +1061,7 @@ async function toggleBleed(record, on) {
     const i = items.value.findIndex((x) => x.name === record.name);
     if (i >= 0) {
       const applied = on ? (r?.applied ?? false) : false;
-      items.value[i] = { ...items.value[i], bleed: { ...items.value[i].bleed, on, applied } };
+      items.value[i] = { ...items.value[i], bleed: { ...items.value[i].bleed, on, applied, mode: on ? (r?.mode ?? items.value[i].bleed?.mode) : items.value[i].bleed?.mode } };
     }
     // 产物文件变了：丢掉旧缩略，重新拉（对比/预览才是新图）
     if (record.result) { dropThumb(record.name); loadThumb(record.name, true); }
@@ -1052,6 +1069,23 @@ async function toggleBleed(record, on) {
     else message.success(`${record.name}：${r?.message ?? (on ? '已勾选加宽' : '已取消加宽')}`);
   } catch (e) {
     message.error('加宽设置失败：' + e.message);
+  } finally {
+    bleedBusy.delete(record.name);
+  }
+}
+
+/** 换补边方式：服务端会立刻按新方式重算已有产物（不用先取消再勾选） */
+async function changeBleedMode(record, mode) {
+  bleedBusy.add(record.name);
+  try {
+    const r = await saveCutoutBleedMode(record.name, mode);
+    const i = items.value.findIndex((x) => x.name === record.name);
+    if (i >= 0) items.value[i] = { ...items.value[i], bleed: { ...items.value[i].bleed, mode, applied: r?.applied ?? items.value[i].bleed?.applied } };
+    if (record.result) { dropThumb(record.name); loadThumb(record.name, true); }
+    if (r?.applied || !record.result) message.success(`${record.name}：${r?.message ?? '已切换补边方式'}`);
+    else message.warning(`${record.name}：${r?.message ?? '没重算'}`, 6);
+  } catch (e) {
+    message.error('切换补边方式失败：' + e.message);
   } finally {
     bleedBusy.delete(record.name);
   }
@@ -1923,6 +1957,8 @@ onBeforeUnmount(() => {
 .ratio-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .bleed-line { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; }
 .bleed-line :deep(.ant-checkbox-wrapper) { font-size: 12px; }
+.bleed-mode { width: 76px; }
+.bleed-mode :deep(.ant-select-selector) { font-size: 12px; }
 .bleed-on { color: #389e0d; }
 /* 自定义参考图：行内小方片 + 「+ 添加」（label 包隐藏 input，点一下就能选文件） */
 .ref-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
