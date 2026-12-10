@@ -830,6 +830,9 @@ async function selectRatio(send, evaluate, target) {
   throw new Error(`出图比例没变成「${target}」（现在还是「${after?.text ?? '未知'}」）`);
 }
 
+/** 「只回文字」的宽限：豆包常见是文字先到、图随后同一条消息里补上 */
+const TEXT_ONLY_GRACE_MS = 25000;
+
 /** 结果图的 CDN 路径特征（豆包把生成图放 /rc_gen_image/ 下，与界面图标 /rc/icon/ 区分开） */
 const RESULT_PATH = '/rc_gen_image/';
 
@@ -857,6 +860,22 @@ async function waitFor(evaluate, expr, { timeoutMs = 30000, intervalMs = 700, la
   }
   throw new Error(`等待「${label}」超时（${Math.round(timeoutMs / 1000)}s），当前状态：${JSON.stringify(last)?.slice(0, 300)}`);
 }
+
+/**
+ * 「豆包回了文字但没出图」探针：最后一条助手消息**已经说完**（出现操作栏）且里面没有结果图。
+ * 返回该消息的尾部文字（给报错用），否则 null。
+ *
+ * 为什么要它：等结果那段只认 `/rc_gen_image/`，一旦豆包拒答/只让你改描述（纯文本回复），
+ * 就只能是空等满 300s —— 实测一次卡死 300s 还把同一账号的下一张排了 5 分钟队。
+ */
+const TEXT_ONLY_REPLY_EXPR = `(() => {
+  const msgs = [...document.querySelectorAll('[data-testid=receive_message]')];
+  const last = msgs.at(-1);
+  if (!last) return null;
+  const done = !!last.querySelector('[data-testid=message_action_bar]');
+  const hasImg = !!last.querySelector('[data-testid=message_image_content] img, img[src*="${RESULT_PATH}"]');
+  return done && !hasImg ? (last.innerText || '').trim().slice(-300) : null;
+})()`;
 
 /** 当前页面有哪些 testid 锚点（差异化了就靠它重新对锚点） */
 const listTestIds = `(() => [...document.querySelectorAll('[data-testid]')].map(e => e.getAttribute('data-testid')).filter((v,i,a) => a.indexOf(v) === i).join(','))()`;
@@ -1227,7 +1246,7 @@ async function generateOneInner({
       await evaluate(`(() => { const b = document.querySelector('${SEL.sendBtn}'); if (b) b.click(); return !!b; })()`);
       if (!(await waitSent({ evaluate, expr: inputText }))) {
         let shot = null;
-        try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-send-fail-${Date.now()}.png`) })).file; } catch { /* 截图失败不掩盖原错 */ }
+        try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-send-fail-${Date.now()}.png`), account })).file; } catch { /* 截图失败不掩盖原错 */ }
         throw new Error(`没能把消息发出去${shot ? `，现场截图：${shot}` : ''}；当前锚点：${await evaluate(listTestIds)}`);
       }
     }
@@ -1235,6 +1254,8 @@ async function generateOneInner({
     // 等结果：以「DOM 里出现 /rc_gen_image/ 的图」为准
     step('等待生成');
     let pick = null;
+    // 「只回文字」判定的起始时刻：宽限期内图片晚到就不算失败
+    let textOnlySince = null;
     const genDeadline = Date.now() + timeoutMs;
     while (Date.now() < genDeadline) {
       await sleep(3000);
@@ -1250,11 +1271,25 @@ async function generateOneInner({
         const acct = resolveDoubaoAccount(account);
         throw quotaErrorOf(acct.label, quotaHit, acct.id);
       }
+      // 再判「只回了文字、没出图」：留 TEXT_ONLY_GRACE_MS 宽限（图片常在同一消息里晚到），
+      // 宽限过了还不出来就立刻失败 —— 比空等 300s 快 10 倍，且错误里带豆包原话。
+      const onlyText = await evaluate(TEXT_ONLY_REPLY_EXPR);
+      if (onlyText) {
+        if (textOnlySince === null) textOnlySince = Date.now();
+        else if (Date.now() - textOnlySince > TEXT_ONLY_GRACE_MS) {
+          let shot = null;
+          try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-textonly-${Date.now()}.png`), account })).file; } catch { /* 截图失败不掩盖原错 */ }
+          throw new Error(`豆包只回了文字、没出图：${onlyText.slice(-160)}${shot ? `（现场截图：${shot}）` : ''}`);
+        }
+      } else {
+        textOnlySince = null;
+      }
     }
     if (!pick) {
       let shot = null;
-      try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-fail-${Date.now()}.png`) })).file; } catch { /* 截图失败不掩盖原错 */ }
-      throw new Error(`等豆包生成结果超时（${Math.round(timeoutMs / 1000)}s）${shot ? `，现场截图：${shot}` : ''}`);
+      try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-fail-${Date.now()}.png`), account })).file; } catch { /* 截图失败不掩盖原错 */ }
+      const tail = String(await evaluate("document.body ? document.body.innerText : ''") ?? '').trim().slice(-160);
+      throw new Error(`等豆包生成结果超时（${Math.round(timeoutMs / 1000)}s）${shot ? `，现场截图：${shot}` : ''}${tail ? `；页面尾部：${tail}` : ''}`);
     }
 
     step('取回结果图');
