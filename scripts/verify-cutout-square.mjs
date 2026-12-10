@@ -8,6 +8,8 @@
  *   T3 主体缺一大角（纵深 > 15%） → 不动，说明原因（安全阀）
  *   T4 四角颜色不一致 → 不动（没有统一背景，不该乱填）
  *   T5 对已补过的图再跑一次 → 从 .cornerbak 重算，结果稳定
+ *   T6 白底散点印花 → 不动（白底属于设计）
+ *   T7 满幅印花的黑边条（四角采样落在图案自己身上）→ 不动，**比例必须不变**
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -122,6 +124,23 @@ const before6 = fs.readFileSync(f6);
 const r6 = await squareCorners(f6);
 assertOk('白底散点 → 不动（白底属于设计）', r6.changed === false && /白底属于设计/.test(r6.message), r6.message);
 assertOk('文件没动', Buffer.compare(before6, fs.readFileSync(f6)) === 0);
+
+/* T7 满幅印花的边条：四角采样落在图案自己的边条上，不能当白边裁 */
+console.log('\n=== T7 满幅印花 + 图案自带黑边条（3:2）→ 不动，比例不变 ===');
+const f7 = path.join(TMP, 'framed.png');
+// 1920×1280 的缩小版：上下各一条波浪边的黑边条（波浪 = 真实产物那种不齐的边），中间红底
+await makeSvg(f7, `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400">
+  <rect width="600" height="400" fill="rgb(190,45,50)"/>
+  <path d="M0,0 H600 V50 L540,40 L480,52 L420,41 L360,50 L300,42 L240,51 L180,43 L120,50 L60,41 L0,49 Z" fill="#111111"/>
+  <path d="M0,400 H600 V350 L540,360 L480,348 L420,359 L360,350 L300,358 L240,349 L180,357 L120,350 L60,359 L0,351 Z" fill="#111111"/>
+</svg>`);
+const before7 = fs.readFileSync(f7);
+const r7 = await squareCorners(f7);
+const i7 = await raw(f7);
+assertOk('边条是图案本身 → 不补角', r7.changed === false && /图案本身/.test(r7.message), r7.message);
+assertOk('**画幅比例不变（3:2）**', i7.W === 600 && i7.H === 400, `${i7.W}×${i7.H}`);
+assertOk('文件字节不变', Buffer.compare(before7, fs.readFileSync(f7)) === 0);
+assertOk('没产生备份', !fs.existsSync(path.join(TMP, CORNER_BAK_DIR, 'framed.png')));
 
 fs.rmSync(TMP, { recursive: true, force: true });
 console.log(failed ? `\nFAIL 补直角自检：${failed} 条不通过` : '\nOK cutout-square 全部断言通过');

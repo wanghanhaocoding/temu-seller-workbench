@@ -17,6 +17,11 @@
  *     实测：圆角地垫 0.24%，白底收纳箱 26.6%，差两个数量级。
  *     ⚠ 这一条是踩坑换来的（2026-12-03 收纳箱：豆包已经出对了白底印花，旧版把白底当背景
  *     填了 653,310px（全图 26%），整张糊成深灰网格）；
+ *   · **裁边只能等比裁**：画布比例就是设定档位（豆包按 3:2 出），裁完比例变了说明裁掉的是
+ *     图案本身，不是多余的边 → 整张不动（见 CROP_RATIO_TOL）。
+ *     ⚠ 也是踩坑换来的（2026-12-10 收纳箱 89026894267：豆包出的是 1920×1280 满幅印花，
+ *     上下各一条黑边条**是图案的一部分**，四角采样全落在黑边条上 → 被当背景裁掉，
+ *     1920×1280（1.500）裁成 1920×1096（1.752）/ 1920×956（2.008），比例废掉、成品没法印）；
  *   · 裁到内容 bbox（顺带干掉四周白边），再填剩下的角；
  *   · 填充取「同色同纹理」：横/纵两个方向各算一个候选色（最近内容像素往内推 K 像素后取
  *     7×7 窗口的内容平均色），**取离背景色最远的那个**当填充色。
@@ -42,6 +47,15 @@ export const CORNER_MAX_RATIO = 0.15;
  * 实测：圆角地垫 0.24%（该补），白底涂鸦收纳箱 26.6%（不能动）。
  */
 export const INNER_BG_MAX_RATIO = 0.15;
+/**
+ * 裁边允许的画幅比例偏移（相对原画布）。超过它 → 判定裁掉的是图案本身，整张不动。
+ *
+ * 为什么这条能分清「多余的白边」和「图案自己的边条」：画布比例就是设定档位（豆包按 3:2 出），
+ * 多余白边是**四周等厚**的，裁掉后比例基本不变；而图案自己的边条只在一两条边上，
+ * 裁掉就是单边少一块，比例必然明显偏移。
+ * 实测：等厚白边裁边 0.03%~1.7%（正常），收纳箱黑边条 17%、34%（异常）。
+ */
+export const CROP_RATIO_TOL = 0.05;
 /** 背景色判定容差（每通道差值） */
 export const BG_TOL = 12;
 /** 四角采样块边长 */
@@ -168,18 +182,12 @@ export async function squareCorners(file) {
   const cw = x1 - x0 + 1;
   const ch = y1 - y0 + 1;
 
-  // 裁到 bbox：像素与「边缘背景」标记一起搬
-  const crop = Buffer.alloc(cw * ch * C);
-  const cMask = new Uint8Array(cw * ch);
-  for (let y = 0; y < ch; y++) {
-    const srcStart = ((y0 + y) * W + x0) * C;
-    data.copy(crop, y * cw * C, srcStart, srcStart + cw * C);
-    for (let x = 0; x < cw; x++) cMask[y * cw + x] = mask[(y0 + y) * W + x0 + x];
-  }
-  const isBgC = (idx) => cMask[idx] === 1;
-
+  // bbox 内的边缘背景像素数：不搬 buffer 就能算，下面三道判据都要用
   let bgCount = 0;
-  for (let i = 0; i < cw * ch; i++) if (cMask[i]) bgCount += 1;
+  for (let y = y0; y <= y1; y++) {
+    const row = y * W;
+    for (let x = x0; x <= x1; x++) if (mask[row + x]) bgCount += 1;
+  }
   if (!bgCount) {
     return { ok: true, changed: false, file: abs, message: `本来就是直角（尺寸 ${W}×${H}）` };
   }
@@ -191,6 +199,28 @@ export async function squareCorners(file) {
       ok: true, changed: false, file: abs,
       message: `背景占画面 ${(innerBgRatio * 100).toFixed(1)}%（超过 ${(INNER_BG_MAX_RATIO * 100).toFixed(0)}%），白底属于设计本身，未补角`,
     };
+  }
+
+  // 画布比例 = 设定档位。裁完比例明显偏了就说明裁的是图案自己的边条（不是多余的边），整张不动：
+  // 单边裁掉一块会把 3:2 印成 2.0，成品直接没法用，比留一圈边更糟。
+  const ratioBefore = W / H;
+  const ratioAfter = cw / ch;
+  if (Math.abs(ratioAfter / ratioBefore - 1) > CROP_RATIO_TOL) {
+    return {
+      ok: true, changed: false, file: abs,
+      message: `裁到内容会变成 ${cw}×${ch}（比例 ${ratioAfter.toFixed(3)}，原 ${ratioBefore.toFixed(3)}，`
+        + `偏离 ${(Math.abs(ratioAfter / ratioBefore - 1) * 100).toFixed(0)}% 超过 ${(CROP_RATIO_TOL * 100).toFixed(0)}%），`
+        + `说明边缘是图案本身，未补角`,
+    };
+  }
+
+  // 裁到 bbox：像素与「边缘背景」标记一起搬
+  const crop = Buffer.alloc(cw * ch * C);
+  const cMask = new Uint8Array(cw * ch);
+  for (let y = 0; y < ch; y++) {
+    const srcStart = ((y0 + y) * W + x0) * C;
+    data.copy(crop, y * cw * C, srcStart, srcStart + cw * C);
+    for (let x = 0; x < cw; x++) cMask[y * cw + x] = mask[(y0 + y) * W + x0 + x];
   }
 
   // 安全阀：角落背景纵深超过短边的 15% → 判定不是圆角（是主体缺一块）
