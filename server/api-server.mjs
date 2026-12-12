@@ -52,6 +52,7 @@ import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { loadBleed, setBleedFlag, setBleedMode, bleedModeOf, BLEED_MODES, DEFAULT_BLEED_MODE, applyBleed, removeBleed, orderDimsMap, nobleedFileFor, nobleedCandidates, BLEED_CM } from './cutout-bleed.mjs';
 import { listRefs, saveRef, removeRef, clearRefs, MAX_REF_PER_IMAGE, MAX_REF_BYTES as MAX_CUTOUT_REF_BYTES } from './cutout-refs.mjs';
+import { loadTimings as loadCutoutTimings } from './cutout-timing.mjs';
 import {
   saveSwapInput, generateSwap, swapOutputPath, sendOutputsToCutout,
   listBasePresets, saveBasePresetFromInput, deleteBasePreset, presetImagePath, updatePresetMeta,
@@ -3217,6 +3218,7 @@ function cutoutState() {
   const bleedDims = orderDimsMap(inAbs);
   // 产物自检结果（生成时写入；历史产物靠「一键复查」重扫）
   const audits = loadAudit().items;
+  const timings = loadCutoutTimings();
   const st = getTaskStatus();
   const isCutout = st.taskType === 'cutout';
   const runningThis = !!st.running && isCutout;
@@ -3317,6 +3319,8 @@ function cutoutState() {
       maxRefs: MAX_REF_PER_IMAGE,
       // 产物自检：null = 还没体检过（历史产物或刚生成未跑），见 /api/cutout/audit
       audit: audits[stem] ?? null,
+      // 提示词就绪 / 开始出图 / 图片出来的时间（cutout-timing）；历史产物没记过 = null
+      timing: timings[stem] ?? null,
     };
   });
 

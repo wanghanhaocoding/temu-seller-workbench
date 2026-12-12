@@ -90,6 +90,15 @@
     </a-card>
 
     <!-- 任务进度（有抠图任务在跑/刚跑完时显示） -->
+    <!-- 豆包弹出验证码：需要人手动处理，单独用醒目的警告条，别淹没在小字步骤里 -->
+    <a-alert
+      v-if="captchaPending"
+      class="mb captcha-alert"
+      type="warning"
+      show-icon
+      message="豆包弹出了图片验证码，需要你手动完成"
+      description="请切到对应的豆包窗口完成验证。验证期间不计入超时；超过 10 分钟没处理会放弃这一张。完成后会自动继续。"
+    />
     <a-alert v-if="task" class="mb task-alert" :type="task.running ? (task.pauseRequested ? 'warning' : 'info') : 'success'" show-icon>
       <template #message>
         <a-space size="small" wrap>
@@ -302,6 +311,9 @@
                 <span v-if="record.prompt" class="hint">{{ record.prompt.chars }} 字</span>
               </a-space>
               <div v-if="record.prompt" class="prompt-preview">{{ record.prompt.text }}</div>
+              <div v-if="record.timing?.promptAt" class="hint time-line">
+                提示词 {{ fmtTime(record.timing.promptAt) }}<template v-if="record.timing.promptSource === 'manual'">（手填）</template>
+              </div>
               <span v-else class="hint">尚无（还没抠过）</span>
               <a-button v-if="record.prompt" size="small" type="link" @click="openPrompt(record)">全文</a-button>
               <a-button size="small" type="link" @click="openManualPrompt(record)">
@@ -319,6 +331,7 @@
             <a-tooltip v-if="record.audit && !record.audit.ok" :title="auditText(record)">
               <a-tag color="red" style="margin-top: 4px">自检不合格</a-tag>
             </a-tooltip>
+            <a-tag v-if="record.failMessage && failKind(record.failMessage)" :color="failKind(record.failMessage).color" style="margin-top: 4px">{{ failKind(record.failMessage).label }}</a-tag>
             <div v-if="record.failMessage" class="hint fail">{{ record.failMessage }}</div>
           </template>
           <template v-else-if="column.key === 'preview'">
@@ -329,6 +342,10 @@
               <a-spin v-else-if="inflight.has(record.name)" size="small" />
               <span v-else-if="record.result" class="prev-empty">加载中…</span>
               <span v-else class="prev-empty">尚无产物</span>
+              <div v-if="record.timing?.imageAt" class="hint time-line">
+                出图 {{ fmtTime(record.timing.imageAt) }}<template v-if="record.timing.genMs">（{{ Math.round(record.timing.genMs / 1000) }}s）</template>
+              </div>
+              <div v-else-if="record.timing?.genStartedAt" class="hint time-line">开始出图 {{ fmtTime(record.timing.genStartedAt) }}</div>
             </div>
           </template>
           <template v-else-if="column.key === 'action'">
@@ -338,7 +355,7 @@
                 size="small"
                 type="link"
                 @click="runOne(record)"
-              >重抠</a-button>
+              >{{ record.status === 'failed' ? '重试' : '重抠' }}</a-button>
               <a-tooltip :title="record.result ? '原图 vs 产物 并排看大图' : '还没有产物，先抠一张'">
                 <a-button
                   size="small"
@@ -1003,6 +1020,52 @@ const humanBytes = (n) => {
 };
 const statusLabel = (s) => ({ pending: '待处理', processing: '处理中', done: '已完成', failed: '失败' }[s] ?? s);
 
+/** ISO 时间 → 本地「MM-DD HH:mm:ss」；非法值原样不显示 */
+function fmtTime(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** 失败原因归类：把一长串报错压成一个标签，一眼分清该「重试」还是该「处理账号」 */
+function failKind(msg) {
+  const s = String(msg ?? '');
+  if (/验证码/.test(s)) return { label: '验证码未处理', color: 'orange' };
+  if (/过完验证码|卡住/.test(s)) return { label: '验证后卡住', color: 'orange' };
+  if (/额度/.test(s)) return { label: '额度用尽', color: 'red' };
+  if (/只回了文字/.test(s)) return { label: '豆包只回文字', color: 'gold' };
+  if (/超时/.test(s)) return { label: '超时', color: 'volcano' };
+  return null;
+}
+
+/**
+ * 豆包正在等人处理验证码：note 里带「验证码」且还没出现「已通过」。
+ * 后端 doubao-web 的步骤文案：「豆包弹出验证码…手动完成」→「验证码已通过…」。
+ */
+const captchaPending = computed(() => {
+  const t = task.value;
+  if (!t?.running) return false;
+  const n = String(t.note ?? '');
+  return /验证码/.test(n) && /手动完成/.test(n) && !/已通过/.test(n);
+});
+const ORIGIN_TITLE = typeof document !== 'undefined' ? document.title : '';
+let captchaNotified = false;
+watch(captchaPending, (on) => {
+  if (typeof document === 'undefined') return;
+  if (!on) { document.title = ORIGIN_TITLE; captchaNotified = false; return; }
+  document.title = '⚠ 豆包要验证码 · ' + ORIGIN_TITLE;
+  if (captchaNotified) return;
+  captchaNotified = true;
+  message.warning('豆包弹出了验证码，请到豆包窗口手动完成', 8);
+  // 人不在页面前时靠系统通知兜底；没授权就静默跳过，不弹授权框打扰
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('豆包需要验证码', { body: '请切到豆包窗口手动完成验证，完成后自动继续' });
+    }
+  } catch { /* 通知失败不影响主流程 */ }
+});
+
 /**
  * 这一行是不是任务当前正在处理的那张。
  * 后端把「当前项」放在 task.current（item.label ?? item.key），
@@ -1385,6 +1448,8 @@ function taskOptions() {
  *  以前是「演练出提示词 → 真执行复用留档」两步，但真执行里本来就是先反推再出图，
  *  多跑一遍只是把同一件事做两次；且默认就是手动点，不需要预演。 */
 async function runAll() {
+  // 点击是用户手势，此时请求通知权限不会被浏览器拦；已决定过就不会重复弹
+  try { if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission(); } catch { /* 无所谓 */ }
   const targets = items.value.filter((i) => i.status !== 'done');
   if (!targets.length) { message.info('没有待处理的图片'); return; }
   if (!doubao.loggedIn) { message.warning('豆包未登录，请先点「打开豆包窗口登录一次」'); return; }
@@ -1987,6 +2052,7 @@ onBeforeUnmount(() => {
 .task-line { display: flex; gap: 8px; flex-wrap: wrap; }
 .task-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .task-note { color: #1677ff; font-size: 12px; }
+.time-line { margin-top: 2px; font-variant-numeric: tabular-nums; }
 /* 紧凑条：只有一行内容的卡片（如豆包登录）不要占一整块的上下留白 */
 .strip { margin-bottom: 8px; }
 .dir-label { color: #666; font-size: 12px; }

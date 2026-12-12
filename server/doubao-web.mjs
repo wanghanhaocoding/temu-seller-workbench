@@ -833,6 +833,42 @@ async function selectRatio(send, evaluate, target) {
 /** 「只回文字」的宽限：豆包常见是文字先到、图随后同一条消息里补上 */
 const TEXT_ONLY_GRACE_MS = 25000;
 
+/** 单张出图的等待上限（不含人工验证码时间）。实测单张约 37s，300s 太长：卡住一张会把同账号后面的全部堵住。可用环境变量调大 */
+const DEFAULT_GEN_TIMEOUT_MS = Number(process.env.DOUBAO_GEN_TIMEOUT_MS) || 90000;
+/** 人工处理图片验证码的最长等待；超过就放弃这一张，别无限占着账号锁 */
+const CAPTCHA_MAX_WAIT_MS = Number(process.env.DOUBAO_CAPTCHA_MAX_WAIT_MS) || 10 * 60 * 1000;
+/** 验证码通过后，若还没有任何出图进展的最长等待（超过就判卡住并快速失败） */
+const POST_CAPTCHA_MAX_MS = Number(process.env.DOUBAO_POST_CAPTCHA_MAX_MS) || 90000;
+/** 验证码通过后多久还没动静，就检查「消息是不是根本没发出去」并补发一次 */
+const POST_CAPTCHA_RESEND_MS = 15000;
+
+/**
+ * 探测页面上是否有「可见的」验证码弹层，返回其文字片段；没有 → null。
+ * 只在弹层/对话框/验证码容器/验证码 iframe 里找，不扫整页正文，
+ * 避免豆包回复里恰好出现「验证」二字被误判。
+ * ⚠ 豆包验证码的真实 DOM 未实测（来自用户描述：图片验证码），这里按通用特征匹配，
+ *   首次命中会在日志里打出文字，方便之后收紧。
+ */
+const CAPTCHA_EXPR = `(() => {
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return false;
+    const s = getComputedStyle(el);
+    return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+  };
+  const TXT = /(安全验证|人机验证|图片验证|验证码|请完成.{0,6}验证|拖动.{0,6}滑块|按顺序点击|依次点击|点击.{0,8}(图|下方|文字)|向右滑动)/;
+  const frames = [...document.querySelectorAll('iframe')].filter((f) => /captcha|verify|geetest|turing/i.test(f.src || '') && vis(f));
+  if (frames.length) return 'iframe:' + (frames[0].src || '').slice(0, 80);
+  const boxes = document.querySelectorAll('[role=dialog],[class*=captcha i],[id*=captcha i],[class*=verify i],[class*=modal i],[class*=mask i]');
+  for (const el of boxes) {
+    if (!vis(el)) continue;
+    const t = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (t.length < 400 && TXT.test(t)) return t.slice(0, 80);
+    if (/captcha/i.test((el.className || '') + ' ' + (el.id || ''))) return 'class:' + String(el.className || el.id).slice(0, 60);
+  }
+  return null;
+})()`;
+
 /** 结果图的 CDN 路径特征（豆包把生成图放 /rc_gen_image/ 下，与界面图标 /rc/icon/ 区分开） */
 const RESULT_PATH = '/rc_gen_image/';
 
@@ -1100,7 +1136,7 @@ export async function generateOne(opts = {}) {
 }
 
 async function generateOneInner({
-  imagePath, imagePaths, prompt, outDir = 'data/pod/out', basename, timeoutMs = 300000, onStep, ratio = DEFAULT_DOUBAO_RATIO,
+  imagePath, imagePaths, prompt, outDir = 'data/pod/out', basename, timeoutMs = DEFAULT_GEN_TIMEOUT_MS, onStep, ratio = DEFAULT_DOUBAO_RATIO,
   account,
 } = {}) {
   // 多张参考图：imagePaths 优先（第一张仍作为产物命名的主图）；单张调用照旧用 imagePath
@@ -1256,15 +1292,84 @@ async function generateOneInner({
     let pick = null;
     // 「只回文字」判定的起始时刻：宽限期内图片晚到就不算失败
     let textOnlySince = null;
-    const genDeadline = Date.now() + timeoutMs;
+    let genDeadline = Date.now() + timeoutMs;
+    // 缩略图兜底的计时起点：必须是「开始等结果」而不是函数开头（那里还含导航/上传/发送，
+    // 90s 的 60% 只有 54s，会过早退而求其次拿到低清缩略图）
+    const waitStartedAt = Date.now();
+    // 验证码人工处理的时间不计入超时：累计暂停时长，从 deadline 与 60% 判据里扣掉
+    let pausedMs = 0;
+    let captchaSince = null;
+    let afterCaptchaAt = null;
+    let resent = false;
     while (Date.now() < genDeadline) {
       await sleep(3000);
+      let cap = null;
+      try { cap = await evaluate(CAPTCHA_EXPR); } catch { /* 页面切换瞬间 evaluate 会报错，下轮再看 */ }
+      if (cap) {
+        // 误判保险：弹层判据是通用特征，万一误命中而结果图其实已出，不能被它拦住 10 分钟
+        try {
+          const early = ((await evaluate(RESULT_IMGS_EXPR)) ?? []).filter((u) => u.indexOf('qvalue') < 0);
+          if (early.length) { pick = early.at(-1); console.warn(`[doubao] 验证码判据命中但结果图已出，按已出图处理：${cap}`); break; }
+        } catch { /* 取不到就按验证码处理 */ }
+        if (captchaSince === null) {
+          captchaSince = Date.now();
+          console.warn(`[doubao] 检测到验证码：${cap}`);
+          step('豆包弹出验证码，请在豆包窗口里手动完成');
+          try { await send('Page.bringToFront'); } catch { /* 提不到前台不影响等待 */ }
+        }
+        if (Date.now() - captchaSince > CAPTCHA_MAX_WAIT_MS) {
+          let shot = null;
+          try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-captcha-${Date.now()}.png`), account })).file; } catch { /* 截图失败不掩盖原错 */ }
+          const e = new Error(`豆包验证码 ${Math.round(CAPTCHA_MAX_WAIT_MS / 60000)} 分钟内没人处理，放弃这一张${shot ? `（现场截图：${shot}）` : ''}`);
+          e.code = 'DOUBAO_CAPTCHA_TIMEOUT';
+          throw e;
+        }
+        continue;
+      }
+      if (captchaSince !== null) {
+        const waited = Date.now() - captchaSince;
+        pausedMs += waited;
+        genDeadline += waited;
+        captchaSince = null;
+        afterCaptchaAt = Date.now();
+        textOnlySince = null;
+        step('验证码已通过，继续等待出图');
+        // 过验证后重新确认焦点模拟 + 视口：人工操作期间窗口常被切走/遮挡，豆包会停止渲染
+        try { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* 无所谓 */ }
+        await applyWideViewport(send);
+      }
       const urls = (await evaluate(RESULT_IMGS_EXPR)) ?? [];
       // 优先拿非压缩变体（qvalue 是界面缩略图，几万字节；原图是 MB 级）
       const full = urls.filter((u) => u.indexOf('qvalue') < 0);
       pick = (full.length ? full : urls).at(-1) ?? null;
       if (pick && pick.indexOf('qvalue') < 0) break;
-      if (pick && Date.now() - startedAt > timeoutMs * 0.6) break;
+      if (pick && Date.now() - waitStartedAt - pausedMs > timeoutMs * 0.6) break;
+      // 过验证码后的「卡住」兜底：
+      //   ① 一段时间没动静且输入框里还躺着提示词 = 验证码打断了发送 → 补发一次 Enter（只补一次，
+      //      且只在确认「没发出去」时才补，否则会重复出图、白耗额度）
+      //   ② 总等待超过 POST_CAPTCHA_MAX_MS 仍没出图 → 快速失败并留截图，不再干等
+      if (afterCaptchaAt !== null && !pick) {
+        const since = Date.now() - afterCaptchaAt;
+        if (!resent && since > POST_CAPTCHA_RESEND_MS) {
+          const pending = String((await evaluate(inputText)) ?? '');
+          const replies = Number(await evaluate("document.querySelectorAll('[data-testid=receive_message]').length")) || 0;
+          if (pending && replies === 0) {
+            resent = true;
+            step('验证码后消息没发出去，补发一次');
+            await evaluate(`(() => { const ed = document.querySelector('${SEL.input}'); if (ed) ed.focus(); return !!ed; })()`);
+            await dispatchEnter(send);
+            await waitSent({ evaluate, expr: inputText });
+            afterCaptchaAt = Date.now();
+          }
+        }
+        if (since > POST_CAPTCHA_MAX_MS) {
+          let shot = null;
+          try { shot = (await screenshot({ outFile: path.join('data', 'pod', `doubao-after-captcha-${Date.now()}.png`), account })).file; } catch { /* 截图失败不掩盖原错 */ }
+          const e = new Error(`豆包过完验证码后 ${Math.round(POST_CAPTCHA_MAX_MS / 1000)}s 仍没出图，判定卡住${shot ? `（现场截图：${shot}）` : ''}`);
+          e.code = 'DOUBAO_STALLED_AFTER_CAPTCHA';
+          throw e;
+        }
+      }
       // 没图可拿 → 先看是不是额度用尽：命中就立刻失败，不必等满 300s（原来这段是纯空等）
       const quotaHit = quotaHitOf(await evaluate("document.body ? document.body.innerText : ''"));
       if (quotaHit) {

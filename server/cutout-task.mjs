@@ -44,6 +44,7 @@ import { applyBleed, dropNobleed, isBleedOn } from './cutout-bleed.mjs';
 import { squareCorners, dropCornerBak, isSquareOn } from './cutout-square.mjs';
 import { categoryFor } from './cutout-category-override.mjs';
 import { getManualPrompt } from './cutout-manual-prompt.mjs';
+import { recordTiming, nowIso } from './cutout-timing.mjs';
 import { generateOne, DEFAULT_DOUBAO_RATIO, SUPPORTED_RATIOS } from './doubao-web.mjs';
 
 export const CUTOUT_TASK_ID = 'cutout';
@@ -517,6 +518,7 @@ registerTask({
               shouldAbort: () => engine?.isRunning?.() === false,
             });
           } catch { prompt = null; }   // 单张失败不中止整批：结算 null，runItem 兜底重试
+          if (prompt) recordTiming(input.basename, { promptAt: nowIso(), promptSource: 'codex' }, { reset: true });
           if (!prompt) batch.failed++;
           settle(item.key, prompt || null);
           engine?.note?.(label());
@@ -577,6 +579,7 @@ registerTask({
     let prompt = manualPrompt || (typeof prefetch === 'string' ? prefetch : (prefetch ? await prefetch : null));
     if (manualPrompt) {
       engine?.note?.(`用手填提示词（跳过 Codex）：${item.label}`);
+      recordTiming(basename, { promptAt: nowIso(), promptSource: 'manual' }, { reset: true });
     } else if (prompt) {
       engine?.note?.(`用预取提示词（跳过重复反推）：${item.label}`);
     } else if (prefetch && preloaded?.aborted) {
@@ -594,6 +597,7 @@ registerTask({
         shouldAbort: () => engine?.isRunning?.() === false,
       });
       engine?.note?.(null);
+      if (prompt) recordTiming(basename, { promptAt: nowIso(), promptSource: 'codex' }, { reset: true });
     }
     if (!prompt) return { ok: false, message: '提示词为空（Codex 没返回内容，重试一次）' };
 
@@ -646,10 +650,13 @@ registerTask({
 
     let genArgs = null;
     let r = null;
+    let usedAccountLabel = null;
+    recordTiming(basename, { genStartedAt: nowIso(), imageAt: null, genMs: null, account: null });
     for (;;) {
       const accountId = parallel ? pickAccountByRoundRobin(preloaded?.accounts) : undefined;
       const accountLabel = preloaded?.accounts?.find((a) => a.id === accountId)?.label ?? '默认账号';
       engine?.note?.(`${item.label} → ${accountLabel}`);
+      usedAccountLabel = accountLabel;
       genArgs = {
         imagePath: src, imagePaths, prompt, outDir: absOut, basename,
         ratio,
@@ -700,6 +707,7 @@ registerTask({
       if (ratioRetried) ratioNote = ratioNote || ` ｜ 比例重出 ${ratioRetried} 次后对上`;
     }
     const ms = r?.ms ?? (Date.now() - t0);
+    recordTiming(basename, { imageAt: nowIso(), genMs: ms, account: usedAccountLabel });
 
     savePrompt(absOut, absPromptDir, basename, prompt);
 
