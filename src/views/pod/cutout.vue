@@ -311,9 +311,6 @@
                 <span v-if="record.prompt" class="hint">{{ record.prompt.chars }} 字</span>
               </a-space>
               <div v-if="record.prompt" class="prompt-preview">{{ record.prompt.text }}</div>
-              <div v-if="record.timing?.promptAt" class="hint time-line">
-                提示词 {{ fmtTime(record.timing.promptAt) }}<template v-if="record.timing.promptSource === 'manual'">（手填）</template>
-              </div>
               <span v-else class="hint">尚无（还没抠过）</span>
               <a-button v-if="record.prompt" size="small" type="link" @click="openPrompt(record)">全文</a-button>
               <a-button size="small" type="link" @click="openManualPrompt(record)">
@@ -342,11 +339,29 @@
               <a-spin v-else-if="inflight.has(record.name)" size="small" />
               <span v-else-if="record.result" class="prev-empty">加载中…</span>
               <span v-else class="prev-empty">尚无产物</span>
-              <div v-if="record.timing?.imageAt" class="hint time-line">
-                出图 {{ fmtTime(record.timing.imageAt) }}<template v-if="record.timing.genMs">（{{ Math.round(record.timing.genMs / 1000) }}s）</template>
-              </div>
-              <div v-else-if="record.timing?.genStartedAt" class="hint time-line">开始出图 {{ fmtTime(record.timing.genStartedAt) }}</div>
             </div>
+          </template>
+          <!-- 时间列：提示词就绪 / 图片出来。没记过（改动前的历史产物）显示「—」，重抠一次才会有 -->
+          <template v-else-if="column.key === 'promptAt'">
+            <template v-if="record.timing?.promptAt">
+              <div class="mono">{{ fmtTime(record.timing.promptAt) }}</div>
+              <div class="hint">{{ record.timing.promptSource === 'manual' ? '手填' : 'Codex 反推' }}</div>
+            </template>
+            <span v-else class="hint">—</span>
+          </template>
+          <template v-else-if="column.key === 'imageAt'">
+            <template v-if="record.timing?.imageAt">
+              <div class="mono">{{ fmtTime(record.timing.imageAt) }}</div>
+              <div class="hint">
+                <template v-if="record.timing.genMs">耗时 {{ Math.round(record.timing.genMs / 1000) }}s</template>
+                <template v-if="record.timing.account"> · {{ record.timing.account }}</template>
+              </div>
+            </template>
+            <template v-else-if="record.timing?.genStartedAt">
+              <div class="mono">{{ fmtTime(record.timing.genStartedAt) }}</div>
+              <div class="hint">开始出图，尚未出</div>
+            </template>
+            <span v-else class="hint">—</span>
           </template>
           <template v-else-if="column.key === 'action'">
             <a-space size="small">
@@ -1008,6 +1023,8 @@ const columns = [
   { title: 'SKU / SKC / 规格', key: 'sku', width: 200 },
   { title: '提示词', key: 'prompt', width: 240 },
   { title: '状态', key: 'status', width: 120 },
+  { title: '提示词时间', key: 'promptAt', width: 120 },
+  { title: '出图时间', key: 'imageAt', width: 130 },
   { title: '产物预览', key: 'preview', width: 120 },
   { title: '操作', key: 'action', width: 200 },
 ];
