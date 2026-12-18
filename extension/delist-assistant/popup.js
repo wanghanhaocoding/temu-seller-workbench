@@ -83,6 +83,19 @@ function readShopInfo() {
   };
 }
 
+/**
+ * 抓取当前页面上显示的 SPU（自包含，注入所有 frame 执行）。
+ * 商品列表每行形如「SPU: 8090849436」；只读 DOM 文本，不发请求。
+ */
+function scrapeSpusInPage() {
+  const ids = [];
+  const re = /SPU\s*[:：]?\s*(\d{6,})/gi;
+  const text = document.body ? document.body.innerText : '';
+  let m;
+  while ((m = re.exec(text))) ids.push(m[1]);
+  return ids;
+}
+
 /** 取当前标签页；不是卖家后台就返回 null（调用方据此禁用按钮） */
 async function sellerTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -115,6 +128,7 @@ async function checkEnv() {
     tag.className = 'tag bad';
     env.textContent = `请先在浏览器打开 https://${SELLER_HOST}/ 并登录要操作的店铺，再点这个插件。`;
     $('load').disabled = true;
+    $('scrapeSpu').disabled = true;
     $('dry').disabled = true;
     $('real').disabled = true;
     return;
@@ -178,6 +192,41 @@ async function loadProducts() {
   } catch (e) {
     $('loadInfo').textContent = '';
     showError(`加载失败：${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ── 抓取当页 SPU ─────────────────────────────────────────── */
+
+/**
+ * 读当前标签页（含 iframe）上已渲染的 SPU，去重后填进输入框，由用户再点「查询」。
+ * 只抓页面 DOM 里现有的行：换页 / 滚动加载后需再点一次；列表若是虚拟滚动，只会抓到已渲染部分。
+ */
+async function scrapePageSpus() {
+  const btn = $('scrapeSpu');
+  btn.disabled = true;
+  try {
+    const tab = await sellerTab();
+    if (!tab) throw new Error(`当前标签页不是 ${SELLER_HOST}`);
+    const frames = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: scrapeSpusInPage,
+    });
+    const seen = new Set();
+    for (const f of frames) for (const id of f.result ?? []) seen.add(id);
+    const ids = [...seen];
+    if (!ids.length) {
+      $('spuInfo').textContent = '';
+      showError('当前页面没找到 SPU。请先在商品列表点「查询」出结果，再点抓取。');
+      return;
+    }
+    $('spuInput').value = ids.join('\n');
+    $('spuInfo').textContent = `抓到当页 ${ids.length} 个 SPU，已填入输入框；确认后点「查询这些 SPU 的在售 SKC」`
+      + (ids.length > SPU_QUERY_MAX ? `（超单批 ${SPU_QUERY_MAX}，后面的需分批）` : '');
+    $('out').textContent = '';
+  } catch (e) {
+    showError(`抓取失败：${e.message}`);
   } finally {
     btn.disabled = false;
   }
@@ -514,6 +563,7 @@ function initReasons() {
 
 $('load').addEventListener('click', loadProducts);
 $('querySpu').addEventListener('click', queryBySpu);
+$('scrapeSpu').addEventListener('click', scrapePageSpus);
 $('spuInput').addEventListener('keydown', (e) => {
   // Ctrl/Cmd+Enter 直接查：粘一大段清单后不用再去找鼠标
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); queryBySpu(); }
