@@ -1196,11 +1196,33 @@ async function generateOneInner({
     // 哪天它不再自动路由，抠图就会静默失败，而日志还显示「模式切换成功」。
     // 可靠判据是**只在图像生成模式下才存在**的元素：比例按钮（或模型选择器）。
     const inImageMode = async () => !!(await evaluate(RATIO_BTN_EXPR));
-    if (!(await inImageMode())) {
-      // 最多点一次（反复点会把模式点开又关掉）
-      await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (b) b.click(); return !!b; })()`);
-      const deadline = Date.now() + 15000;
-      while (Date.now() < deadline && !(await inImageMode())) await sleep(600);
+    // 批量抠图时偶发：点击落在水合未完成/视口未撑开的页面上被吞掉，之后比例按钮永远不出现。
+    // 所以最多尝试 3 轮：每轮先重新撑宽视口，点技能按钮（第 2 轮起改用真实鼠标点击），
+    // 只等 8s；仍不在图像模式才进下一轮，第 3 轮前整页重载。
+    // 每轮点之前都先判 inImageMode，已切过去就不再点（反复点会把模式开了又关）。
+    const clickSkill = async (real) => {
+      if (!real) {
+        await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (b) b.click(); return !!b; })()`);
+        return;
+      }
+      const pt = await evaluate(`(() => { const b = document.querySelector('${SEL.skillImage}'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return r.width > 0 ? { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } : null; })()`);
+      if (!pt) return;
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    };
+    for (let attempt = 1; attempt <= 3 && !(await inImageMode()); attempt++) {
+      if (attempt > 1) step(`切换图像生成模式：第 ${attempt} 次重试`);
+      if (attempt === 3) {
+        await send('Page.navigate', { url: DOUBAO_CHAT_URL });
+        await waitFor(evaluate, `!!document.querySelector('${SEL.input}')`, { timeoutMs: 40000, label: '新对话输入框' });
+        await waitFor(evaluate, `!!document.querySelector('${SEL.skillImage}')`, { timeoutMs: 25000, label: '图像生成入口' });
+      }
+      await applyWideViewport(send);
+      await sleep(800);
+      await clickSkill(attempt >= 2);
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline && !(await inImageMode())) await sleep(500);
     }
     if (!(await inImageMode())) {
       throw new Error('切不到图像生成模式（点了技能按钮后比例按钮仍未出现；锚点：' + await evaluate(listTestIds) + '）');
