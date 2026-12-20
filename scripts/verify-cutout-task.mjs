@@ -1421,8 +1421,8 @@ assertOk('ask 里没有模板那套「商品居中/纯白背景」', !/商品居
 // 关键仍然是「赋给的就是 prompt 本身」，而不是 detail/template 之类别的东西。
 const runItemSrc = taskSrc.slice(taskSrc.indexOf('async runItem('));
 assertOk('runItem 直接把反推结果当 prompt（无中间加工）',
-  /\bprompt = await askers\.codex\(/.test(runItemSrc) && !/const (detail|template|built) = await askers\.codex\(/.test(runItemSrc),
-  (runItemSrc.match(/prompt = await askers\.codex\(/) ?? [''])[0]);
+  /\bprompt = await askers\[cfg\.asker\]\(/.test(runItemSrc) && !/const (detail|template|built) = await askers\[cfg\.asker\]\(/.test(runItemSrc),
+  (runItemSrc.match(/prompt = await askers\[cfg\.asker\]\(/) ?? [''])[0]);
 assertOk('runItem 里不再有模板拼装调用', !/buildCutoutPrompt/.test(runItemSrc), '');
 assertOk('runItem 里不再按 promptMode 分支', !/promptMode/.test(runItemSrc), '');
 // 品类段拼进反推指令的活已抽到 buildAskInput（预取与逐张执行共用同一份口径），

@@ -48,6 +48,7 @@ import { DEFAULT_IN_DIR as SUIT_IN_DIR, DEFAULT_OUT_DIR as SUIT_OUT_DIR, DEFAULT
 import { sceneTemplateState } from './suit-image/scene-templates.mjs';
 import { runCutoutProbe } from './cutout-probe.mjs';
 import { pullState, runPull, savePullConfig, openTaojinOrders, startPullScheduler } from './cutout-pull.mjs';
+import { cutoutAskConfigStatus, saveCutoutAskConfig, CUTOUT_ASK_CHANNELS, REASONING_EFFORTS } from './cutout-ask-vlm.mjs';
 import { skcRegistrySummary } from './cutout-skc.mjs';
 import { loadRatios, saveRatio, ratioFor } from './cutout-ratio.mjs';
 import { loadBleed, setBleedFlag, setBleedMode, bleedModeOf, BLEED_MODES, DEFAULT_BLEED_MODE, applyBleed, removeBleed, orderDimsMap, nobleedFileFor, nobleedCandidates, BLEED_CM } from './cutout-bleed.mjs';
@@ -1322,6 +1323,24 @@ const routes = {
       resolved: cutoutDirs(),
       moved: moved.map((k) => ({ key: k, from: before[k], to: after[k] })),
     };
+  },
+
+  /**
+   * 反推（看图写提示词）配置状态：通道 + 外部 VLM 的地址/模型/推理强度/Key 配没配。
+   * 与 `/api/cutout/settings`（目录/并发度）是两个独立配置面：那个进 data/cutout/settings.json，
+   * 这个跟 Ark Key 同一个文件（data/ai-config.json，0o600）—— 因为都是「AI 密钥」。
+   * 绝不回显 key 明文，只回「配没配、从哪来」。
+   */
+  async 'GET /api/cutout/ask-config'() {
+    return { ...cutoutAskConfigStatus(), channels: CUTOUT_ASK_CHANNELS, reasoningEfforts: REASONING_EFFORTS };
+  },
+
+  /**
+   * 保存/清空反推配置（局部更新）。body: { channel?, baseUrl?, model?, reasoningEffort?, apiKey? }
+   * apiKey 传空字符串 = 清空，不传 = 不动（同 saveArkKey 同一套语义）。
+   */
+  async 'POST /api/cutout/ask-config'(url, params, body = {}) {
+    return saveCutoutAskConfig(body);
   },
 
   async 'GET /api/cutout/state'() {

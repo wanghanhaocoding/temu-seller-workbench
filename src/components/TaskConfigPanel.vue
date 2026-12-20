@@ -129,7 +129,52 @@
         </a-col>
       </a-row>
 
-      <!-- 对齐竞品的两个按钮 -->
+      <!-- 自动抠图：反推（看图写提示词）配置。与 Ark 密钥同理不进 fields：地址/模型/推理强度/Key
+           存在 data/ai-config.json（0o600），不进 task_config。上面 fields 里的「反推通道」只选 codex/vlm，
+           这里才是选 vlm 后实际调用的外部 API 地址/Key/模型/推理强度。 -->
+      <template v-if="task.id === 'cutout'">
+        <a-divider style="margin: 8px 0 16px">反推配置（外部 VLM API）</a-divider>
+        <a-row :gutter="12">
+          <a-col :span="12">
+            <a-form-item label="外部 VLM API 地址" :help="'OpenAI 兼容协议：POST {地址}/chat/completions'">
+              <a-input v-model:value="cutoutAsk.baseUrl" placeholder="例如 https://api.example.com/v1" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="反推模型">
+              <a-input v-model:value="cutoutAsk.model" placeholder="例如 gpt-4o / qwen-vl-max" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <a-row :gutter="12">
+          <a-col :span="12">
+            <a-form-item label="反推 API Key">
+              <a-input-password
+                v-model:value="cutoutAskApiKey"
+                :placeholder="cutoutAsk.keyConfigured
+                  ? `已配置（${cutoutAsk.keySource === 'env' ? '来自环境变量 CUTOUT_ASK_API_KEY' : '来自 data/ai-config.json'}），留空即不改动`
+                  : '未配置：粘贴后点「保存配置」'"
+              />
+              <div class="hint" style="margin-top: 4px">
+                <a-tag :color="cutoutAsk.keyConfigured ? 'green' : 'default'">{{ cutoutAsk.keyConfigured ? '已配置' : '未配置' }}</a-tag>
+              </div>
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="推理强度" help="reasoning_effort：模型不认这个字段也不报错，会被直接忽略">
+              <a-select
+                v-model:value="cutoutAsk.reasoningEffort"
+                :options="(cutoutAskReasoningEfforts.length ? cutoutAskReasoningEfforts : ['low', 'medium', 'high']).map((v) => ({ value: v, label: v }))"
+              />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <div class="hint" style="margin: -8px 0 16px">
+          上面「反推通道」选 codex 时这一组不用填；选 vlm 时必须配齐地址/Key/模型才能调通。
+          <template v-if="cutoutAsk.missing?.length"> 当前缺：{{ cutoutAsk.missing.join('\uff0f') }}。</template>
+        </div>
+      </template>
+
       <a-space wrap>
         <a-button :loading="saving" @click="onSave">
           <template #icon><SaveOutlined /></template>
@@ -222,6 +267,7 @@ import { PlayCircleOutlined, SaveOutlined } from '@ant-design/icons-vue';
 import {
   fetchProducts, fetchProductsMeta, fetchTaskCandidates, fetchTaskConfig, saveTaskConfig, startTask,
   fetchPodImageSettings, savePodImageSettings, fetchDoubaoStatus, openDoubaoWindow, scanTaskInput,
+  fetchCutoutAskConfig, saveCutoutAskConfig,
 } from '@/api/temu';
 
 const props = defineProps({
@@ -245,6 +291,13 @@ const arkKey = ref('');
 /** POD 出图的豆包窗口状态（默认出图通道） */
 const doubao = reactive({ open: false, loggedIn: false });
 const doubaoLoading = ref(false);
+/** 自动抠图的反推（看图写提示词）配置：通道/地址/模型/推理强度只读，Key 明文只进不出 */
+const cutoutAsk = reactive({
+  channel: 'codex', baseUrl: '', model: '', reasoningEffort: 'medium', keyConfigured: false, keySource: null, missing: [],
+});
+const cutoutAskApiKey = ref('');
+const cutoutAskChannels = ref([]);
+const cutoutAskReasoningEfforts = ref([]);
 
 async function loadArkStatus() {
   if (props.task.id !== 'podImage') return;
@@ -265,6 +318,27 @@ async function loadDoubaoStatus() {
     message.error('读豆包状态失败：' + e.message);
   } finally {
     doubaoLoading.value = false;
+  }
+}
+
+/** 自动抠图的反推配置：只在抠图任务上读，不影响其它任务 */
+async function loadCutoutAskConfig() {
+  if (props.task.id !== 'cutout') return;
+  try {
+    const r = await fetchCutoutAskConfig();
+    Object.assign(cutoutAsk, {
+      channel: r?.channel ?? 'codex',
+      baseUrl: r?.baseUrl ?? '',
+      model: r?.model ?? '',
+      reasoningEffort: r?.reasoningEffort ?? 'medium',
+      keyConfigured: !!r?.keyConfigured,
+      keySource: r?.keySource ?? null,
+      missing: r?.missing ?? [],
+    });
+    cutoutAskChannels.value = r?.channels ?? [];
+    cutoutAskReasoningEfforts.value = r?.reasoningEfforts ?? [];
+  } catch {
+    // 拿不到状态不影响其它字段；真要用外部 VLM 通道时后端会明确报「未配置完整」
   }
 }
 
@@ -363,9 +437,11 @@ async function reset() {
   tokenRemembered.value = false;
   savedAt.value = '';
   arkKey.value = '';
+  cutoutAskApiKey.value = '';
   loadDynOptions();
   loadArkStatus();
   loadDoubaoStatus();
+  loadCutoutAskConfig();
   const c = await loadSaved();
   initValues(c?.options ?? null);
   if (c?.scope?.text) itemsText.value = c.scope.text;
@@ -456,6 +532,27 @@ async function onSave() {
       const s = await savePodImageSettings(arkKey.value.trim());
       Object.assign(ark, s?.ark ?? {});
       arkKey.value = '';
+    }
+    // 反推配置同样走它自己的接口（同一份 ai-config.json）；通道/地址/模型/推理强度每次保存都会传，
+    // Key 只在填了时才传（留空 = 不改动）
+    if (props.task.id === 'cutout') {
+      const s = await saveCutoutAskConfig({
+        channel: cutoutAsk.channel,
+        baseUrl: cutoutAsk.baseUrl,
+        model: cutoutAsk.model,
+        reasoningEffort: cutoutAsk.reasoningEffort,
+        ...(cutoutAskApiKey.value.trim() ? { apiKey: cutoutAskApiKey.value.trim() } : {}),
+      });
+      Object.assign(cutoutAsk, {
+        channel: s?.channel ?? cutoutAsk.channel,
+        baseUrl: s?.baseUrl ?? cutoutAsk.baseUrl,
+        model: s?.model ?? cutoutAsk.model,
+        reasoningEffort: s?.reasoningEffort ?? cutoutAsk.reasoningEffort,
+        keyConfigured: !!s?.keyConfigured,
+        keySource: s?.keySource ?? null,
+        missing: s?.missing ?? [],
+      });
+      cutoutAskApiKey.value = '';
     }
     const r = await saveTaskConfig(props.task.id, {
       mallId: props.mallId,

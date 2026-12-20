@@ -557,6 +557,22 @@ export function fetchCutoutSettings() {
   return http.get('/api/cutout/settings');
 }
 
+/**
+ * 反推（看图写提示词）配置状态：通道（codex/vlm）+ 外部 VLM 的地址/模型/推理强度/Key 配没配。
+ * Key 只回「配没配、从哪来」，不回明文。
+ */
+export function fetchCutoutAskConfig() {
+  return http.get('/api/cutout/ask-config');
+}
+
+/**
+ * 保存反推配置（局部更新）。body: { channel?, baseUrl?, model?, reasoningEffort?, apiKey? }
+ * apiKey 传空字符串 = 清空，不传 = 不改动。
+ */
+export function saveCutoutAskConfig(body) {
+  return http.post('/api/cutout/ask-config', body);
+}
+
 /** 保存抠图配置（局部更新）。只传要改的字段 */
 export function saveCutoutSettings(body) {
   return http.post('/api/cutout/settings', body);

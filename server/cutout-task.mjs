@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url';
 
 import { registerTask } from './task-runner.mjs';
 import { askCodex } from './pod-image/prompt.mjs';
+import { askVlm, CUTOUT_ASK_CHANNELS, DEFAULT_CUTOUT_ASK_CHANNEL } from './cutout-ask-vlm.mjs';
 import { categoryForImage, categoryAskSuffix, loadCategories } from './cutout-categories.mjs';
 import { refPaths } from './cutout-refs.mjs';
 import { auditOutput, recordAudit, parseRatio, RATIO_TOL } from './cutout-audit.mjs';
@@ -98,9 +99,14 @@ export const PROVIDERS = [
  * 反推走 Codex 真实订阅，既慢（每张几十秒）又要花额度，且**同一张图两次描述不完全一样**
  * （模型非确定性）—— 自检若跑真的 Codex，就没法断言「发给豆包的就是 Codex 的产出」
  * 这种本任务最核心的约束。所以留一个可整体替换的口子。
+ *
+ * `vlm` 是第二条反推路：直接调一个可配置（地址/Key/模型/推理强度）的外部 VLM API，
+ * 不依赖本机 Codex 订阅（见 server/cutout-ask-vlm.mjs）。两条路同形状（返回 Promise<string>），
+ * 由任务选项 `asker` 选择，调用点统一写成 `askers[cfg.asker](...)`。
  */
 export const askers = {
   codex: (args) => askCodex(args),
+  vlm: (args) => askVlm(args),
 };
 
 /**
@@ -210,11 +216,19 @@ export function composeCutoutAsk({ ask, subject = '商品', category } = {}) {
 }
 
 /** 解析任务选项（导出以便值级断言） */
+/** 反推通道字段校验：不在 CUTOUT_ASK_CHANNELS 里的值一律回默认（'codex'） */
+function askerOf(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  return CUTOUT_ASK_CHANNELS.some((c) => c.value === v) ? v : DEFAULT_CUTOUT_ASK_CHANNEL;
+}
+
 export function resolveOptions(options = {}) {
   const o = options ?? {};
   const provider = o.provider === 'ark' ? 'ark' : 'doubao-web';
   return {
     provider,
+    // 反推通道：'codex'（本机订阅，默认）| 'vlm'（外部 VLM API，见 cutout-ask-vlm.mjs 的「反推配置」）
+    asker: askerOf(o.asker),
     inputDir: o.inputDir || DEFAULT_IN_DIR,
     outDir: o.outDir || DEFAULT_OUT_DIR,
     promptDir: o.promptDir || DEFAULT_PROMPT_DIR,
@@ -397,6 +411,13 @@ registerTask({
       options: SUPPORTED_RATIOS.map((r) => ({ value: r, label: r })),
     },
     {
+      name: 'asker',
+      label: '反推通道（看图写提示词）',
+      type: 'select',
+      default: DEFAULT_CUTOUT_ASK_CHANNEL,
+      options: CUTOUT_ASK_CHANNELS,
+    },
+    {
       name: 'askPrompt',
       label: '给 GPT 的反推指令（留空用默认）',
       type: 'textarea',
@@ -511,14 +532,14 @@ registerTask({
           const { item, input } = todo[i];
           let prompt = null;
           try {
-            prompt = await askers.codex({
+            prompt = await askers[cfg.asker]({
               imagePath: input.src,
               imagePaths: input.imagePaths,
               ask: input.ask,
               shouldAbort: () => engine?.isRunning?.() === false,
             });
           } catch { prompt = null; }   // 单张失败不中止整批：结算 null，runItem 兜底重试
-          if (prompt) recordTiming(input.basename, { promptAt: nowIso(), promptSource: 'codex' }, { reset: true });
+          if (prompt) recordTiming(input.basename, { promptAt: nowIso(), promptSource: cfg.asker }, { reset: true });
           if (!prompt) batch.failed++;
           settle(item.key, prompt || null);
           engine?.note?.(label());
@@ -588,8 +609,8 @@ registerTask({
       return { ok: false, message: '已停止：提示词反推被中止' };
     } else {
       if (extraRefs.length) engine?.note?.(`参考图 ${imagePaths.length} 张（首图 + 自定义 ${extraRefs.length}）`);
-      engine?.note?.(`Codex 正在看图：${item.label}`);
-      prompt = await askers.codex({
+      engine?.note?.(`${cfg.asker === 'vlm' ? '外部 VLM' : 'Codex'} 正在看图：${item.label}`);
+      prompt = await askers[cfg.asker]({
         imagePath: src,
         imagePaths,
         ask,
@@ -597,7 +618,7 @@ registerTask({
         shouldAbort: () => engine?.isRunning?.() === false,
       });
       engine?.note?.(null);
-      if (prompt) recordTiming(basename, { promptAt: nowIso(), promptSource: 'codex' }, { reset: true });
+      if (prompt) recordTiming(basename, { promptAt: nowIso(), promptSource: cfg.asker }, { reset: true });
     }
     if (!prompt) return { ok: false, message: '提示词为空（Codex 没返回内容，重试一次）' };
 
